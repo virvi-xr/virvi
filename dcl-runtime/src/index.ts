@@ -11,6 +11,7 @@
  * buildings before the live scene arrives. The live scene adopts them, so it must only start once they are placed.
  */
 import { createVirvi, placeDeployedModels } from '@virvixr/dcl'
+import { startManagedPacks } from './packs'
 // @ts-ignore provided by the Decentraland runtime
 import { getSceneInformation } from '~system/Runtime'
 
@@ -37,7 +38,8 @@ async function main() {
       console.error('Virvi runtime: scene.json is missing virvi.apiUrl / virvi.wssUrl, not connecting')
       return
     }
-    await createVirvi({ apiUrl, wssUrl })
+    const client = await createVirvi({ apiUrl, wssUrl })
+    startManagedPacks(client)
   } catch (err) {
     console.error('Virvi runtime failed to initialize:', err)
   }

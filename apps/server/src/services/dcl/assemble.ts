@@ -46,6 +46,10 @@ import { assertPublicHttpUrl } from '../../net/public-url.js'
 import { guardedAgent } from '../../net/public-agent.js'
 import { deployedThumbnailFile } from '../../scenes/thumbnail.js'
 import { buildEntity, dclHash, type ContentRef, type SceneMetadata } from './entity.js'
+import {
+  EMPTY_PACK_ASSET_PLAN, isPackAssetFile, PACK_ASSET_PREFIXES, packAssetsInScene, SITTABLES_PERMISSIONS,
+  type PackAssetPlan,
+} from './pack-assets.js'
 import { DCL_RUNTIME_VERSION, runtimeFiles } from './runtime.js'
 import type { LiveEntity } from './worlds-client.js'
 
@@ -62,9 +66,9 @@ export interface ModelNeed {
   instances: number
   /** Measured from the GLB (model_stats, LIV-41); absent until it has been */
   textures?: { count: number; bytes: number; maxPx: number } | null
-  /** The scene's thumbnail rather than a model (no element, no instances). */
-  kind?: 'thumbnail'
-  /** pendingModels only: the deployed thumbnail at `file` was removed in Virvi; nothing to fetch. */
+  /** The scene's thumbnail or an interactive pack's bundled assets rather than a model (no element). */
+  kind?: 'thumbnail' | 'pack'
+  /** pendingModels only: the deployed thumbnail or pack assets at `file` were removed in Virvi; nothing to fetch. */
   removed?: true
 }
 
@@ -316,7 +320,7 @@ const virviThumbnailFile = (file: string, own: string | null | undefined) => DEP
  * removed after it was deployed, an entry with `removed` for the deployed file, so the scene still has a change to deploy.
  * A Virvi-named file that is the scene's own (ownThumbnailFile, looked up by the destination's `id`) is never removed.
  */
-export async function pendingModels(dest: { id?: string; sceneId: string; deployedFiles: string[] }): Promise<ModelNeed[]> {
+export async function pendingModels(dest: { id?: string; sceneId: string; deployedFiles: string[]; adopted?: boolean }): Promise<ModelNeed[]> {
   const have = new Set(dest.deployedFiles.map((f) => f.toLowerCase()))
   const all = await modelsInScene(dest.sceneId)
   const pending = all.filter((m) => !have.has(m.file.toLowerCase()))
@@ -326,7 +330,44 @@ export async function pendingModels(dest: { id?: string; sceneId: string; deploy
     const stale = named.find((f) => virviThumbnailFile(f, own))
     if (stale) pending.push({ elementId: '', name: `${THUMBNAIL_NAME} (removed)`, url: '', file: stale, triangles: null, bytes: 0, instances: 0, kind: 'thumbnail', removed: true })
   }
+  // Virvi-managed scenes (`!dest.adopted`): flag missing or removed interactive pack assets so the UI prompts to redeploy.
+  if (!dest.adopted) {
+    const plan = await packAssetsInScene(dest.sceneId)
+    const pendingPackIds = new Set<string>()
+    for (const pack of plan.packs) {
+      const missing = pack.files.filter((f) => !have.has(f.toLowerCase()))
+      if (missing.length > 0) {
+        pendingPackIds.add(pack.packId)
+        const bytes = missing.reduce((sum, f) => sum + (plan.files.get(f)?.byteLength ?? 0), 0)
+        pending.push({ elementId: '', name: pack.name, url: '', file: missing[0], triangles: null, bytes, instances: 1, kind: 'pack' })
+      }
+    }
+    const wantedLower = new Set([...plan.files.keys()].map((f) => f.toLowerCase()))
+    for (const { packId, name, prefix } of PACK_ASSET_PREFIXES) {
+      if (pendingPackIds.has(packId)) continue
+      const stale = dest.deployedFiles.find((f) => f.toLowerCase().startsWith(prefix) && !wantedLower.has(f.toLowerCase()))
+      if (stale) {
+        pending.push({ elementId: '', name: `${name} (removed)`, url: '', file: stale, triangles: null, bytes: 0, instances: 0, kind: 'pack', removed: true })
+      }
+    }
+  }
   return pending
+}
+
+/** Merges or removes pack-managed requiredPermissions (such as sittables emote/move permissions) on Virvi-built scene metadata. */
+function withPackPermissions(metadata: SceneMetadata, needed: readonly string[]): SceneMetadata {
+  const existing = Array.isArray(metadata.requiredPermissions)
+    ? metadata.requiredPermissions.filter((p): p is string => typeof p === 'string')
+    : []
+  const managed = new Set<string>(SITTABLES_PERMISSIONS)
+  const kept = existing.filter((p) => !managed.has(p))
+  const next = [...new Set([...kept, ...needed])]
+  if (next.length === existing.length && next.every((p, i) => existing[i] === p)) return metadata
+  if (next.length === 0) {
+    const { requiredPermissions: _gone, ...rest } = metadata
+    return rest as SceneMetadata
+  }
+  return { ...metadata, requiredPermissions: next }
 }
 
 /**
@@ -529,10 +570,15 @@ export async function assembleFresh(input: {
   fetch?: ModelFetcher
   /** The scene's placed copies (placementsInScene), written to `virvi/placements.json`. */
   placements?: Placement[]
+  /** Bundled assets & permissions for enabled interactive packs (Virvi-managed runtime only). */
+  packAssets?: PackAssetPlan
 }): Promise<Assembled> {
   const { got, sources, refused } = await fetchModels(input.models, input.fetch ?? defaultModelFetcher)
+  const packAssets = input.packAssets ?? EMPTY_PACK_ASSET_PLAN
   let metadata = withThumbnail(input.metadata, deployedThumbnail(input.models, new Set([...got.keys()].map((f) => f.toLowerCase()))))
+  metadata = withPackPermissions(metadata, packAssets.requiredPermissions)
   const newFiles = new Map<string, Uint8Array>(await runtimeFiles())
+  for (const [file, bytes] of packAssets.files) newFiles.set(file, bytes)
   if (input.code && metadata.virvi) {
     newFiles.set(CODE_FILE, input.code.bundle)
     metadata = { ...metadata, virvi: { ...metadata.virvi, code: input.code.version } }
@@ -587,6 +633,8 @@ export async function assembleRedeploy(input: {
   /** Re-upload Virvi's runtime (or chosen Scene Code bundle) even when the live entity is already on the current version.
    *  Ignored for adopted / Creator Hub scenes whose code Virvi never replaces. */
   force?: boolean
+  /** Bundled assets & permissions for enabled interactive packs (applied only to Virvi-managed scenes). */
+  packAssets?: PackAssetPlan
 }): Promise<Assembled> {
   const { live } = input
   const have = new Set(live.content.map((c) => c.file.toLowerCase()))
@@ -647,13 +695,31 @@ export async function assembleRedeploy(input: {
   existing = kept
   const before = metadata
   metadata = withThumbnail(metadata, deployedThumbnail(input.models, new Set([...existing.map((c) => c.file), ...got.keys()].map((f) => f.toLowerCase()))), own)
+  // Virvi-managed scenes (`!adopted && metadata.virvi`): add newly needed interactive pack assets and drop removed ones.
+  let packChanged = false
+  if (!input.adopted && metadata.virvi && input.packAssets) {
+    const wantedLower = new Set([...input.packAssets.files.keys()].map((f) => f.toLowerCase()))
+    const keptPacks = existing.filter((c) => !isPackAssetFile(c.file) || wantedLower.has(c.file.toLowerCase()))
+    if (keptPacks.length !== existing.length) {
+      existing = keptPacks
+      packChanged = true
+    }
+    const existingLower = new Set(existing.map((c) => c.file.toLowerCase()))
+    for (const [file, bytes] of input.packAssets.files) {
+      if (!existingLower.has(file.toLowerCase())) {
+        newFiles.set(file, bytes)
+        packChanged = true
+      }
+    }
+    metadata = withPackPermissions(metadata, input.packAssets.requiredPermissions)
+  }
   // A scene that deploys gets its placements rewritten (kept by hash when the same); see the LIV-134 ruling. An adopted
   // scene too (LIV-135 part 3): the file sits beside the owner's, and nothing else of theirs changes for it.
   const prior = existing.find((c) => isPlacementsFile(c.file))
   const others = existing.filter((c) => !isPlacementsFile(c.file))
   const bytes = placementsFile(input.placements ?? [], [...others.map((c) => c.file), ...newFiles.keys()])
   const same = bytes ? !!prior && prior.file === PLACEMENTS_FILE && prior.hash === (await dclHash(bytes)) : !prior
-  const changed = got.size > 0 || upgrade || codeChanged || renamed || droppedThumbnail || metadata !== before || (!!input.placementsDrift && !same)
+  const changed = got.size > 0 || upgrade || codeChanged || renamed || droppedThumbnail || packChanged || metadata !== before || (!!input.placementsDrift && !same)
   if (changed) {
     existing = others
     if (bytes && same) existing.push(prior!)

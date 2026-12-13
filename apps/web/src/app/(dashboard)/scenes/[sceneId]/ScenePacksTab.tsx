@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import type { InteractivePackCategory, InteractivePackManifest, InteractivePackVariant } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
@@ -26,6 +27,8 @@ interface InstalledPack {
 
 const INPUT =
   'w-full rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-400'
+
+const ASSET_PACK_IDS = new Set(['dcl-cat-kit', 'dcl-lounge-kit'])
 
 const CATEGORY_TABS: ReadonlyArray<{ id: 'all' | InteractivePackCategory; key: MessageKey }> = [
   { id: 'all', key: 'sceneEd.packs.catAll' },
@@ -54,6 +57,7 @@ export function ScenePacksTab({
   const [loading, setLoading] = useState(true)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [redeployHint, setRedeployHint] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadAll = useCallback(async () => {
@@ -113,6 +117,7 @@ export function ScenePacksTab({
         presetId,
       })
       setNotice(t('sceneEd.packs.added', { name: variant.name }))
+      setRedeployHint(ASSET_PACK_IDS.has(pack.id))
       await loadAll()
       onChanged?.()
     } catch (err: any) {
@@ -136,6 +141,7 @@ export function ScenePacksTab({
         position: draft.position,
       })
       setNotice(t('sceneEd.packs.saved'))
+      setRedeployHint(ASSET_PACK_IDS.has(draft.packId))
       await loadAll()
       onChanged?.()
     } catch (err: any) {
@@ -146,12 +152,14 @@ export function ScenePacksTab({
   }
 
   const handleRemove = async (elementId: string) => {
+    const target = installed.find((i) => i.elementId === elementId)
     setBusyKey(`rm:${elementId}`)
     setError(null)
     setNotice(null)
     try {
       await api.removeScenePack(sceneId, elementId)
       setNotice(t('sceneEd.packs.removed'))
+      setRedeployHint(!!target && ASSET_PACK_IDS.has(target.packId))
       await loadAll()
       onChanged?.()
     } catch (err: any) {
@@ -169,8 +177,16 @@ export function ScenePacksTab({
       </div>
 
       {notice && (
-        <div role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
-          {notice}
+        <div role="status" className="space-y-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
+          <p>{notice}</p>
+          {redeployHint && (
+            <p className="text-xs text-emerald-100/90">
+              {t('sceneEd.packs.redeployHint')}{' '}
+              <Link href={`/sync?scene=${encodeURIComponent(sceneId)}`} className="font-medium text-white underline hover:text-emerald-100">
+                {t('sceneEd.packs.openSyncCta')}
+              </Link>
+            </p>
+          )}
         </div>
       )}
       {error && (

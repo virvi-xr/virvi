@@ -31,6 +31,7 @@ import {
   isPlacementsFile, ownThumbnailFile, pendingModels, placementsFile, placementsInScene, wizardSceneJson, PLACEMENTS_MAX_BYTES,
   type Assembled, type ModelFetcher, type ModelNeed, CODE_FILE, type SceneCodeBundle } from './assemble.js'
 import { keepDeployedFiles } from './deployed-files.js'
+import { isPackAssetFile, packAssetsInScene, readPackAssetFile } from './pack-assets.js'
 import { startMapChecks } from './map-status.js'
 import { buildEntity, chainSigner, dclHash, verifyChain, virviSignerFor, type AuthChain, type ContentRef, type SceneMetadata, type VirviSigner } from './entity.js'
 import { parcelControl, readParcelRights } from './parcel-control.js'
@@ -181,6 +182,7 @@ export type NewFileSource =
   | { file: string; hash: string; url: string }
   | { file: string; hash: string; base64: string }
   | { file: string; hash: string; runtimeVersion: number }
+  | { file: string; hash: string; packAsset: true }
   /** A built file of an imported scene, in the import store. */
   | { file: string; hash: string; storageKey: string }
 
@@ -498,6 +500,7 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
   const placements = await placementsInScene(dest.sceneId)
   const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, dest.sceneId), columns: { name: true } })
   const code = await sceneCodeFor(dest.sceneId)
+  const packAssets = !dest.adopted ? await packAssetsInScene(dest.sceneId) : undefined
   if ((dest.lastEntityId == null || replaceLive) && !dest.adopted) {
     const metadata = wizardSceneJson({
       title: scene?.name ?? (dest.kind === 'parcels' ? `Parcel ${dest.base}` : worldOf(dest)),
@@ -505,7 +508,7 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
       base: dest.base, parcels: dest.parcels,
       spawn: dest.spawn ?? defaultSpawn(dest.parcels),
     })
-    return { assembled: await assembleFresh({ metadata, models, timestamp, fetch, placements, code }), baseEntityId: live?.id ?? null, codeKey: code?.key }
+    return { assembled: await assembleFresh({ metadata, models, timestamp, fetch, placements, code, packAssets }), baseEntityId: live?.id ?? null, codeKey: code?.key }
   }
   if (!live) throw new DeployerError(409, 'no_live_scene', say(dest, 'Your World has no scene to add models to', 'These parcels have no scene to add models to'))
   let adopted = dest.adopted
@@ -525,7 +528,8 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
   }
   if (force && adopted) throw new DeployerError(409, 'cant_replace_own_code', CANT_FORCE_OWN_CODE)
   const ownThumbnail = await ownThumbnailFile(dest.id)
-  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code, force }), baseEntityId: live.id, codeKey: code?.key }
+  const redeployPacks = !adopted ? (packAssets ?? (await packAssetsInScene(dest.sceneId))) : undefined
+  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code, force, packAssets: redeployPacks }), baseEntityId: live.id, codeKey: code?.key }
 }
 
 /** Every file in the entity, path and hash, read from the entity file itself. */
@@ -576,6 +580,7 @@ async function describeNewFiles(a: Assembled, storedPrefix?: string, codeKey?: s
     if (codeKey && file === CODE_FILE && !(runtime.get(file) && (await dclHash(runtime.get(file)!)) === hash)) { out.push({ file, hash, storageKey: codeKey }); continue }
     const rt = runtime.get(file)
     if (rt && (await dclHash(rt)) === hash) { out.push({ file, hash, runtimeVersion: DCL_RUNTIME_VERSION }); continue }
+    if (isPackAssetFile(file)) { out.push({ file, hash, packAsset: true }); continue }
     out.push(inlineSource(file, hash, a.files.get(hash)!))
   }
   return out
@@ -611,6 +616,10 @@ async function rebuildNewFiles(sources: NewFileSource[], fetch: ModelFetcher): P
       const obj = await getImportStore().get(s.storageKey)
       if (!obj) throw new DeployerError(409, 'import_files_missing', IMPORT_FILES_GONE)
       out.set(s.file, new Uint8Array(obj.body.buffer, obj.body.byteOffset, obj.body.byteLength))
+    } else if ('packAsset' in s) {
+      const asset = await readPackAssetFile(s.file)
+      if (!asset) throw new DeployerError(500, 'entity_mismatch')
+      out.set(s.file, asset)
     } else {
       const rt = (await runtimeFiles(s.runtimeVersion)).get(s.file)
       if (!rt) throw new DeployerError(500, 'entity_mismatch')

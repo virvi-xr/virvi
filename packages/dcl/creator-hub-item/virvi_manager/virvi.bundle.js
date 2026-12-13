@@ -14519,6 +14519,10 @@ var require_SceneManager = __commonJS({
         this.managers.video.streamChanged();
         this.managers.ad_space.streamChanged();
       }
+      _interactivePacks = [];
+      get interactivePacks() {
+        return this._interactivePacks;
+      }
       initPreset(preset) {
         if (!preset)
           return;
@@ -14530,7 +14534,8 @@ var require_SceneManager = __commonJS({
         this.managers.ad_space?.init(preset.adSpaces || []);
         this.managers.claim_point?.init(preset.claimPoints || []);
         this.managers.widget?.init(preset.widgets || []);
-        this.events.emit("interactive_packs_changed", Array.isArray(preset.interactivePacks) ? preset.interactivePacks : []);
+        this._interactivePacks = Array.isArray(preset.interactivePacks) ? preset.interactivePacks : [];
+        this.events.emit("interactive_packs_changed", this._interactivePacks);
         this.events.emit("storage_change", { action: "init", type: null, id: null, instance: false });
       }
     };
@@ -16645,6 +16650,8 @@ var require_Virvi = __commonJS({
           }
         };
         this.events.on("interactive_packs_changed", handler);
+        if (this.sceneManager.interactivePacks.length > 0)
+          handler(this.sceneManager.interactivePacks);
         return () => this.events.off("interactive_packs_changed", handler);
       }
       /** Live boardgame table update from VirviSceneRoom (LIV-304). */

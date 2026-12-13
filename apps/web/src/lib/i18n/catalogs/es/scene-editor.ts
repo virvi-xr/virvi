@@ -395,6 +395,9 @@ export const SCENE_EDITOR_ES_MESSAGES = {
   'sceneEd.packs.saving': 'Guardando…',
   'sceneEd.packs.saved': 'Se guardaron los ajustes del paquete.',
   'sceneEd.packs.added': 'Se agregó {name} a tu escena.',
+  'sceneEd.packs.redeployHint':
+    'Los Mundos de Decentraland desplegados desde Virvi incluyen este paquete automáticamente al redesplegar (las escenas autodesplegadas con el SDK lo instalan en su propio proyecto).',
+  'sceneEd.packs.openSyncCta': 'Abrir Sincronización y mundos →',
   'sceneEd.packs.removed': 'Se eliminó el paquete de tu escena.',
   'sceneEd.packs.remove': 'Eliminar',
   'sceneEd.packs.removePrompt': '¿Eliminar "{name}" de este ajuste preestablecido?',

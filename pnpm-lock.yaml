@@ -138,9 +138,15 @@ importers:
       colyseus:
         specifier: ^0.15.26
         version: 0.15.57(@colyseus/schema@2.0.37)(express@4.22.1)
+      dcl-cat-kit:
+        specifier: 0.1.0
+        version: 0.1.0(@dcl/sdk@7.35.2(@well-known-components/interfaces@1.5.2)(react@19.2.4))
       dcl-catalyst-client:
         specifier: 23.0.0
         version: 23.0.0
+      dcl-sittables:
+        specifier: 0.1.0
+        version: 0.1.0(@dcl/sdk@7.35.2(@well-known-components/interfaces@1.5.2)(react@19.2.4))
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@opentelemetry/api@1.9.0)(postgres@3.4.8)
@@ -3439,6 +3445,13 @@ packages:
   dateformat@4.6.3:
     resolution: {integrity: sha512-2P0p0pFGzHS5EMnhdxQi7aJN+iMheud0UhG4dlE1DLAlvL8JHjJJTX/CSm4JXwV0Ka5nGk3zC5mcb5bUQUxxMA==}
 
+  dcl-cat-kit@0.1.0:
+    resolution: {integrity: sha512-iDf/q1V1ADTbhYyi+8AcFezbZ2f/hAYU36u6D9NtCoAWLebQKrgz5xu0u+KjtC0/co4NGBcGMoKv3L9IzU3NTw==}
+    engines: {node: '>=18'}
+    hasBin: true
+    peerDependencies:
+      '@dcl/sdk': '>=7.20.0'
+
   dcl-catalyst-client@22.0.0:
     resolution: {integrity: sha512-K2cjYR5RZcdH6YNC7YjQMmZd4fhlE7zGyc79sYWvJGgofjO8TxAJ7CCNahqqllzMrdnxidFFGOWXTYJMJmOdqA==}
     engines: {node: '>=18'}
@@ -3446,6 +3459,12 @@ packages:
   dcl-catalyst-client@23.0.0:
     resolution: {integrity: sha512-6UzO1JDDlEvVqrQftXnLJ3sNiAd4AXq5kYYOV/Pbn9wd6YumQ2FH5zT8pVNLrart+sDt6Kr0apVJqqmsUV5c8g==}
     engines: {node: '>=18'}
+
+  dcl-sittables@0.1.0:
+    resolution: {integrity: sha512-zPXG0kOgo4YpjncJ6Acx7is4tCHtw3gGPseQM8ngjTQKeP5Mhw/3LnBRl/9XxSRv5F4CzCJqP5ZuwddojyA9iQ==}
+    hasBin: true
+    peerDependencies:
+      '@dcl/sdk': '>=7.20.0'
 
   debug@2.6.9:
     resolution: {integrity: sha512-bC7ElrdJaJnPbAP+1EotYvqZsb3ecl5wi6Bfi6BJTUcNowp6cvspg0jXznRTKDjm/E7AdgFBVeAPVMNcKGsHMA==}
@@ -10183,6 +10202,10 @@ snapshots:
 
   dateformat@4.6.3: {}
 
+  dcl-cat-kit@0.1.0(@dcl/sdk@7.35.2(@well-known-components/interfaces@1.5.2)(react@19.2.4)):
+    dependencies:
+      '@dcl/sdk': 7.35.2(@well-known-components/interfaces@1.5.2)(react@19.2.4)
+
   dcl-catalyst-client@22.0.0:
     dependencies:
       '@dcl/catalyst-contracts': 4.4.2
@@ -10199,6 +10222,10 @@ snapshots:
       '@dcl/fetch-component': 1.1.2
       '@dcl/hashing': 3.0.4
       '@dcl/schemas': 27.3.0
+
+  dcl-sittables@0.1.0(@dcl/sdk@7.35.2(@well-known-components/interfaces@1.5.2)(react@19.2.4)):
+    dependencies:
+      '@dcl/sdk': 7.35.2(@well-known-components/interfaces@1.5.2)(react@19.2.4)
 
   debug@2.6.9:
     dependencies:

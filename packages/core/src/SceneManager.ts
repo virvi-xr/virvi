@@ -330,6 +330,9 @@ export class SceneManager {
     ;(this.managers.ad_space as AdSpaceManager).streamChanged()
   }
 
+  private _interactivePacks: unknown[] = []
+  get interactivePacks(): unknown[] { return this._interactivePacks }
+
   private initPreset(preset: any): void {
     if (!preset) return
     // Scene code takes what it draws itself; Virvi draws the rest
@@ -341,7 +344,8 @@ export class SceneManager {
     this.managers.ad_space?.init(preset.adSpaces || [])
     this.managers.claim_point?.init(preset.claimPoints || [])
     this.managers.widget?.init(preset.widgets || [])
-    this.events.emit('interactive_packs_changed', Array.isArray(preset.interactivePacks) ? preset.interactivePacks : [])
+    this._interactivePacks = Array.isArray(preset.interactivePacks) ? preset.interactivePacks : []
+    this.events.emit('interactive_packs_changed', this._interactivePacks)
     this.events.emit('storage_change', { action: 'init', type: null, id: null, instance: false })
   }
 }

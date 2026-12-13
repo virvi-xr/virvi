@@ -11,6 +11,8 @@
     "@dcl/sdk": "7.30.1"
   },
   "dependencies": {
-    "@virvixr/dcl": "file:../packages/dcl"
+    "@virvixr/dcl": "file:../packages/dcl",
+    "dcl-cat-kit": "0.1.0",
+    "dcl-sittables": "0.1.0"
   }
 }

@@ -812,6 +812,7 @@ export class Virvi {
       try { listener(packs) } catch { /* swallow */ }
     }
     this.events.on('interactive_packs_changed', handler)
+    if (this.sceneManager.interactivePacks.length > 0) handler(this.sceneManager.interactivePacks)
     return () => this.events.off('interactive_packs_changed', handler)
   }
 

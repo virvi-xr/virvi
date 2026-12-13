@@ -393,6 +393,9 @@ export const SCENE_EDITOR_EN_MESSAGES = {
   'sceneEd.packs.saving': 'Saving…',
   'sceneEd.packs.saved': 'Saved pack settings.',
   'sceneEd.packs.added': 'Added {name} to your scene.',
+  'sceneEd.packs.redeployHint':
+    'Virvi-deployed Decentraland Worlds bundle this pack automatically on redeploy (self-deployed SDK scenes install the pack in their own project).',
+  'sceneEd.packs.openSyncCta': 'Open Sync & Worlds →',
   'sceneEd.packs.removed': 'Removed pack from your scene.',
   'sceneEd.packs.remove': 'Remove',
   'sceneEd.packs.removePrompt': 'Remove "{name}" from this scene preset?',
