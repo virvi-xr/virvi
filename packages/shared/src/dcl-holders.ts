@@ -198,3 +198,85 @@ export interface DclItemRefreshResponse {
   retryAfterSeconds?: number
   summary: DclItemSummaryDto
 }
+
+// ── Phase 2 (LIV-332): Allowlist Snapshots & Shareable Eligibility Page ──────
+
+export type DclHolderSnapshotPublicMode = 'checker' | 'list'
+
+export interface DclHolderSnapshotFilterSummary {
+  firstN?: number | null
+  holding?: DclHistoryHoldingFilter
+  from?: string | null
+  to?: string | null
+  includeFreeMints?: boolean
+  includeSecondary?: boolean
+  dedupeBuyers?: boolean
+  minQuantity?: number
+  sort?: DclHoldersSort
+  search?: string
+}
+
+export interface DclHolderSnapshotDto {
+  id: string
+  slug: string
+  publicPath: string
+  title: string
+  network: string
+  contractAddress: string
+  itemId: string
+  itemName: string | null
+  collectionName: string | null
+  thumbnail: string | null
+  view: 'holders' | 'history'
+  filterSummary: DclHolderSnapshotFilterSummary
+  walletCount: number
+  isPublic: boolean
+  publicMode: DclHolderSnapshotPublicMode
+  revokedAt: string | null
+  capturedAt: string
+  createdAt: string
+}
+
+export interface DclPublicSnapshotEntryDto {
+  rank: number | null
+  quantity: number | null
+  walletShort: string
+  dclName: string | null
+  hasClaimedName: boolean
+  proofHandle: string | null
+  stillHolding: boolean | null
+}
+
+export interface DclPublicSnapshotDto {
+  slug: string
+  title: string
+  network: string
+  contractAddress: string
+  itemId: string
+  itemName: string | null
+  collectionName: string | null
+  thumbnail: string | null
+  view: 'holders' | 'history'
+  filterSummary: DclHolderSnapshotFilterSummary
+  walletCount: number
+  publicMode: DclHolderSnapshotPublicMode
+  capturedAt: string
+  /** Populated ONLY when creator opted into `publicMode === 'list'` (never includes prices or unshortened wallets). */
+  entries?: DclPublicSnapshotEntryDto[]
+  entriesTruncated?: boolean
+}
+
+export interface DclPublicEligibilityCheckResponse {
+  eligible: boolean
+  wallet: string
+  rank: number | null
+  quantity: number | null
+  dclName: string | null
+  hasClaimedName: boolean
+  proofHandle: string | null
+  stillHolding: boolean | null
+  occurredAt: string | null
+  capturedAt: string
+  walletCount: number
+}
+

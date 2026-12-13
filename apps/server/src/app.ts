@@ -668,6 +668,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/venues/:slug', (_request, reply) => reply.sendFile('venues/_/index.html'))
     app.get('/venues/:slug/', (_request, reply) => reply.sendFile('venues/_/index.html'))
 
+    // Decentraland Item Holders shareable eligibility page (/holders/<slug>, LIV-332): one exported page at holders/_/
+    app.get('/holders/:slug', (_request, reply) => reply.sendFile('holders/_/index.html'))
+    app.get('/holders/:slug/', (_request, reply) => reply.sendFile('holders/_/index.html'))
+
     // Open Mic performer sign-up & backstage pages (/open-mic/<sessionId>, LIV-288)
     app.get('/open-mic/:sessionId', (_request, reply) => reply.sendFile('open-mic/_/index.html'))
     app.get('/open-mic/:sessionId/', (_request, reply) => reply.sendFile('open-mic/_/index.html'))

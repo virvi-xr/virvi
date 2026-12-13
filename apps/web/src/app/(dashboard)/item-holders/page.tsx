@@ -43,6 +43,7 @@ import { safeHttpUrl } from '@/lib/safe-url'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { EmptyState, PageHeader, Skeleton, TableScroll } from '@/components/ui'
 import { ArrowUpRightIcon, CheckIcon, CopyIcon, SyncIcon, UsersIcon } from '@/components/icons'
+import { SnapshotsPanel } from '@/components/dcl-holders/SnapshotsPanel'
 
 type ActiveTab = 'holders' | 'history'
 
@@ -82,6 +83,7 @@ export default function ItemHoldersPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [expandedIssued, setExpandedIssued] = useState<Record<string, boolean>>({})
+  const [snapshotCreateOpen, setSnapshotCreateOpen] = useState(false)
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -605,8 +607,32 @@ export default function ItemHoldersPage() {
                   ? t('itemHolders.exportingCsv')
                   : t('itemHolders.exportCsv', { count: activeCount })}
               </button>
+              {summary.canExport && (
+                <button
+                  type="button"
+                  onClick={() => setSnapshotCreateOpen((o) => !o)}
+                  disabled={activeCount === 0 || syncStatus === 'syncing'}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-accent/60 bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25 disabled:opacity-40"
+                >
+                  {t('itemHolders.saveSnapshotBtn')}
+                </button>
+              )}
             </div>
           </div>
+
+          <SnapshotsPanel
+            contractAddress={selected.contractAddress}
+            itemId={selected.itemId}
+            summary={summary}
+            activeTab={tab}
+            activeCount={activeCount}
+            holdersFilters={holdersFilters}
+            historyFilters={historyFilters}
+            createOpen={snapshotCreateOpen}
+            onCloseCreate={() => setSnapshotCreateOpen(false)}
+            onFlashNotice={flashNotice}
+            onError={setLoadError}
+          />
 
           {/* CURRENT HOLDERS TAB */}
           {tab === 'holders' && (

@@ -752,6 +752,8 @@ export const giveaways = pgTable('giveaways', {
   pausedAt: timestamp('paused_at', { withTimezone: true }),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   deleteState: text('delete_state').$type<'returning'>(), // null | 'returning' (the job is returning the float)
+  /** Optional Item Holders snapshot allowlist restricting who can claim this giveaway (LIV-332). */
+  allowlistSnapshotId: uuid('allowlist_snapshot_id').references(() => dclItemHolderSnapshots.id, { onDelete: 'set null' }),
   // When it was last switched off (null while on): an off giveaway idle 7 days returns Virvi's float (giveaways/job.ts)
   disabledAt: timestamp('disabled_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -5785,3 +5787,51 @@ export const dclProfileCache = pgTable('dcl_profile_cache', {
   hasClaimedName: boolean('has_claimed_name').notNull().default(false),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/**
+ * Point-in-time snapshots of filtered Decentraland Item Holders / Buyers lists (LIV-332).
+ * Used both as immutable Giveaway/Reward allowlists and for opt-in shareable eligibility pages.
+ */
+export const dclItemHolderSnapshots = pgTable('dcl_item_holder_snapshots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  creatorUserId: uuid('creator_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  /** High-entropy URL-safe slug for `/holders/:slug` (only accessible when `isPublic = true` and `revokedAt IS NULL`). */
+  slug: text('slug').notNull().unique(),
+  title: text('title').notNull(),
+  network: text('network').notNull().default('MATIC'),
+  contractAddress: text('contract_address').notNull(),
+  itemId: text('item_id').notNull(),
+  itemName: text('item_name'),
+  collectionName: text('collection_name'),
+  thumbnail: text('thumbnail'),
+  /** 'holders' | 'history' */
+  view: text('view').notNull(),
+  filterSummary: jsonb('filter_summary').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  walletCount: integer('wallet_count').notNull().default(0),
+  /** Off by default; creator toggles shareable eligibility page on/off at any time. */
+  isPublic: boolean('is_public').notNull().default(false),
+  /** 'checker' (privacy-preserving wallet lookup only) | 'list' (opt-in public qualifying table, no prices). */
+  publicMode: text('public_mode').$type<'checker' | 'list'>().notNull().default('checker'),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  capturedAt: timestamp('captured_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  creatorItemIdx: index('dcl_item_holder_snapshots_creator_item_idx').on(t.creatorUserId, t.contractAddress, t.itemId),
+}))
+
+export const dclItemHolderSnapshotEntries = pgTable('dcl_item_holder_snapshot_entries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  snapshotId: uuid('snapshot_id').notNull().references(() => dclItemHolderSnapshots.id, { onDelete: 'cascade' }),
+  wallet: text('wallet').notNull(),
+  rank: integer('rank'),
+  quantity: integer('quantity'),
+  dclName: text('dcl_name'),
+  hasClaimedName: boolean('has_claimed_name').notNull().default(false),
+  proofHandle: text('proof_handle'),
+  stillHolding: boolean('still_holding'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }),
+}, (t) => ({
+  snapshotWalletUq: uniqueIndex('dcl_item_holder_snapshot_entries_uq').on(t.snapshotId, t.wallet),
+  snapshotRankIdx: index('dcl_item_holder_snapshot_entries_rank_idx').on(t.snapshotId, t.rank),
+}))

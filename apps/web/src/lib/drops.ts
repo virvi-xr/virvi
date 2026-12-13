@@ -13,7 +13,7 @@ export interface GiveawayAvailability { enabled: boolean; gasCovered: boolean }
 
 /** One row of GET /api/giveaways. `counts` is there when the server sends claim counts with the list. */
 export type GiveawaySummary = Pick<HostGiveaway,
-  'id' | 'name' | 'chain' | 'enabled' | 'walletAddress' | 'builderUrl' | 'startsAt' | 'endsAt' | 'claimCap' | 'minPresentSeconds' | 'pausedReason' | 'deleteState'
+  'id' | 'name' | 'chain' | 'enabled' | 'walletAddress' | 'builderUrl' | 'startsAt' | 'endsAt' | 'claimCap' | 'minPresentSeconds' | 'pausedReason' | 'deleteState' | 'allowlistSnapshotId'
 > & { createdAt: string; counts?: Partial<Record<GiveawayClaimStatus, number>> }
 
 /** One of the host's own items, from GET /api/giveaways/creator-items. */

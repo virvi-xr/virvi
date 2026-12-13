@@ -9,6 +9,7 @@ import { db } from '../db/connection.js'
 import { giveawayClaimMints, giveawayClaims, giveawayItems, giveaways, giveawayScenes, giveawayTxs } from '../db/schema.js'
 import type { Actor } from '../auth/actor.js'
 import { verifiedWalletsOf } from '../analytics/claims.js'
+import { loadOwnedSnapshotSummary, loadSnapshotSummaryById } from '../dcl-holders/snapshots.js'
 import { mayRunBeatsIn, sceneExists } from '../beats/service.js'
 import { GIVEAWAY_TRANSFER_GAS, GiveawayRpcError, giveawayChainClient, type GiveawayChainClient } from './chain.js'
 import { GiveawayError } from './errors.js'
@@ -116,6 +117,7 @@ function lightView(g: GiveawayRow) {
     id: g.id, name: g.name, chain: g.chain, enabled: g.enabled, walletAddress: g.walletAddress, builderUrl: giveawayBuilderUrl(g.chain),
     startsAt: g.startsAt?.toISOString() ?? null, endsAt: g.endsAt?.toISOString() ?? null, claimCap: g.claimCap,
     minPresentSeconds: g.minPresentSeconds, pausedReason: g.pausedReason, deleteState: g.deleteState ?? null,
+    allowlistSnapshotId: g.allowlistSnapshotId ?? null,
     createdAt: g.createdAt.toISOString(),
   }
 }
@@ -134,11 +136,12 @@ async function view(g: GiveawayRow): Promise<HostGiveaway> {
     if (e instanceof GiveawayRpcError) throw rpcDown()
     throw e
   }
-  const [items, scenes, counted] = await Promise.all([
+  const [items, scenes, counted, allowlistSnapshot] = await Promise.all([
     db.select().from(giveawayItems).where(eq(giveawayItems.giveawayId, g.id)),
     db.select({ sceneId: giveawayScenes.sceneId }).from(giveawayScenes).where(eq(giveawayScenes.giveawayId, g.id)),
     db.select({ status: giveawayClaims.status, n: sql<number>`count(*)::int` }).from(giveawayClaims)
       .where(eq(giveawayClaims.giveawayId, g.id)).groupBy(giveawayClaims.status),
+    loadSnapshotSummaryById(g.allowlistSnapshotId),
   ])
   const counts = claimCounts(counted)
   return {
@@ -146,6 +149,8 @@ async function view(g: GiveawayRow): Promise<HostGiveaway> {
     startsAt: g.startsAt?.toISOString() ?? null, endsAt: g.endsAt?.toISOString() ?? null, claimCap: g.claimCap,
     minPresentSeconds: g.minPresentSeconds, pausedReason: g.pausedReason, pausedAt: g.pausedAt?.toISOString() ?? null,
     deleteState: g.deleteState ?? null,
+    allowlistSnapshotId: g.allowlistSnapshotId ?? null,
+    allowlistSnapshot,
     items: items.sort(byItem).map((i) => ({
       id: i.id, contractAddress: i.contractAddress, itemId: i.itemId, name: i.name, thumbnail: i.imageUrl, rarity: i.rarity,
       mintState: i.mintState, remaining: i.remaining, checkedAt: i.checkedAt?.toISOString() ?? null,
@@ -193,9 +198,21 @@ export async function createGiveaway(c: GiveawayCaller, body: Record<string, unk
   const chain = (body.chain ?? 'polygon') as GiveawayChain
   if (!GIVEAWAY_CHAINS.includes(chain)) throw new GiveawayError(400, 'bad_chain', 'Pick Polygon.')
   if (chain === 'polygon-amoy' && !c.admin) throw new GiveawayError(403, 'forbidden', 'Test giveaways are for Virvi admins.')
+  let allowlistSnapshotId: string | null = null
+  if (body.allowlistSnapshotId !== undefined && body.allowlistSnapshotId !== null && body.allowlistSnapshotId !== '') {
+    if (typeof body.allowlistSnapshotId !== 'string' || !UUID.test(body.allowlistSnapshotId)) {
+      throw new GiveawayError(400, 'bad_allowlist_snapshot', 'Invalid allowlist snapshot ID.')
+    }
+    const owned = await loadOwnedSnapshotSummary(c.userId, body.allowlistSnapshotId)
+    if (!owned) {
+      throw new GiveawayError(404, 'allowlist_snapshot_not_found', 'Allowlist snapshot not found.')
+    }
+    allowlistSnapshotId = owned.id
+  }
   const wallet = newGiveawayWallet()
   const [g] = await db.insert(giveaways).values({
     ownerId: c.userId, name, chain, enabled: false, walletAddress: wallet.address, walletKeyEnc: wallet.keyEnc,
+    allowlistSnapshotId,
   }).returning()
   return lightView(g)
 }
@@ -229,6 +246,19 @@ export async function updateGiveaway(c: GiveawayCaller, id: string, patch: Recor
       throw new GiveawayError(400, 'bad_min_present', `The time in the scene must be 0 to ${GIVEAWAY_MIN_PRESENT_MAX_SECONDS / 60} minutes.`)
     }
     set.minPresentSeconds = v as number
+  }
+  if (patch.allowlistSnapshotId !== undefined) {
+    if (patch.allowlistSnapshotId === null || patch.allowlistSnapshotId === '') {
+      set.allowlistSnapshotId = null
+    } else if (typeof patch.allowlistSnapshotId === 'string' && UUID.test(patch.allowlistSnapshotId)) {
+      const owned = await loadOwnedSnapshotSummary(g.ownerId, patch.allowlistSnapshotId)
+      if (!owned) {
+        throw new GiveawayError(404, 'allowlist_snapshot_not_found', 'Allowlist snapshot not found.')
+      }
+      set.allowlistSnapshotId = owned.id
+    } else {
+      throw new GiveawayError(400, 'bad_allowlist_snapshot', 'Invalid allowlist snapshot ID.')
+    }
   }
   if (patch.enabled !== undefined) {
     if (typeof patch.enabled !== 'boolean') throw new GiveawayError(400, 'bad_request', 'Enabled must be true or false.')

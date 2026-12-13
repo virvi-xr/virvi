@@ -51,6 +51,14 @@ import {
   fetchCreatorPolygonItems,
   syncDclItem,
 } from '../dcl-holders/sync.js'
+import {
+  checkPublicSnapshotEligibility,
+  createHolderSnapshot,
+  getPublicSnapshot,
+  listCreatorSnapshots,
+  revokeCreatorSnapshot,
+  updateCreatorSnapshot,
+} from '../dcl-holders/snapshots.js'
 
 const VALID_SORTS = new Set<DclHoldersSort>(['quantity_desc', 'earliest_asc', 'latest_desc'])
 const VALID_HOLDING = new Set<DclHistoryHoldingFilter>(['all', 'holding', 'sold'])
@@ -510,6 +518,220 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
           .header('Content-Disposition', `attachment; filename="${filename}"`)
           .type('text/csv; charset=utf-8')
           .send(csvPayload.csv)
+      } catch (err) {
+        return handleHoldersError(err, request, reply)
+      }
+    },
+  )
+
+  // ── Phase 2 (LIV-332): Allowlist Snapshots & Shareable Eligibility Page ──
+
+  /**
+   * POST /api/dcl/items/:contractAddress/:itemId/snapshots
+   * Freezes the filtered holders/buyers list into an immutable snapshot (creator/manager only).
+   */
+  app.post<{
+    Params: { contractAddress: string; itemId: string }
+    Body: Record<string, unknown>
+  }>(
+    '/api/dcl/items/:contractAddress/:itemId/snapshots',
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      if (!requireDashboardAccount(request, reply)) return
+      const parsed = parseItemParams(request.params, reply)
+      if (!parsed) return
+
+      const b = (request.body && typeof request.body === 'object' ? request.body : {}) as Record<string, unknown>
+      const viewRaw = typeof b.view === 'string' && b.view.trim() ? b.view.trim() : 'history'
+      if (viewRaw !== 'holders' && viewRaw !== 'history') {
+        return reply.status(400).send({ error: 'invalid_view', message: '"view" must be holders or history.' })
+      }
+      const publicMode = b.publicMode === 'list' ? 'list' : 'checker'
+      const isPublic = b.isPublic === true
+      const title = typeof b.title === 'string' ? b.title : undefined
+
+      let holdersFilters: { search?: string; minQuantity?: number; sort?: DclHoldersSort } | undefined
+      let historyFilters: ReturnType<typeof parseHistoryQuery> = null
+
+      if (viewRaw === 'history') {
+        historyFilters = parseHistoryQuery(b, reply)
+        if (!historyFilters) return
+      } else {
+        const sortRaw = typeof b.sort === 'string' && b.sort.trim() ? b.sort.trim() : 'quantity_desc'
+        if (!VALID_SORTS.has(sortRaw as DclHoldersSort)) {
+          return reply.status(400).send({ error: 'invalid_sort', message: 'Invalid sort option.' })
+        }
+        let minQuantity = 1
+        if (b.minQuantity !== undefined && b.minQuantity !== '') {
+          const parsedMin = parsePositiveInt(b.minQuantity, 100_000)
+          if (parsedMin === null) {
+            return reply.status(400).send({ error: 'invalid_min_quantity', message: '"minQuantity" must be a positive integer.' })
+          }
+          minQuantity = parsedMin
+        }
+        holdersFilters = {
+          search: typeof b.search === 'string' ? b.search.slice(0, 120) : '',
+          minQuantity,
+          sort: sortRaw as DclHoldersSort,
+        }
+      }
+
+      const filterSummary =
+        viewRaw === 'history' && historyFilters
+          ? {
+              firstN: historyFilters.firstN,
+              holding: historyFilters.holding,
+              from: typeof b.from === 'string' && b.from.trim() ? b.from.trim() : null,
+              to: typeof b.to === 'string' && b.to.trim() ? b.to.trim() : null,
+              includeFreeMints: historyFilters.includeFreeMints,
+              includeSecondary: historyFilters.includeSecondary,
+              dedupeBuyers: historyFilters.dedupeBuyers,
+              ...(historyFilters.search ? { search: historyFilters.search } : {}),
+            }
+          : {
+              minQuantity: holdersFilters?.minQuantity ?? 1,
+              sort: holdersFilters?.sort ?? 'quantity_desc',
+              ...(holdersFilters?.search ? { search: holdersFilters.search } : {}),
+            }
+
+      try {
+        const snapshot = await createHolderSnapshot(request.user.id, parsed.contractAddress, parsed.itemId, {
+          view: viewRaw,
+          title,
+          isPublic,
+          publicMode,
+          holdersFilters,
+          historyFilters: historyFilters ?? undefined,
+          filterSummary,
+        })
+        return reply.status(201).send({ snapshot })
+      } catch (err) {
+        return handleHoldersError(err, request, reply)
+      }
+    },
+  )
+
+  /**
+   * GET /api/dcl/snapshots
+   * Lists the signed-in creator's active (non-revoked) allowlist snapshots.
+   */
+  app.get<{ Querystring: { contractAddress?: string; itemId?: string } }>(
+    '/api/dcl/snapshots',
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      if (!requireDashboardAccount(request, reply)) return
+      try {
+        const snapshots = await listCreatorSnapshots(request.user.id, {
+          contractAddress: request.query.contractAddress,
+          itemId: request.query.itemId,
+        })
+        return reply.send({ snapshots })
+      } catch (err) {
+        return handleHoldersError(err, request, reply)
+      }
+    },
+  )
+
+  /**
+   * PATCH /api/dcl/snapshots/:snapshotId
+   * Toggle public eligibility link on/off, switch `checker`/`list` mode, rename, or rotate slug.
+   */
+  app.patch<{ Params: { snapshotId: string }; Body: Record<string, unknown> }>(
+    '/api/dcl/snapshots/:snapshotId',
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      if (!requireDashboardAccount(request, reply)) return
+      const b = (request.body && typeof request.body === 'object' ? request.body : {}) as Record<string, unknown>
+      if (b.publicMode !== undefined && b.publicMode !== 'checker' && b.publicMode !== 'list') {
+        return reply.status(400).send({ error: 'invalid_public_mode', message: '"publicMode" must be checker or list.' })
+      }
+      try {
+        const snapshot = await updateCreatorSnapshot(request.user.id, request.params.snapshotId, {
+          title: typeof b.title === 'string' ? b.title : undefined,
+          isPublic: typeof b.isPublic === 'boolean' ? b.isPublic : undefined,
+          publicMode: b.publicMode === 'list' || b.publicMode === 'checker' ? b.publicMode : undefined,
+          rotateSlug: b.rotateSlug === true,
+        })
+        return reply.send({ snapshot })
+      } catch (err) {
+        return handleHoldersError(err, request, reply)
+      }
+    },
+  )
+
+  /**
+   * DELETE /api/dcl/snapshots/:snapshotId
+   * Revokes a snapshot and immediately shuts down its public eligibility link.
+   */
+  app.delete<{ Params: { snapshotId: string } }>(
+    '/api/dcl/snapshots/:snapshotId',
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      if (!requireDashboardAccount(request, reply)) return
+      try {
+        const res = await revokeCreatorSnapshot(request.user.id, request.params.snapshotId)
+        return reply.send(res)
+      } catch (err) {
+        return handleHoldersError(err, request, reply)
+      }
+    },
+  )
+
+  /**
+   * GET /api/public/dcl-holders/:slug
+   * Public read-only eligibility snapshot metadata (and opt-in shortened list if `publicMode === 'list'`).
+   * Unauthenticated, strictly rate-limited, returns 404 when private or revoked.
+   */
+  app.get<{ Params: { slug: string } }>(
+    '/api/public/dcl-holders/:slug',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      try {
+        const snap = await getPublicSnapshot(request.params.slug)
+        if (!snap) {
+          return reply.status(404).send({
+            error: 'snapshot_not_found',
+            message: 'This eligibility page is not available or has been turned off by the creator.',
+          })
+        }
+        return reply.send({ snapshot: snap })
+      } catch (err) {
+        return handleHoldersError(err, request, reply)
+      }
+    },
+  )
+
+  /**
+   * GET /api/public/dcl-holders/:slug/check?wallet=0x...
+   * Privacy-preserving single-wallet eligibility lookup (rate-limited).
+   */
+  app.get<{ Params: { slug: string }; Querystring: { wallet?: string } }>(
+    '/api/public/dcl-holders/:slug/check',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      try {
+        const result = await checkPublicSnapshotEligibility(request.params.slug, request.query.wallet ?? '')
+        if (!result) {
+          return reply.status(404).send({
+            error: 'snapshot_not_found',
+            message: 'This eligibility page is not available or has been turned off by the creator.',
+          })
+        }
+        return reply.send(result)
       } catch (err) {
         return handleHoldersError(err, request, reply)
       }

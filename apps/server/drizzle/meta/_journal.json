@@ -197,6 +197,13 @@
       "when": 1797072867502,
       "tag": "0027_perfect_jazinda",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797138527791,
+      "tag": "0028_absurd_vance_astro",
+      "breakpoints": true
     }
   ]
 }

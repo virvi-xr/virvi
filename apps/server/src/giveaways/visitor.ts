@@ -11,6 +11,7 @@ import { isWalletBlocked } from '../auth/wallet-blocks.js'
 import { platformCheck } from '../beats/platform-checks.js'
 import { isNewWallet, takeNewWallet } from '../beats/new-wallet-limit.js'
 import type { VisitorCaller } from '../beats/visitor.js'
+import { isWalletOnSnapshotAllowlist } from '../dcl-holders/snapshots.js'
 import { GiveawayError } from './errors.js'
 
 /**
@@ -34,6 +35,7 @@ const closed = () => new GiveawayError(409, 'closed', 'This giveaway is closed.'
 const soldOut = () => new GiveawayError(409, 'sold_out', 'This giveaway ran out.')
 const profileRequired = () => new GiveawayError(403, 'profile_required', 'Set up your Decentraland profile (an avatar) first, then come back to claim.')
 const walletBlocked = () => new GiveawayError(403, 'wallet_blocked', "This wallet can't claim giveaways any more.")
+const notOnAllowlist = () => new GiveawayError(403, 'not_on_allowlist', 'This wallet is not on the reward allowlist for this giveaway.')
 
 /** The per-network new-wallet limit BEATs use (beats/new-wallet-limit.ts), shared with them. */
 async function checkNewWallet(ip: string | null | undefined, wallet: string, now: Date): Promise<void> {
@@ -228,6 +230,9 @@ export async function trackGiveaway(
   if (why) throw closed()
   await walletChecks(c, c.wallet, now)
   const wallet = c.wallet.toLowerCase()
+  if (g.allowlistSnapshotId && !(await isWalletOnSnapshotAllowlist(g.allowlistSnapshotId, wallet))) {
+    throw notOnAllowlist()
+  }
   await db.insert(giveawayClaims).values({
     giveawayId: g.id, userId: c.userId, wallet, consentVersion: GIVEAWAY_CONSENT_VERSION, consentedAt: now, lastSeenAt: now, createdAt: now,
   }).onConflictDoNothing()
@@ -276,7 +281,12 @@ export async function claimGiveaway(
   const seen = await giveawayOnScene(sceneId, id)
   const pre = await myClaim(db, seen.id, c.userId)
   if (!pre) throw notTracking()
-  if (pre.status === 'present') await walletChecks(c, pre.wallet, now)
+  if (pre.status === 'present') {
+    await walletChecks(c, pre.wallet, now)
+    if (seen.allowlistSnapshotId && !(await isWalletOnSnapshotAllowlist(seen.allowlistSnapshotId, pre.wallet))) {
+      throw notOnAllowlist()
+    }
+  }
   await db.transaction(async (tx) => {
     const [g] = await tx.select().from(giveaways).where(eq(giveaways.id, seen.id)).for('update')
     if (!g) throw notFound()

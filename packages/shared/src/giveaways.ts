@@ -70,6 +70,13 @@ export interface AvailableGiveaway { name: string; test: boolean; giveawayId?: s
 
 export type GiveawayMintState = 'ready' | 'not_minter' | 'not_approved' | 'sold_out'
 
+export interface GiveawayAllowlistSnapshotSummary {
+  id: string
+  title: string
+  walletCount: number
+  capturedAt: string
+}
+
 /** What a host sees of one giveaway (never the wallet's key). */
 export interface HostGiveaway {
   id: string
@@ -85,6 +92,8 @@ export interface HostGiveaway {
   pausedReason: GiveawayPauseReason | null
   pausedAt: string | null
   deleteState: 'returning' | null
+  allowlistSnapshotId?: string | null
+  allowlistSnapshot?: GiveawayAllowlistSnapshotSummary | null
   items: {
     id: string
     contractAddress: string | null

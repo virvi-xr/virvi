@@ -16,6 +16,8 @@ import { accountRequired, openSignUp, readTextRecovering, sendRecovering, type B
 import { backupPath } from './backup'
 import type {
   DclCreatorCollectionsResponse,
+  DclHolderSnapshotDto,
+  DclHolderSnapshotPublicMode,
   DclHistoryResponse,
   DclHoldersResponse,
   DclItemRefreshResponse,
@@ -877,6 +879,36 @@ function useRealApi() {
         buildExportCsvPath(contractAddress, itemId, view, holdersFilters, historyFilters),
         `dcl-item-${itemId}-${view}.csv`,
       ),
+    // Decentraland Item Holders Phase 2: Allowlist Snapshots & Shareable Eligibility (LIV-332)
+    createDclHolderSnapshot: (
+      contractAddress: string,
+      itemId: string,
+      body: Record<string, unknown>,
+    ) =>
+      apiFetch<{ snapshot: DclHolderSnapshotDto }>(
+        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/snapshots`,
+        { method: 'POST', userAction: true, body: JSON.stringify(body) },
+      ),
+    listDclHolderSnapshots: (opts?: { contractAddress?: string; itemId?: string }) => {
+      const sp = new URLSearchParams()
+      if (opts?.contractAddress) sp.set('contractAddress', opts.contractAddress)
+      if (opts?.itemId) sp.set('itemId', opts.itemId)
+      const qs = sp.toString()
+      return apiFetch<{ snapshots: DclHolderSnapshotDto[] }>(`/api/dcl/snapshots${qs ? `?${qs}` : ''}`)
+    },
+    updateDclHolderSnapshot: (
+      snapshotId: string,
+      patch: { title?: string; isPublic?: boolean; publicMode?: DclHolderSnapshotPublicMode; rotateSlug?: boolean },
+    ) =>
+      apiFetch<{ snapshot: DclHolderSnapshotDto }>(
+        `/api/dcl/snapshots/${encodeURIComponent(snapshotId)}`,
+        { method: 'PATCH', userAction: true, body: JSON.stringify(patch) },
+      ),
+    revokeDclHolderSnapshot: (snapshotId: string) =>
+      apiFetch<{ revoked: true }>(
+        `/api/dcl/snapshots/${encodeURIComponent(snapshotId)}`,
+        { method: 'DELETE', userAction: true },
+      ),
     /** LIV-37: the getting-started checklist. */
     getOnboarding: () => apiFetch<Onboarding>('/api/me/onboarding'),
     dismissOnboarding: (dismissed: boolean) => apiFetch<Onboarding>('/api/me/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
@@ -1239,9 +1271,9 @@ function useRealApi() {
     getGiveawayAvailability: () => apiFetch<GiveawayAvailability>('/api/giveaways/availability'),
     getGiveaways: () => apiFetch<{ giveaways: GiveawaySummary[] }>('/api/giveaways'),
     getGiveaway: (id: string) => apiFetch<HostGiveaway>(`/api/giveaways/${encodeURIComponent(id)}`),
-    createGiveaway: (data: { name: string; chain?: GiveawayChain }) =>
+    createGiveaway: (data: { name: string; chain?: GiveawayChain; allowlistSnapshotId?: string | null }) =>
       apiFetch<{ giveaway: GiveawaySummary }>('/api/giveaways', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
-    updateGiveaway: (id: string, data: { name?: string; enabled?: boolean; startsAt?: string | null; endsAt?: string | null; claimCap?: number | null; minPresentSeconds?: number }) =>
+    updateGiveaway: (id: string, data: { name?: string; enabled?: boolean; startsAt?: string | null; endsAt?: string | null; claimCap?: number | null; minPresentSeconds?: number; allowlistSnapshotId?: string | null }) =>
       apiFetch<HostGiveaway>(`/api/giveaways/${encodeURIComponent(id)}`, { method: 'PATCH', userAction: true, body: JSON.stringify(data) }),
     deleteGiveaway: (id: string) =>
       apiFetch<{ id: string; deleteState: 'returning' }>(`/api/giveaways/${encodeURIComponent(id)}`, { method: 'DELETE', userAction: true }),
