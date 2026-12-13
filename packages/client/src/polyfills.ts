@@ -1,13 +1,28 @@
 /**
  * Minimal network polyfills for sandboxed runtimes (notably Decentraland's scene runtime),
- * which provide `fetch` and `WebSocket` but neither `URL` nor `XMLHttpRequest`.
- * colyseus.js needs both: `new URL()` in its Client constructor, and XMLHttpRequest (via httpie)
- * for matchmaking. Installed only when missing; native implementations are left alone.
+ * which provide `fetch` and `WebSocket` (sometimes only in lexical scope or with a frozen
+ * `globalThis` / shadowed `XMLHttpRequest`) but neither `URL` nor `XMLHttpRequest`.
+ * Installed only when missing; native implementations are left alone.
  */
 
 type AnyGlobal = Record<string, any>
+export type FetchLike = (url: string, init?: Record<string, unknown>) => Promise<any>
 
-class MinimalURL {
+/**
+ * Resolves `fetch` from either lexical scope (e.g. Decentraland's WebWorker scene sandbox)
+ * or `globalThis`. Returns `null` when unavailable.
+ */
+export function resolveFetch(): FetchLike | null {
+  try {
+    if (typeof fetch === 'function') return fetch as unknown as FetchLike
+  } catch {
+    // ignore
+  }
+  const g = globalThis as AnyGlobal
+  return typeof g.fetch === 'function' ? (g.fetch as FetchLike) : null
+}
+
+export class MinimalURL {
   href: string
   protocol: string
   hostname: string
@@ -65,7 +80,11 @@ class FetchXMLHttpRequest {
   }
 
   send(body?: string | null): void {
-    const doFetch = (globalThis as AnyGlobal).fetch as (url: string, init: unknown) => Promise<any>
+    const doFetch = resolveFetch()
+    if (!doFetch) {
+      this.onerror?.({ type: 'error', message: 'fetch is not available' })
+      return
+    }
     doFetch(this.url, { method: this.method, headers: this.headers, body: body ?? undefined })
       .then(async (res: any) => {
         this.status = res.status
@@ -83,6 +102,14 @@ class FetchXMLHttpRequest {
 
 export function ensureNetworkPolyfills(): void {
   const g = globalThis as AnyGlobal
-  if (typeof g.URL === 'undefined') g.URL = MinimalURL
-  if (typeof g.XMLHttpRequest === 'undefined' && typeof g.fetch === 'function') g.XMLHttpRequest = FetchXMLHttpRequest
+  try {
+    if (typeof g.URL === 'undefined') g.URL = MinimalURL
+  } catch {
+    // Frozen/proxied globalThis in sandboxed runtimes
+  }
+  try {
+    if (typeof g.XMLHttpRequest === 'undefined' && resolveFetch()) g.XMLHttpRequest = FetchXMLHttpRequest
+  } catch {
+    // Frozen/proxied globalThis in sandboxed runtimes (ColyseusManager uses fetch directly)
+  }
 }

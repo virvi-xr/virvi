@@ -1777,7 +1777,7 @@ var require_hud_protocol = __commonJS({
     exports.REDEPLOY_REQUIRED = "redeploy_required";
     exports.HUD_VERSION_HEADER = "x-virvi-hud-version";
     exports.DCL_HUD_VERSION = "2.26.0";
-    exports.DCL_HUD_LATEST = "2.25.1";
+    exports.DCL_HUD_LATEST = "2.26.0";
     function parseHudVersion(v) {
       if (typeof v !== "string")
         return null;
@@ -2361,7 +2361,7 @@ var require_errors = __commonJS({
     exports.CLIENT_ERROR_KINDS = ["api", "crash", "exception", "rejection", "console"];
     var REPORT_EVENT_KINDS = [...exports.CLIENT_ERROR_KINDS, "report"];
     var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    var CODE_PATHS = /^((?:https?:\/\/[^/]+)?\/(?:api\/(?:hyperfy|ar)\/pair|pair\/headset|pair|u|s|api\/upload|studio\/invite|api\/studio\/invite-links)\/)(?!headset(?:\/|$))[^/?#]+/;
+    var CODE_PATHS = /^((?:https?:\/\/[^/]+)?\/(?:api\/(?:hyperfy|ar|sl)\/pair|pair\/(?:headset|preview|sl)|pair|u|s|api\/upload|api\/preview\/requests|studio\/invite|api\/studio\/invite-links)\/)(?!(?:headset|preview|sl)(?:\/|$))[^/?#]+/;
     var SECRET_KEYS = "token|code|key|secret|session|sig|signature|password|passwd|pwd|auth|apikey|api_key|access_token|refresh_token|client_secret";
     var RE = {
       jwt: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]*)?/g,
@@ -5451,6 +5451,57 @@ var require_studio_selection = __commonJS({
   }
 });
 
+// ../shared/dist/dcl-holders.js
+var require_dcl_holders = __commonJS({
+  "../shared/dist/dcl-holders.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.parseDclItemInput = parseDclItemInput;
+    var ADDRESS_RE = /^0x[0-9a-f]{40}$/i;
+    var DECIMAL_UINT_RE = /^\d{1,78}$/;
+    var ALLOWED_MARKETPLACE_HOSTS = /* @__PURE__ */ new Set([
+      "decentraland.org",
+      "www.decentraland.org",
+      "market.decentraland.org"
+    ]);
+    function parseDclItemInput(raw) {
+      if (typeof raw !== "string")
+        return null;
+      const input = raw.trim();
+      if (!input || input.length > 512 || /[\u0000-\u001f\u007f]/.test(input))
+        return null;
+      const urnMatch = /^urn:decentraland:matic:collections-v2:(0x[0-9a-f]{40}):(\d{1,78})$/i.exec(input);
+      if (urnMatch) {
+        return {
+          network: "MATIC",
+          contractAddress: urnMatch[1].toLowerCase(),
+          itemId: urnMatch[2]
+        };
+      }
+      const shortMatch = /^(0x[0-9a-f]{40})[:/](\d{1,78})$/i.exec(input);
+      if (shortMatch) {
+        return {
+          network: "MATIC",
+          contractAddress: shortMatch[1].toLowerCase(),
+          itemId: shortMatch[2]
+        };
+      }
+      const urlMatch = /^https:\/\/(decentraland\.org|www\.decentraland\.org|market\.decentraland\.org)\/(?:marketplace\/)?contracts\/(0x[0-9a-f]{40})\/items\/(\d{1,78})\/?(?:[?#].*)?$/i.exec(input);
+      if (!urlMatch)
+        return null;
+      if (!ALLOWED_MARKETPLACE_HOSTS.has(urlMatch[1].toLowerCase()))
+        return null;
+      if (!ADDRESS_RE.test(urlMatch[2]) || !DECIMAL_UINT_RE.test(urlMatch[3]))
+        return null;
+      return {
+        network: "MATIC",
+        contractAddress: urlMatch[2].toLowerCase(),
+        itemId: urlMatch[3]
+      };
+    }
+  }
+});
+
 // ../shared/dist/index.js
 var require_dist = __commonJS({
   "../shared/dist/index.js"(exports) {
@@ -5530,6 +5581,7 @@ var require_dist = __commonJS({
     __exportStar(require_interactive_packs(), exports);
     __exportStar(require_boardgames(), exports);
     __exportStar(require_studio_selection(), exports);
+    __exportStar(require_dcl_holders(), exports);
   }
 });
 
@@ -10061,9 +10113,9 @@ var require_Room = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/httpie@2.0.0-next.13/node_modules/httpie/xhr/index.mjs
-var xhr_exports = {};
-__export(xhr_exports, {
+// virvi-fetch-httpie:httpie
+var httpie_exports = {};
+__export(httpie_exports, {
   del: () => del,
   get: () => get,
   patch: () => patch,
@@ -10071,62 +10123,42 @@ __export(xhr_exports, {
   put: () => put,
   send: () => send
 });
-function apply(src, tar) {
-  tar.headers = src.headers || {};
-  tar.statusMessage = src.statusText;
-  tar.statusCode = src.status;
-  tar.data = src.response;
-}
-function send(method, uri, opts) {
-  return new Promise(function(res, rej) {
-    opts = opts || {};
-    var req = new XMLHttpRequest();
-    var k, tmp, arr, str2 = opts.body;
-    var headers = opts.headers || {};
-    if (opts.timeout) req.timeout = opts.timeout;
-    req.ontimeout = req.onerror = function(err) {
-      err.timeout = err.type == "timeout";
-      rej(err);
-    };
-    req.open(method, uri.href || uri);
-    req.onload = function() {
-      arr = req.getAllResponseHeaders().trim().split(/[\r\n]+/);
-      apply(req, req);
-      while (tmp = arr.shift()) {
-        tmp = tmp.split(": ");
-        req.headers[tmp.shift().toLowerCase()] = tmp.join(": ");
-      }
-      tmp = req.headers["content-type"];
-      if (tmp && !!~tmp.indexOf("application/json")) {
-        try {
-          req.data = JSON.parse(req.data, opts.reviver);
-        } catch (err) {
-          apply(req, err);
-          return rej(err);
-        }
-      }
-      (req.status >= 400 ? rej : res)(req);
-    };
-    if (typeof FormData < "u" && str2 instanceof FormData) {
-    } else if (str2 && typeof str2 == "object") {
-      headers["content-type"] = "application/json";
-      str2 = JSON.stringify(str2);
+async function send(method, uri, opts) {
+  opts = opts || {};
+  const fn = typeof fetch === "function" ? fetch : globalThis.fetch;
+  if (typeof fn !== "function") throw new Error("fetch is not available");
+  const url = typeof uri === "string" ? uri : uri.href;
+  const headers = Object.assign({}, opts.headers);
+  let body = opts.body;
+  if (body && typeof body === "object") {
+    body = JSON.stringify(body);
+    if (!headers["Content-Type"] && !headers["content-type"]) headers["Content-Type"] = "application/json";
+  }
+  const res = await fn(url, { method, headers, body });
+  const text = typeof res.text === "function" ? await res.text() : "";
+  let data = text;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
     }
-    req.withCredentials = !!opts.withCredentials;
-    for (k in headers) {
-      req.setRequestHeader(k, headers[k]);
-    }
-    req.send(str2);
+  }
+  const outHeaders = {};
+  res.headers?.forEach?.((v, k) => {
+    outHeaders[k.toLowerCase()] = v;
   });
+  const out = { statusCode: res.status, statusMessage: res.statusText || "", headers: outHeaders, data };
+  if (res.status >= 400) throw out;
+  return out;
 }
-var get, post, patch, del, put;
-var init_xhr = __esm({
-  "../../node_modules/.pnpm/httpie@2.0.0-next.13/node_modules/httpie/xhr/index.mjs"() {
-    get = /* @__PURE__ */ send.bind(send, "GET");
-    post = /* @__PURE__ */ send.bind(send, "POST");
-    patch = /* @__PURE__ */ send.bind(send, "PATCH");
-    del = /* @__PURE__ */ send.bind(send, "DELETE");
-    put = /* @__PURE__ */ send.bind(send, "PUT");
+var get, post, put, patch, del;
+var init_httpie = __esm({
+  "virvi-fetch-httpie:httpie"() {
+    get = (u, o) => send("GET", u, o);
+    post = (u, o) => send("POST", u, o);
+    put = (u, o) => send("PUT", u, o);
+    patch = (u, o) => send("PATCH", u, o);
+    del = (u, o) => send("DELETE", u, o);
   }
 });
 
@@ -10164,7 +10196,7 @@ var require_HTTP = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.HTTP = void 0;
     var ServerError_1 = require_ServerError();
-    var httpie = __importStar((init_xhr(), __toCommonJS(xhr_exports)));
+    var httpie = __importStar((init_httpie(), __toCommonJS(httpie_exports)));
     var HTTP = class {
       constructor(client, headers = {}) {
         this.client = client;
@@ -10791,7 +10823,18 @@ var require_polyfills = __commonJS({
   "../client/dist/polyfills.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
+    exports.MinimalURL = void 0;
+    exports.resolveFetch = resolveFetch;
     exports.ensureNetworkPolyfills = ensureNetworkPolyfills;
+    function resolveFetch() {
+      try {
+        if (typeof fetch === "function")
+          return fetch;
+      } catch {
+      }
+      const g = globalThis;
+      return typeof g.fetch === "function" ? g.fetch : null;
+    }
     var MinimalURL = class {
       href;
       protocol;
@@ -10818,6 +10861,7 @@ var require_polyfills = __commonJS({
         return this.href;
       }
     };
+    exports.MinimalURL = MinimalURL;
     var FetchXMLHttpRequest = class {
       status = 0;
       statusText = "";
@@ -10843,7 +10887,11 @@ var require_polyfills = __commonJS({
         return this.responseHeaders;
       }
       send(body) {
-        const doFetch = globalThis.fetch;
+        const doFetch = resolveFetch();
+        if (!doFetch) {
+          this.onerror?.({ type: "error", message: "fetch is not available" });
+          return;
+        }
         doFetch(this.url, { method: this.method, headers: this.headers, body: body ?? void 0 }).then(async (res) => {
           this.status = res.status;
           this.statusText = res.statusText || "";
@@ -10858,10 +10906,16 @@ var require_polyfills = __commonJS({
     };
     function ensureNetworkPolyfills() {
       const g = globalThis;
-      if (typeof g.URL === "undefined")
-        g.URL = MinimalURL;
-      if (typeof g.XMLHttpRequest === "undefined" && typeof g.fetch === "function")
-        g.XMLHttpRequest = FetchXMLHttpRequest;
+      try {
+        if (typeof g.URL === "undefined")
+          g.URL = MinimalURL;
+      } catch {
+      }
+      try {
+        if (typeof g.XMLHttpRequest === "undefined" && resolveFetch())
+          g.XMLHttpRequest = FetchXMLHttpRequest;
+      } catch {
+      }
     }
   }
 });
@@ -10874,6 +10928,71 @@ var require_colyseus = __commonJS({
     exports.ColyseusManager = void 0;
     var colyseus_js_1 = require_lib();
     var polyfills_js_1 = require_polyfills();
+    var ColyseusHttpError = class extends Error {
+      code;
+      constructor(code, message) {
+        super(message);
+        this.code = code;
+        this.name = "ServerError";
+      }
+    };
+    function installFetchHttpTransport(client) {
+      const http = client.http;
+      if (!http)
+        return;
+      http.request = async function fetchRequest(method, path, options = {}) {
+        const fetchFn = (0, polyfills_js_1.resolveFetch)();
+        if (!fetchFn) {
+          throw new ColyseusHttpError(0, "fetch is not available in this runtime");
+        }
+        const url = client.getHttpEndpoint(path);
+        const opts = typeof http.getOptions === "function" ? http.getOptions({ ...options }) : { ...options };
+        const verb = method === "del" ? "DELETE" : method.toUpperCase();
+        let res;
+        try {
+          res = await fetchFn(url, {
+            method: verb,
+            headers: opts.headers ?? {},
+            body: opts.body
+          });
+        } catch (e) {
+          throw new ColyseusHttpError(0, e?.message || String(e));
+        }
+        const text = typeof res.text === "function" ? await res.text() : "";
+        let data = text;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+          }
+        }
+        const headers = {};
+        res.headers?.forEach?.((value, key) => {
+          headers[key.toLowerCase()] = value;
+        });
+        if (res.status < 200 || res.status >= 300) {
+          const msg = (data && typeof data === "object" && "error" in data && typeof data.error === "string" ? data.error : null) || res.statusText || text || `HTTP ${res.status}`;
+          throw new ColyseusHttpError(res.status, msg);
+        }
+        return {
+          statusCode: res.status,
+          statusMessage: res.statusText || "",
+          headers,
+          data
+        };
+      };
+    }
+    function parseEndpointSettings(wssUrl) {
+      const u = new polyfills_js_1.MinimalURL(wssUrl);
+      const secure = u.protocol === "https:" || u.protocol === "wss:";
+      const port = Number(u.port || (secure ? 443 : 80));
+      return {
+        hostname: u.hostname,
+        pathname: u.pathname === "/" ? "" : u.pathname,
+        port,
+        secure
+      };
+    }
     var ColyseusManager = class {
       client = null;
       room = null;
@@ -10881,7 +11000,9 @@ var require_colyseus = __commonJS({
       leaveHandlers = /* @__PURE__ */ new Set();
       connect(wssUrl) {
         (0, polyfills_js_1.ensureNetworkPolyfills)();
-        this.client = new colyseus_js_1.Client(wssUrl);
+        const client = new colyseus_js_1.Client(parseEndpointSettings(wssUrl));
+        installFetchHttpTransport(client);
+        this.client = client;
       }
       async joinSceneRoom(sceneId, joinOptions = {}) {
         if (!this.client)
@@ -15989,10 +16110,13 @@ var require_Virvi = __commonJS({
         }, this.adapter, rebind ? { signedOnly: true } : renew ? { signedOnly: true, keepSceneId: this._binding?.sceneId ?? void 0 } : {});
         if (http !== this.http)
           return;
+        const before = this._binding?.sceneId ?? null;
         this._user = authResponse.user;
         this._binding = authResponse.scene ?? null;
         this._editingStatus = authResponse.editing ?? null;
         if (!renew && !rebind)
+          return;
+        if (rebind && (before === null || this._binding?.sceneId !== before))
           return;
         try {
           if (this.colyseus.getRoom())
@@ -17458,7 +17582,7 @@ var require_dashboard_url = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.dashboardOriginFor = dashboardOriginFor2;
-    exports.dashboardUrlFor = dashboardUrlFor2;
+    exports.dashboardUrlFor = dashboardUrlFor;
     exports.analyticsUrlFor = analyticsUrlFor2;
     exports.handoffUrlFor = handoffUrlFor2;
     function dashboardOriginFor2(apiUrl) {
@@ -17485,11 +17609,11 @@ var require_dashboard_url = __commonJS({
         return `${protocol}//${hostname.replace("-api.", ".")}${port}`;
       return `${protocol}//${hostname}${port}`;
     }
-    function dashboardUrlFor2(apiUrl) {
+    function dashboardUrlFor(apiUrl) {
       return dashboardOriginFor2(apiUrl) ?? "https://virvi.io";
     }
     function analyticsUrlFor2(apiUrl, sceneId) {
-      return `${dashboardUrlFor2(apiUrl)}/analytics/?scene=${encodeURIComponent(sceneId)}`;
+      return `${dashboardUrlFor(apiUrl)}/analytics/?scene=${encodeURIComponent(sceneId)}`;
     }
     function handoffUrlFor2(apiUrl, code, next) {
       const origin = dashboardOriginFor2(apiUrl);
@@ -20175,7 +20299,7 @@ function Btn({ label, onPress, width, color, off }) {
 }
 function ExactPanel({ s, act }) {
   const values = s.values;
-  const apply2 = (axis) => {
+  const apply = (axis) => {
     const text = typed[axis];
     if (text === void 0)
       return;
@@ -20197,10 +20321,10 @@ function ExactPanel({ s, act }) {
         ReactEcs3.createElement(Label2, { value: axis.toUpperCase(), fontSize: 12, color: LOCK_COLORS[axis], uiTransform: { width: 16, height: 36 } }),
         ReactEcs3.createElement(Input, { uiTransform: { width: 120, height: 36 }, uiBackground: { color: BTN }, color: WHITE, placeholderColor: DIM, placeholder: fmt(values[axis]), fontSize: 12, value: typed[axis] ?? fmt(values[axis]), onChange: (v) => {
           typed[axis] = v;
-        }, onSubmit: () => apply2(axis) })
+        }, onSubmit: () => apply(axis) })
       )),
       ReactEcs3.createElement(UiEntity3, { uiTransform: { flexGrow: 1 } }),
-      ReactEcs3.createElement(Btn, { label: "Apply", width: 64, color: ACCENT, off: s.saving, onPress: () => AXES.forEach(apply2) })
+      ReactEcs3.createElement(Btn, { label: "Apply", width: 64, color: ACCENT, off: s.saving, onPress: () => AXES.forEach(apply) })
     )
   );
 }
@@ -20374,7 +20498,6 @@ var ENTRY_ERRORS = {
   wallet_required: "Sign in with a wallet to enter.",
   scene_pass_required: ENTRY_UNAVAILABLE,
   scene_pass_not_allowed: ENTRY_UNAVAILABLE,
-  preview_pass_not_allowed: ENTRY_UNAVAILABLE,
   consent_required: "Agree to the raffle terms to enter.",
   not_entered: "You're not in this raffle.",
   raffle_not_found: "This raffle has ended."
@@ -20571,9 +20694,6 @@ var state2 = {
   roleDraftWallet: "",
   roleDraftRole: "editor",
   confirmTransfer: null,
-  editingOff: null,
-  rolesHidden: false,
-  retired: false,
   media: [],
   mediaLoaded: false,
   mediaFailed: false,
@@ -21005,24 +21125,6 @@ function ConnectedBanner() {
     )
   );
 }
-function EditingOffPanel() {
-  const p = state2.editingOff;
-  if (!p)
-    return null;
-  return ReactEcs4.createElement(
-    UiEntity4,
-    { uiTransform: { width: "100%", flexDirection: "column" } },
-    ReactEcs4.createElement(PanelHeader, { title: p.heading, subtitle: state2.currentSceneName || void 0, onClose: () => {
-      setHudVisible(false);
-    } }),
-    ReactEcs4.createElement(
-      UiEntity4,
-      { uiTransform: { width: "100%", flexDirection: "column", padding: 12 } },
-      ReactEcs4.createElement(Label3, { value: p.body, fontSize: 12, color: C2.text, textAlign: "top-left", uiTransform: { width: "100%", height: 60, margin: { bottom: 8 } } }),
-      p.button && ReactEcs4.createElement(Button, { label: p.button.label, color: C2.accent, onPress: () => onSceneAction?.(p.button.action), width: 316, height: 36, fontSize: 13 })
-    )
-  );
-}
 var ACTION_STATS = "__stats";
 function NavBar() {
   const panels = [
@@ -21034,14 +21136,11 @@ function NavBar() {
     { type: import_shared25.HUDPanelType.WORLD_STATUS, label: "Worlds" },
     { type: import_shared25.HUDPanelType.NOTIFICATIONS, label: "Alerts" }
   ];
-  const hasRoles = (state2.sceneRole === "host" || state2.sceneRole === "cohost") && !state2.rolesHidden;
-  const tabs = state2.editingOff ? [
-    { type: import_shared25.HUDPanelType.NOTIFICATIONS, label: "Alerts" },
-    { type: ACTION_STATS, label: "Stats" }
-  ] : [
+  const hasRoles = state2.sceneRole === "host" || state2.sceneRole === "cohost";
+  const tabs = [
     ...panels,
     ...hasRoles ? [{ type: import_shared25.HUDPanelType.ROLES, label: "Roles" }] : [],
-    ...canEditAll() && !state2.rolesHidden ? [{ type: import_shared25.HUDPanelType.RAFFLE, label: "Raffle" }] : [],
+    ...canEditAll() ? [{ type: import_shared25.HUDPanelType.RAFFLE, label: "Raffle" }] : [],
     ...canEditAll() ? [{ type: import_shared25.HUDPanelType.OPEN_MIC, label: "Mic" }] : [],
     // Only in scenes that have widgets: most don't
     ...canEditAll() && state2.widgets.length > 0 ? [{ type: import_shared25.HUDPanelType.WIDGETS, label: "Widgets" }] : [],
@@ -21100,7 +21199,7 @@ function NavBar() {
         } else if (p.type === import_shared25.HUDPanelType.EVENT_CONTROL) {
           state2.presetConfirm = null;
           state2.presetDraft = null;
-          if (opened && canEditAll() && !state2.rolesHidden)
+          if (opened && canEditAll())
             onSceneAction?.("presets_refresh");
           onPanelAction?.(p.type, "open");
         } else {
@@ -21499,13 +21598,13 @@ function MediaRow({ asset }) {
     placeable && ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { flexDirection: "row", alignItems: "center" } },
-      !state2.rolesHidden && ReactEcs4.createElement(Button, { label: "Rename", onPress: () => {
+      ReactEcs4.createElement(Button, { label: "Rename", onPress: () => {
         state2.renaming = { id: asset.id, draft: asset.name };
       }, width: 52, height: 24, fontSize: 10 }),
-      !state2.rolesHidden && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
+      ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
       state2.hudMode === "remote" ? ReactEcs4.createElement(Label3, { value: "Place in scene", fontSize: 10, color: C2.textDim, uiTransform: { width: 68 }, textAlign: "middle-right" }) : ReactEcs4.createElement(Button, { label: "Place", color: C2.accent, onPress: () => onSceneAction?.("media_place", { assetId: asset.id }), width: 56, height: 24, fontSize: 10 })
     ),
-    asset.status === "failed" && !state2.rolesHidden && ReactEcs4.createElement(Button, { label: "Dismiss", onPress: () => onSceneAction?.("media_dismiss", { assetId: asset.id }), width: 56, height: 24, fontSize: 10 })
+    asset.status === "failed" && ReactEcs4.createElement(Button, { label: "Dismiss", onPress: () => onSceneAction?.("media_dismiss", { assetId: asset.id }), width: 56, height: 24, fontSize: 10 })
   );
 }
 function UploadView() {
@@ -21538,8 +21637,6 @@ function UploadView() {
   );
 }
 function UploadButton() {
-  if (state2.rolesHidden)
-    return null;
   return ReactEcs4.createElement(Button, { label: "Upload", color: C2.accent, onPress: () => onSceneAction?.("media_upload_open"), width: 80, height: 24, fontSize: 10 });
 }
 function AssetBrowserPanel2() {
@@ -21653,7 +21750,7 @@ function EventControlPanel2() {
         ReactEcs4.createElement(Label3, { value: evt.name, fontSize: 11, color: C2.text }),
         ReactEcs4.createElement(Label3, { value: `Visitors: ${evt.visitorCount || 0}`, fontSize: 10, color: C2.textDim })
       )),
-      canEditAll() && !state2.rolesHidden && ReactEcs4.createElement(PresetsSection, null)
+      canEditAll() && ReactEcs4.createElement(PresetsSection, null)
     )
   );
 }
@@ -22450,8 +22547,8 @@ function VirviHUD() {
     UiEntity4,
     { uiTransform: { width: "100%", height: "100%", positionType: "absolute" } },
     overlays.map((Overlay, i) => ReactEcs4.createElement(Overlay, { key: i })),
-    !state2.retired && ReactEcs4.createElement(HUDToggleButton, null),
-    isHudVisible() && !state2.retired && (() => {
+    ReactEcs4.createElement(HUDToggleButton, null),
+    isHudVisible() && (() => {
       if (state2.setupOffer) {
         return ReactEcs4.createElement(SetupOfferScreen, null);
       }
@@ -22484,17 +22581,16 @@ function VirviHUD() {
             ReactEcs4.createElement(NavBar, null),
             ReactEcs4.createElement(UpdateNotice, null),
             ReactEcs4.createElement(SyncNotice, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
             state2.activePanel === import_shared25.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(NotificationsPanel, null),
-            state2.editingOff && state2.activePanel !== import_shared25.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(EditingOffPanel, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.OPEN_MIC && canEditAll() && ReactEcs4.createElement(OpenMicPanel, null),
-            !state2.editingOff && state2.activePanel === import_shared25.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
+            state2.activePanel === import_shared25.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
+            state2.activePanel === import_shared25.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
+            state2.activePanel === import_shared25.HUDPanelType.OPEN_MIC && canEditAll() && ReactEcs4.createElement(OpenMicPanel, null),
+            state2.activePanel === import_shared25.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
           );
         }
         return ReactEcs4.createElement(
@@ -22507,14 +22603,13 @@ function VirviHUD() {
           }, uiBackground: { color: C2.bg }, onMouseDown: markHudPress },
           ReactEcs4.createElement(NavBar, null),
           ReactEcs4.createElement(UpdateNotice, null),
-          ReactEcs4.createElement(SyncNotice, null),
-          state2.editingOff && ReactEcs4.createElement(EditingOffPanel, null)
+          ReactEcs4.createElement(SyncNotice, null)
         );
       }
       return null;
     })(),
-    isHudVisible() && !state2.retired && state2.connectionState === "connected" && !state2.isNewScene && ReactEcs4.createElement(NotificationToast, null),
-    state2.connectionState === "connected" && state2.editMode.active && canEdit() && !state2.editingOff && ReactEcs4.createElement(EditModeBar, { s: state2.editMode, act: (a, d) => onSceneAction?.(a, d) }),
+    isHudVisible() && state2.connectionState === "connected" && !state2.isNewScene && ReactEcs4.createElement(NotificationToast, null),
+    state2.connectionState === "connected" && state2.editMode.active && canEdit() && ReactEcs4.createElement(EditModeBar, { s: state2.editMode, act: (a, d) => onSceneAction?.(a, d) }),
     ReactEcs4.createElement(UpgradePrompt, null)
   );
 }
@@ -22620,22 +22715,6 @@ var DclHUDRenderer = class {
   /** LIV-32: a tenant's areas, from the setup status; null for everyone else. */
   setEditAreas(areas) {
     state2.editAreas = areas && areas.length ? areas : null;
-  }
-  /** The `sceneId` path's "Editing is off" panel, or null once editing is on. Closes any edit panel that was open. */
-  setEditingOff(panel) {
-    state2.editingOff = panel;
-    if (panel && state2.activePanel !== import_shared25.HUDPanelType.NOTIFICATIONS)
-      state2.activePanel = null;
-  }
-  /** No HUD for this wallet (true), or back again (false). The raffle, BEAT and other card overlays stay either way. */
-  retire(retired) {
-    state2.retired = retired;
-  }
-  /** A preview pass: hide Roles, Raffle, presets, upload links and library rename / dismiss (their routes refuse it). */
-  setRolesHidden(hidden) {
-    state2.rolesHidden = hidden;
-    if (hidden && (state2.activePanel === import_shared25.HUDPanelType.ROLES || state2.activePanel === import_shared25.HUDPanelType.RAFFLE))
-      state2.activePanel = null;
   }
   setSceneRole(role) {
     state2.sceneRole = role;
@@ -24312,7 +24391,7 @@ function startSceneRaffles(virvi, systems, opts) {
       return await virvi.getCurrentRaffle();
     } catch (err) {
       const code = errorCodeOf(err);
-      if (code?.startsWith("scene_pass_") || code === "preview_pass_not_allowed")
+      if (code?.startsWith("scene_pass_"))
         dispatch({ type: "eligibility", canEnter: false, reason: code });
       return null;
     }
@@ -26458,220 +26537,6 @@ function hudUpdateNotice(status, current = import_shared33.DCL_HUD_VERSION, dist
   return status.virviDeploys === false ? `${lead} Run npm install @virvixr/dcl@latest in the scene's folder and deploy it.` : `${lead} Redeploy it from the Virvi dashboard to update.`;
 }
 
-// ../adapter-dcl/dist/editing-off.js
-var OFF_HERE = "Editing is off here";
-var OFF_PREVIEW = "Editing is off in this preview";
-var SYNC = { label: "Open Sync & Worlds", action: "open_sync" };
-var PANELS = {
-  preview_unapproved: {
-    heading: OFF_PREVIEW,
-    body: "This is a local preview, so Virvi can't tell it's your scene. Allow it from your dashboard to edit here for 24 hours.",
-    button: { label: "Allow editing", action: "preview_allow" }
-  },
-  not_linked: {
-    heading: OFF_HERE,
-    body: "This place isn't linked to the scene in Virvi yet. Link it on the Sync & Worlds page of your dashboard, then come back.",
-    button: SYNC
-  },
-  linked_elsewhere: {
-    heading: OFF_HERE,
-    body: "This place is linked to a different Virvi scene. Link it to this one on the Sync & Worlds page of your dashboard.",
-    button: SYNC
-  },
-  deployment_unrecognised: {
-    heading: OFF_HERE,
-    body: "This isn't the version Virvi last saw published here. Publish it again from Virvi, or redeploy.",
-    button: SYNC
-  },
-  scene_deleted: {
-    heading: OFF_HERE,
-    body: "This Virvi scene was deleted. Restore it from your dashboard to edit.",
-    button: null
-  },
-  directory_down: {
-    heading: OFF_HERE,
-    body: "Decentraland's servers aren't answering, so Virvi can't check this place yet.",
-    button: { label: "Check again", action: "editing_recheck" }
-  },
-  guest: {
-    heading: OFF_PREVIEW,
-    body: "Sign in to Decentraland with your wallet to edit here.",
-    button: null
-  }
-};
-var WAITING = {
-  heading: "Waiting for your approval",
-  body: "Approve this preview in the page that just opened.",
-  button: { label: "Open the page again", action: "preview_reopen" }
-};
-function offPanel(reason, waiting) {
-  const r = reason === "no_role" ? "preview_unapproved" : reason;
-  if (r === "preview_unapproved" && waiting)
-    return { ...WAITING, button: { ...WAITING.button } };
-  const p = PANELS[r];
-  return { ...p, button: p.button ? { ...p.button } : null };
-}
-function hudPlan(editing, bound) {
-  if (!editing)
-    return { hud: "legacy", panel: null, hideRoles: false };
-  if (editing.state === "on") {
-    if (!bound)
-      return { hud: "legacy", panel: null, hideRoles: false };
-    return { hud: "full", panel: null, hideRoles: !!editing.preview };
-  }
-  if (!editing.preview && (editing.reason === "no_role" || editing.reason === "guest"))
-    return { hud: "none", panel: null, hideRoles: false };
-  return { hud: "off-panel", panel: offPanel(editing.reason, false), hideRoles: false };
-}
-function editingOffLine(panel) {
-  return `[Virvi] Editing is off here: ${panel.body} To edit in-world at a deployed place, link it on the Sync & Worlds page in Virvi and call createVirvi() without sceneId.`;
-}
-function syncUrlFor(dashboardOrigin, sceneId) {
-  return `${dashboardOrigin}/sync?scene=${encodeURIComponent(sceneId)}`;
-}
-function previewRefused(action) {
-  if (action === "media_upload_back")
-    return false;
-  return action.startsWith("roles_") || action.startsWith("raffle_") || action.startsWith("presets_") || action.startsWith("media_upload_") || action === "media_rename" || action === "media_dismiss";
-}
-function passEnded(err) {
-  const msg = err instanceof Error ? err.message : "";
-  return msg === "Re-sign did not bind the same scene" || msg === "Re-sign returned a guest session";
-}
-var PREVIEW_POLL_MS = 5e3;
-var PREVIEW_POLL_FOR_MS = 10 * 6e4;
-function sceneIdSetup(hud) {
-  if (hud === "legacy")
-    return { createHud: true, connectAsHud: false, handler: "stats-only" };
-  if (hud === "full")
-    return { createHud: true, connectAsHud: true, handler: "connected" };
-  if (hud === "off-panel")
-    return { createHud: true, connectAsHud: true, handler: "off-panel" };
-  return { createHud: false, connectAsHud: false, handler: null };
-}
-
-// ../adapter-dcl/dist/editing-off-flow.js
-function approvalRequestError(err) {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/^HTTP 429\b/.test(msg))
-    return "Too many requests. Try again in a minute.";
-  return "Couldn't ask for approval. Try again.";
-}
-function createEditingFlow(d) {
-  let current = null;
-  let warned = false;
-  let waiting = false;
-  let approveUrl = null;
-  let pollUntil = 0;
-  let cancelPoll = null;
-  let ending = false;
-  const stopPoll = () => {
-    cancelPoll?.();
-    cancelPoll = null;
-  };
-  const apply2 = (plan) => {
-    if (plan.hud === "full") {
-      waiting = false;
-      stopPoll();
-      if (current !== "full")
-        d.showFull(plan);
-      current = "full";
-      return;
-    }
-    if (plan.hud === "off-panel" && plan.panel) {
-      const stillWaiting = waiting && plan.panel.button?.action === "preview_allow";
-      if (!stillWaiting) {
-        waiting = false;
-        stopPoll();
-      }
-      d.showPanel(stillWaiting ? offPanel("preview_unapproved", true) : plan.panel);
-      current = "off-panel";
-      if (!warned) {
-        warned = true;
-        d.warn(plan.panel);
-      }
-      return;
-    }
-    if (plan.hud === "none") {
-      waiting = false;
-      stopPoll();
-      if (current !== "none")
-        d.showNone();
-      current = "none";
-    }
-  };
-  const recheck = async () => {
-    try {
-      await d.signInAgain();
-    } catch {
-      return;
-    }
-    apply2(d.plan());
-  };
-  const tick = () => {
-    cancelPoll = d.schedule(() => {
-      cancelPoll = null;
-      if (!waiting)
-        return;
-      if (d.now() >= pollUntil) {
-        waiting = false;
-        apply2(d.plan());
-        return;
-      }
-      void recheck().then(() => {
-        if (waiting && current === "off-panel" && !cancelPoll)
-          tick();
-      });
-    }, PREVIEW_POLL_MS);
-  };
-  const onAction2 = async (action) => {
-    if (action === "preview_allow") {
-      let url;
-      try {
-        url = (await d.requestApproval()).approveUrl;
-      } catch (err) {
-        d.notify(approvalRequestError(err));
-        return;
-      }
-      approveUrl = url;
-      d.openUrl(url);
-      waiting = true;
-      d.showPanel(offPanel("preview_unapproved", true));
-      stopPoll();
-      pollUntil = d.now() + PREVIEW_POLL_FOR_MS;
-      tick();
-      return;
-    }
-    if (action === "preview_reopen") {
-      if (approveUrl)
-        d.openUrl(approveUrl);
-      return;
-    }
-    if (action === "open_sync") {
-      d.openUrl(d.syncUrl);
-      return;
-    }
-    if (action === "editing_recheck")
-      await recheck();
-  };
-  const passEnded2 = () => {
-    if (ending)
-      return;
-    ending = true;
-    void recheck().finally(() => {
-      ending = false;
-    });
-  };
-  return {
-    apply: apply2,
-    onAction: onAction2,
-    passEnded: passEnded2,
-    get current() {
-      return current;
-    }
-  };
-}
-
 // ../adapter-dcl/dist/index.js
 init_analytics();
 init_scene_runtime();
@@ -26808,1019 +26673,27 @@ async function startVirvi(config) {
     const apiUrl = (0, import_core3.resolveApiUrl)(config ?? {});
     const swallow = () => {
     };
-    const openPlain2 = () => {
+    const openPlain = () => {
       void Promise.resolve(adapter.openUrl(fallbackUrl)).catch(swallow);
     };
     if (!(0, import_core3.dashboardOriginFor)(apiUrl))
-      return openPlain2();
+      return openPlain();
     virvi.httpClient.createHandoff().then(({ code }) => {
       const url = (0, import_core3.handoffUrlFor)(apiUrl, code, next);
       if (!url)
-        return openPlain2();
+        return openPlain();
       void Promise.resolve(adapter.openUrl(url)).catch(swallow);
-    }, openPlain2);
-  };
-  const openPlain = (url) => {
-    void Promise.resolve(adapter.openUrl(url)).catch(() => {
-    });
+    }, openPlain);
   };
   const openAnalytics = (sceneId) => {
     const apiUrl = (0, import_core3.resolveApiUrl)(config ?? {});
     openDashboardPath(`/analytics/?scene=${encodeURIComponent(sceneId)}`, (0, import_core3.analyticsUrlFor)(apiUrl, sceneId));
   };
-  const reconnect = async (sceneId) => {
-    try {
-      renderer?.updateConnectionState("connecting", { sceneId });
-      await virvi.connectToScene(sceneId, { source: "scene", hud: !!renderer });
-      await ensureHUD();
-    } catch (err) {
-      renderer?.updateConnectionState("error", { error: String(err) });
-    }
-  };
-  let editMode = null;
-  let editAreas = null;
-  let offLibrary = [];
-  let openMicTickInstalled = false;
-  const ensureOpenMicTick = () => {
-    if (openMicTickInstalled)
-      return;
-    openMicTickInstalled = true;
-    let elapsed = 0;
-    adapter.registerSystem((dt) => {
-      elapsed += dt;
-      if (elapsed >= 0.5) {
-        elapsed = 0;
-        if (renderer?.openMicTabOpen())
-          renderer.tickOpenMic(Date.now());
-      }
-    });
-  };
-  let roomUp = false;
-  virvi.onStateChange((state3) => {
-    if (state3 === "connected")
-      roomUp = true;
-    else if (state3 === "connecting" || state3 === "error" || state3 === "idle")
-      roomUp = false;
-  });
-  virvi.events.on("connection_lost", () => {
-    roomUp = false;
-  });
-  const installConnectedHandler = (configuredSceneId, role, opts) => {
-    const sceneId = virvi.binding?.sceneId ?? configuredSceneId;
-    let currentRole = role;
-    const previewPass = opts.previewPass === true;
-    const managesRoles = () => (currentRole === "host" || currentRole === "cohost") && !previewPass;
-    const edits = () => currentRole !== "viewer" || !!editAreas && editAreas.length > 0;
-    const ensureEditMode = () => {
-      if (edits() && !editMode)
-        editMode = new DclEditMode(virvi, adapter);
-      if (editMode) {
-        const em = editMode;
-        em.onChange = () => renderer?.setEditMode(em.state);
-      }
-    };
-    ensureEditMode();
-    let busy = false;
-    let media = [];
-    let layout = [];
-    let presets = [];
-    const refreshNextSwitch = async () => {
-      if (previewPass)
-        return;
-      const res = await virvi.httpClient.getPresetSchedules(sceneId).catch(() => null);
-      renderer?.setNextSwitch(nextSwitchFrom(res));
-    };
-    const refreshPresets = async () => {
-      const { scene } = await virvi.httpClient.getScene(sceneId);
-      const got = presetsFromScene(scene);
-      presets = got.list;
-      renderer?.setPresets(presets, got.activeId);
-      renderer?.setPresetsError(null);
-      void refreshNextSwitch();
-    };
-    let hostRaffle = null;
-    const toast = (message, type) => renderer?.showNotification({ id: `virvi-raffle-${Date.now()}`, type, title: "Raffle", message, timestamp: Date.now() });
-    const refreshRaffle = async () => {
-      try {
-        const r = pickHostRaffle((await virvi.raffleList()).raffles);
-        const running2 = r?.status === "open" || r?.status === "drawn";
-        const present = r && running2 ? presentNow((await virvi.raffleDetail(r.id)).entries, Date.now()) : 0;
-        hostRaffle = r ? { id: r.id, name: r.name, status: r.status, entryCount: r.entryCount, presentNow: present } : null;
-      } catch (err) {
-        toast(raffleHostError(err, { connected: connected() }), "error");
-      }
-      renderer?.setRaffle(hostRaffle);
-    };
-    ensureOpenMicTick();
-    let openMicSessions = [];
-    let openMicConsole = null;
-    let selectedOpenMicSessionId = null;
-    const openMicToast = (message, type) => renderer?.showNotification({ id: `virvi-openmic-${Date.now()}`, type, title: "Open Mic", message, timestamp: Date.now() });
-    const refreshOpenMic = async (preferredSessionId) => {
-      try {
-        const { sessions } = await virvi.listOpenMic();
-        openMicSessions = (sessions ?? []).map((sess) => ({
-          id: String(sess.id),
-          title: String(sess.title ?? "Open Mic"),
-          status: String(sess.status ?? "scheduled"),
-          startsAt: String(sess.startsAt ?? ""),
-          endsAt: String(sess.endsAt ?? ""),
-          queuedCount: Number(sess.queuedCount ?? 0),
-          waitlistCount: Number(sess.waitlistCount ?? 0)
-        }));
-        const targetId = (preferredSessionId && openMicSessions.some((s) => s.id === preferredSessionId) ? preferredSessionId : null) ?? (selectedOpenMicSessionId && openMicSessions.some((s) => s.id === selectedOpenMicSessionId) ? selectedOpenMicSessionId : null) ?? pickActiveOpenMicSession(openMicSessions)?.id ?? null;
-        selectedOpenMicSessionId = targetId;
-        let offset2 = 0;
-        if (targetId) {
-          openMicConsole = await virvi.getOpenMicConsole(targetId);
-          offset2 = serverClockOffset(openMicConsole.serverNow, Date.now());
-        } else {
-          openMicConsole = null;
-        }
-        renderer?.setOpenMicError(null);
-        renderer?.setOpenMic(openMicSessions, openMicConsole, offset2);
-      } catch (err) {
-        const msg = openMicHostError(err, { connected: connected() });
-        renderer?.setOpenMicError(msg);
-        renderer?.setOpenMic(openMicSessions, openMicConsole, 0);
-      }
-    };
-    const refresh = async () => {
-      try {
-        const data = await virvi.httpClient.getSceneRoles(sceneId);
-        renderer?.setRoles({ hostWallets: data.host.wallets, roles: data.roles });
-        renderer?.setRolesError(null);
-      } catch (err) {
-        renderer?.setRolesError(friendlyRoleError(err));
-      }
-    };
-    const refreshRole = async () => {
-      const got = await opts.lookupRole(configuredSceneId, sceneId);
-      if (!got)
-        return;
-      const areas = got.editAreas;
-      if (got.role === currentRole && JSON.stringify(areas) === JSON.stringify(editAreas))
-        return;
-      currentRole = got.role;
-      editAreas = areas;
-      renderer?.setSceneRole(currentRole);
-      renderer?.setEditAreas(editAreas);
-      ensureEditMode();
-      if (managesRoles())
-        void refresh();
-    };
-    const reconnector = createReconnector({
-      connect: async () => {
-        await virvi.connectToScene(sceneId, { source: "scene", hud: !!renderer });
-        await ensureHUD();
-      },
-      onReconnected: async () => {
-        renderer?.setEditMessage(null);
-        await refreshRole();
-      },
-      onFailed: () => renderer?.updateConnectionState("error", { error: DISCONNECTED }),
-      schedule: (fn, ms) => {
-        const t = setTimeout(fn, ms);
-        return () => clearTimeout(t);
-      }
-    });
-    const onConnectionLost = () => {
-      renderer?.setEditMessage(DISCONNECTED, true);
-      reconnector.lost();
-    };
-    const connected = () => roomUp;
-    const pushMedia = () => renderer?.setMedia(toHUDMedia(media, virvi.missingModelSrcs()));
-    const refreshMedia = async () => {
-      const { items } = await virvi.httpClient.getSceneLibrary(sceneId);
-      media = items;
-      pushMedia();
-    };
-    for (const off of offLibrary)
-      off();
-    offLibrary = [
-      virvi.onLibraryChanged((change) => {
-        if (!edits())
-          return;
-        media = (0, import_core3.applyLibraryChange)(media, change);
-        pushMedia();
-      }),
-      virvi.onModelsMissing(() => {
-        if (edits() && media.length)
-          pushMedia();
-      }),
-      // Presets made, renamed or deleted elsewhere, and the live one switching (dashboard, schedule, booking)
-      virvi.onPresetsChanged((change) => {
-        if (!edits())
-          return;
-        presets = applyPresetsChange(presets, change);
-        renderer?.setPresets(presets);
-      }),
-      virvi.onActivePresetChanged((id) => {
-        renderer?.setActivePreset(id);
-        if (edits() && !presets.some((p) => p.id === id))
-          void refreshPresets().catch(() => {
-          });
-        else if (edits())
-          void refreshNextSwitch();
-      }),
-      // Opens, closes and entry counts (debounced by the server) while the Raffle tab is open
-      virvi.onRaffleChanged(() => {
-        if (edits() && renderer?.raffleTabOpen())
-          void refreshRaffle();
-      }),
-      // Live Open Mic stage, lineup, cues & soundcheck changes while the Mic tab is open
-      virvi.onOpenMicChanged(() => {
-        if (edits() && renderer?.openMicTabOpen())
-          void refreshOpenMic();
-      }),
-      // Widgets panel (LIV-158): the live preset's widgets, kept current as they change anywhere
-      virvi.onWidgetChange("*", () => renderer?.setWidgets(widgetRows(virvi.listWidgets()))),
-      (() => {
-        renderer?.setWidgets(widgetRows(virvi.listWidgets()));
-        return () => {
-        };
-      })(),
-      () => virvi.events.off("connection_lost", onConnectionLost),
-      () => reconnector.stop()
-    ];
-    virvi.events.on("connection_lost", onConnectionLost);
-    let uploadUrl = null;
-    const mintUploadLink = async () => {
-      uploadUrl = null;
-      renderer?.setUploadView({ open: true, loading: true, error: null, token: null });
-      try {
-        const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ["image", "model"] });
-        uploadUrl = token.uploadUrl;
-        renderer?.setUploadView({ loading: false, token });
-      } catch {
-        renderer?.setUploadView({ loading: false, error: "Couldn't make an upload link \u2014 try again" });
-      }
-    };
-    const activePreset = async () => {
-      const { scene } = await virvi.httpClient.getScene(sceneId);
-      return scene.presets?.find((p) => p.id === scene.activePresetId) ?? null;
-    };
-    let streams = [];
-    const refreshStreams = async () => {
-      const [preset, got, library, community] = await Promise.all([
-        activePreset(),
-        virvi.httpClient.getSceneStreams(sceneId),
-        virvi.httpClient.getSceneLibrary(sceneId).catch(() => ({ items: [] })),
-        virvi.httpClient.listCommunityStreams().catch(() => ({ streams: [] }))
-      ]);
-      streams = got.streams;
-      renderer?.setStreams(screensFromPreset(preset), streams, offImageChoices(library.items), community.streams.map((c) => ({ id: c.id, name: c.name, live: c.live })));
-      return preset;
-    };
-    const refreshLayout = async () => {
-      const preset = await activePreset();
-      layout = (preset?.elements ?? []).filter((el) => LAYOUT_TYPES.has(el.type)).map((el) => toLayoutItem(el));
-      renderer?.setLayout(layout);
-    };
-    let publishUrl = null;
-    const place = async (assetId) => {
-      let asset = media.find((a) => a.id === assetId);
-      if (!asset) {
-        await refreshMedia();
-        asset = media.find((a) => a.id === assetId);
-      }
-      const kind = asset ? mediaKind(asset) : null;
-      if (!asset || !kind) {
-        renderer?.setEditMessage("That file is no longer in the scene library", true);
-        return;
-      }
-      if (asset.status !== "ready") {
-        renderer?.setEditMessage("That file isn't ready yet", true);
-        return;
-      }
-      const scene = (await virvi.httpClient.getScene(sceneId)).scene;
-      if (!scene.activePresetId) {
-        renderer?.setEditMessage("This scene has no active preset \u2014 pick one on the dashboard", true);
-        return;
-      }
-      const where = placementInFrontOfPlayer(kind);
-      const { element } = await virvi.httpClient.createElement(scene.activePresetId, {
-        type: kind,
-        name: asset.name,
-        enabled: true,
-        properties: kind === "image" ? { textureSrc: asset.url } : { modelSrc: asset.url }
-      });
-      try {
-        await virvi.httpClient.createInstance(element.id, { ...where, enabled: true });
-      } catch (err) {
-        await virvi.httpClient.deleteElement(element.id).catch(() => {
-        });
-        throw err;
-      }
-      layout = [...layout.filter((el) => el.id !== element.id), { ...toLayoutItem(element), copies: 1 }];
-      renderer?.setLayout(layout);
-      if (kind === "image") {
-        renderer?.setEditMessage(`Placed ${asset.name}`);
-        return;
-      }
-      const destination = previewPass ? null : await virvi.httpClient.getDclPublishStatus(sceneId).then((r) => r.destination, () => null);
-      const next = (0, import_core3.placedMessage)(asset.name, destination);
-      publishUrl = next.publish && destination ? destination.publishUrl : null;
-      if (publishUrl)
-        renderer?.setEditMessage(next.text, false, { label: "Publish", action: "open_publish" });
-      else
-        renderer?.setEditMessage(next.text);
-    };
-    setSceneActionHandler(async (action, data) => {
-      if (action === "open_analytics")
-        return previewPass ? openPlain((0, import_core3.analyticsUrlFor)((0, import_core3.resolveApiUrl)(config ?? {}), sceneId)) : openAnalytics(sceneId);
-      if (previewPass && previewRefused(action))
-        return;
-      if (action === "open_publish") {
-        if (publishUrl)
-          void Promise.resolve(adapter.openUrl(publishUrl)).catch(() => {
-          });
-        return;
-      }
-      if (action === "retry") {
-        reconnector.stop();
-        await reconnect(sceneId);
-        if (virvi.connectionState === "connected")
-          await refreshRole().catch(() => {
-          });
-        return;
-      }
-      if (action.startsWith("edit_")) {
-        if (!edits() || !editMode)
-          return;
-        if (action === "edit_enter")
-          editMode.enter();
-        if (action === "edit_exit")
-          editMode.exit();
-        if (action === "edit_mode" && ["move", "rotate", "resize"].includes(data?.mode))
-          editMode.setMode(data.mode);
-        if (action === "edit_save")
-          editMode.save();
-        if (action === "edit_revert")
-          editMode.revert();
-        if (action === "edit_value" && ["x", "y", "z"].includes(data?.axis) && typeof data?.value === "number") {
-          editMode.setValue(data.axis, data.value);
-        }
-        return;
-      }
-      if (action.startsWith("raffle_")) {
-        if (!edits())
-          return;
-        if (action === "raffle_refresh")
-          return refreshRaffle();
-        const id = hostRaffle?.id;
-        if (!id || busy)
-          return;
-        busy = true;
-        renderer?.setRaffleBusy(true);
-        try {
-          if (action === "raffle_open") {
-            await virvi.raffleOpen(id);
-            toast("Raffle open", "info");
-          }
-          if (action === "raffle_snapshot") {
-            const { snapshot } = await virvi.raffleSnapshot(id);
-            const n = Array.isArray(snapshot?.entryIds) ? snapshot.entryIds.length : 0;
-            toast(`Snapshot taken: ${n} ${n === 1 ? "entrant qualifies" : "entrants qualify"}`, "info");
-          }
-          if (action === "raffle_draw") {
-            await virvi.raffleDraw(id);
-            toast("Spinning the wheel", "info");
-          }
-          if (action === "raffle_close") {
-            await virvi.raffleClose(id);
-            toast("Raffle closed", "info");
-          }
-        } catch (err) {
-          toast(raffleHostError(err, { connected: connected() }), "error");
-        } finally {
-          busy = false;
-          renderer?.setRaffleBusy(false);
-        }
-        await refreshRaffle();
-        return;
-      }
-      if (action.startsWith("open_mic_")) {
-        if (!edits())
-          return;
-        if (action === "open_mic_refresh")
-          return refreshOpenMic(str(data?.sessionId));
-        if (action === "open_mic_select_session") {
-          const nextId = str(data?.sessionId);
-          if (nextId)
-            await refreshOpenMic(nextId);
-          return;
-        }
-        if (action === "open_mic_open_web") {
-          const next = `/scenes/${encodeURIComponent(sceneId)}/open-mic/`;
-          if (previewPass)
-            openPlain(`${publicBaseUrl}${next}`);
-          else
-            openDashboardPath(next, `${publicBaseUrl}${next}`);
-          return;
-        }
-        if (busy)
-          return;
-        busy = true;
-        renderer?.setOpenMicBusy(true);
-        renderer?.setOpenMicError(null);
-        let refreshTarget = str(data?.sessionId) ?? selectedOpenMicSessionId ?? void 0;
-        try {
-          if (action === "open_mic_quick_create") {
-            const title = (str(data?.title) ?? "Open Mic Night").trim().slice(0, 80) || "Open Mic Night";
-            const maxSetMinutes = Math.min(60, Math.max(2, Number(data?.maxSlotMinutes) || 10));
-            const created = await virvi.createOpenMicSeries({
-              title,
-              frequency: "once",
-              startsAt: (/* @__PURE__ */ new Date()).toISOString(),
-              durationMinutes: 120,
-              maxSetMinutes,
-              minSetMinutes: Math.min(5, maxSetMinutes),
-              defaultSetMinutes: Math.min(10, maxSetMinutes),
-              signupClosesAtStart: false,
-              requireApproval: false,
-              occurrenceCount: 1
-            });
-            const firstId = created.sessions?.[0]?.id;
-            if (firstId) {
-              await virvi.setOpenMicSessionStatus(firstId, "soundcheck").catch(() => {
-              });
-              refreshTarget = firstId;
-            }
-            openMicToast(`Started "${title}"`, "info");
-          } else {
-            const sid = str(data?.sessionId) ?? selectedOpenMicSessionId;
-            if (!sid)
-              return;
-            if (action === "open_mic_session_status") {
-              const status = str(data?.status);
-              if (status) {
-                await virvi.setOpenMicSessionStatus(sid, status);
-                openMicToast(`Open Mic -> ${status}`, "info");
-              }
-            } else if (action === "open_mic_soundcheck") {
-              const slotId = str(data?.slotId);
-              if (slotId)
-                await virvi.openMicSoundcheck(sid, slotId, { passed: !!data?.passed });
-            } else if (action === "open_mic_go_live") {
-              const slotId = str(data?.slotId);
-              if (slotId) {
-                await virvi.openMicGoLive(sid, slotId);
-                openMicToast("Performer cut live on stage", "info");
-              }
-            } else if (action === "open_mic_slot_status") {
-              const slotId = str(data?.slotId);
-              const status = str(data?.status);
-              if (slotId && status)
-                await virvi.openMicSlotStatus(sid, slotId, { status });
-            } else if (action === "open_mic_reorder") {
-              const slotId = str(data?.slotId);
-              const delta = data?.delta === -1 ? -1 : 1;
-              if (slotId && openMicConsole) {
-                const ordered = moveSlotInLineup(openMicConsole.slots, slotId, delta);
-                if (ordered)
-                  await virvi.openMicReorder(sid, ordered);
-              }
-            } else if (action === "open_mic_timer") {
-              const timerAction = str(data?.action);
-              if (timerAction === "extend_2m")
-                await virvi.openMicTimer(sid, "extend", 2);
-              else if (timerAction === "extend_5m")
-                await virvi.openMicTimer(sid, "extend", 5);
-              else if (timerAction === "pause")
-                await virvi.openMicTimer(sid, "pause");
-              else if (timerAction === "resume")
-                await virvi.openMicTimer(sid, "resume");
-              else if (timerAction === "end_now")
-                await virvi.openMicTimer(sid, "end_set");
-            } else if (action === "open_mic_cue") {
-              const cueCode = str(data?.cueCode);
-              if (cueCode) {
-                await virvi.openMicSendMessage(sid, { kind: "cue", cueCode, slotId: str(data?.slotId) ?? null });
-                openMicToast("Cue sent", "info");
-              }
-            } else if (action === "open_mic_chat") {
-              const body = (str(data?.body) ?? "").trim();
-              if (body) {
-                await virvi.openMicSendMessage(sid, { kind: "chat", body, slotId: str(data?.slotId) ?? null });
-                renderer?.clearOpenMicChatDraft();
-              }
-            }
-          }
-        } catch (err) {
-          const msg = openMicHostError(err, { connected: connected() });
-          renderer?.setOpenMicError(msg);
-          openMicToast(msg, "error");
-        } finally {
-          busy = false;
-          renderer?.setOpenMicBusy(false);
-        }
-        await refreshOpenMic(refreshTarget);
-        return;
-      }
-      if (action.startsWith("roles_")) {
-        if (!managesRoles() || busy)
-          return;
-        busy = true;
-        try {
-          if (action === "roles_refresh")
-            await refresh();
-          if (action === "roles_add") {
-            await virvi.httpClient.addSceneRole(sceneId, data.wallet, data.role);
-            renderer?.clearRoleDraft();
-            await refresh();
-          }
-          if (action === "roles_remove") {
-            await virvi.httpClient.removeSceneRole(sceneId, data.wallet);
-            await refresh();
-          }
-          if (action === "roles_transfer" && currentRole === "host") {
-            await virvi.httpClient.transferHost(sceneId, data.wallet);
-            currentRole = "cohost";
-            renderer?.setSceneRole("cohost");
-            await refresh();
-          }
-        } catch (err) {
-          renderer?.setRolesError(friendlyRoleError(err));
-        } finally {
-          busy = false;
-        }
-        return;
-      }
-      if (action.startsWith("media_upload_")) {
-        if (!edits())
-          return;
-        if (action === "media_upload_open" || action === "media_upload_new")
-          return mintUploadLink();
-        if (action === "media_upload_back") {
-          uploadUrl = null;
-          return renderer?.setUploadView({ open: false, loading: false, error: null, token: null });
-        }
-        if (action === "media_upload_computer" && uploadUrl) {
-          void Promise.resolve(adapter.openUrl(uploadUrl)).catch(() => {
-          });
-        }
-        return;
-      }
-      if (action === "media_rename") {
-        if (!edits() || busy)
-          return;
-        busy = true;
-        try {
-          const { item } = await virvi.httpClient.renameSceneLibraryItem(sceneId, String(data?.assetId), String(data?.name ?? ""));
-          media = (0, import_core3.applyLibraryChange)(media, { action: "upsert", item });
-          pushMedia();
-          renderer?.setRenaming(null);
-        } catch (err) {
-          renderer?.setEditMessage(friendlyRenameError(err, { connected: connected() }), true);
-        } finally {
-          busy = false;
-        }
-        return;
-      }
-      if (action === "media_dismiss") {
-        if (!edits())
-          return;
-        try {
-          await virvi.httpClient.removeFromSceneLibrary(sceneId, String(data?.assetId));
-          media = media.filter((a) => a.id !== String(data?.assetId));
-          pushMedia();
-        } catch (err) {
-          renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true);
-        }
-        return;
-      }
-      if (action.startsWith("presets_")) {
-        if (!edits())
-          return;
-        if (action === "presets_refresh") {
-          try {
-            await refreshPresets();
-          } catch (err) {
-            renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() }));
-          }
-          return;
-        }
-        if (busy)
-          return;
-        busy = true;
-        renderer?.setPresetBusy(true);
-        try {
-          if (action === "presets_activate") {
-            const { activePresetId } = await virvi.httpClient.activatePreset(String(data?.presetId));
-            renderer?.setActivePreset(activePresetId);
-          }
-          if (action === "presets_create") {
-            const { preset } = await virvi.httpClient.createPreset(sceneId, String(data?.name ?? ""), data?.copyOf ? String(data.copyOf) : void 0);
-            presets = applyPresetsChange(presets, { action: "upsert", preset });
-            renderer?.setPresets(presets);
-          }
-          if (action === "presets_skip" || action === "presets_unskip") {
-            const scheduleId = String(data?.scheduleId);
-            const at = String(data?.at);
-            if (action === "presets_skip")
-              await virvi.httpClient.skipPresetScheduleRun(scheduleId, at);
-            else
-              await virvi.httpClient.unskipPresetScheduleRun(scheduleId, at);
-            renderer?.setSkipped(action === "presets_skip" ? { scheduleId, at } : null);
-            await refreshNextSwitch();
-          }
-          if (action === "presets_rename") {
-            const { preset } = await virvi.httpClient.renamePreset(String(data?.presetId), String(data?.name ?? ""));
-            presets = applyPresetsChange(presets, { action: "upsert", preset });
-            renderer?.setPresets(presets);
-          }
-          renderer?.presetDone();
-        } catch (err) {
-          renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() }));
-        } finally {
-          busy = false;
-          renderer?.setPresetBusy(false);
-        }
-        return;
-      }
-      if (action === "showings_open" || action === "showings_control") {
-        if (!edits())
-          return;
-        if (action === "showings_open") {
-          const elementId2 = String(data?.elementId);
-          renderer?.setShowings(elementId2, null);
-          try {
-            renderer?.setShowings(elementId2, showingsFromApi(await virvi.httpClient.listShowings(elementId2)));
-          } catch (err) {
-            renderer?.setShowings(elementId2, []);
-            renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true);
-          }
-          return;
-        }
-        if (busy)
-          return;
-        busy = true;
-        renderer?.setStreamBusy(true);
-        const control = String(data?.control);
-        try {
-          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
-          if (blocked)
-            return renderer?.setShowingsNote(blocked, true);
-          await virvi.httpClient.controlShowing(String(data?.showingId), control, control === "delay" ? DELAY_STEP_MINUTES : void 0);
-          renderer?.setShowingsNote(showControlNote(control, String(data?.title ?? "")));
-        } catch (err) {
-          renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true);
-        } finally {
-          busy = false;
-          renderer?.setStreamBusy(false);
-        }
-        const elementId = renderer?.showingsOpenFor();
-        if (elementId) {
-          try {
-            renderer?.setShowings(elementId, showingsFromApi(await virvi.httpClient.listShowings(elementId)));
-          } catch {
-          }
-        }
-        return;
-      }
-      if (action === "widget_set") {
-        if (!edits() || busy)
-          return;
-        busy = true;
-        renderer?.setWidgetBusy(true);
-        const elementId = String(data?.elementId);
-        try {
-          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
-          if (blocked)
-            return renderer?.setWidgetsError(blocked);
-          const preset = await activePreset();
-          const element = preset?.elements?.find((el) => el.id === elementId);
-          if (!element)
-            throw new Error('HTTP 404: {"error":"Not found"}');
-          await virvi.httpClient.updateElement(elementId, { properties: withWidgetValue(element.properties, data?.value) });
-          renderer?.widgetSaved(elementId);
-        } catch (err) {
-          renderer?.setWidgetsError(friendlyEditError(err, { connected: connected() }));
-        } finally {
-          busy = false;
-          renderer?.setWidgetBusy(false);
-        }
-        return;
-      }
-      if (action.startsWith("dcl_stream_")) {
-        if (!edits())
-          return;
-        const getRealmBaseUrl = async () => {
-          try {
-            const { getRealm } = await import("~system/Runtime");
-            const info = (await getRealm({}))?.realmInfo;
-            return info?.baseUrl;
-          } catch {
-            return void 0;
-          }
-        };
-        const dclStream = createDclStreamAccessClient(adapter, getRealmBaseUrl);
-        if (action === "dcl_stream_copy") {
-          const kind = str(data?.kind);
-          const access = renderer?.getDclStreamAccess();
-          const cast = renderer?.getDclStreamCast();
-          const value = kind === "url" ? access?.streamingUrl : kind === "key" ? access?.streamingKey : kind === "cast_stream" ? cast?.streamLink : kind === "cast_watcher" ? cast?.watcherLink : "";
-          if (!value)
-            return;
-          const copied = await adapter.copyToClipboard(value);
-          const label = kind === "url" ? "RTMP server URL" : kind === "key" ? "Stream key" : kind === "cast_stream" ? "Speaker Cast link" : "Viewer Cast link";
-          renderer?.setDclStreamNotice(copied ? `${label} copied to clipboard.` : "Clipboard unavailable here \u2014 tap Show to read.", !copied);
-          return;
-        }
-        renderer?.setDclStreamBusy(true);
-        renderer?.setDclStreamNotice(null);
-        try {
-          if (action === "dcl_stream_open") {
-            const current = await dclStream.getAccess();
-            renderer?.setDclStreamAccess(current);
-            if (current)
-              virvi.sendToRoom("dcl_stream_key", { createdAt: current.createdAt, endsAt: current.endsAt });
-          }
-          if (action === "dcl_stream_generate") {
-            const next = await dclStream.generateAccess();
-            renderer?.setDclStreamAccess(next);
-            virvi.sendToRoom("dcl_stream_key", { createdAt: next.createdAt, endsAt: next.endsAt });
-            renderer?.setDclStreamNotice("Stream key ready. Copy URL + key into OBS.");
-          }
-          if (action === "dcl_stream_reset") {
-            const next = await dclStream.resetAccess();
-            renderer?.setDclStreamAccess(next);
-            virvi.sendToRoom("dcl_stream_key", { createdAt: next.createdAt, endsAt: next.endsAt });
-            renderer?.setDclStreamNotice("Stream key reset. Update your key in OBS.");
-          }
-          if (action === "dcl_stream_revoke") {
-            await dclStream.revokeAccess();
-            renderer?.setDclStreamAccess(null);
-            renderer?.setDclStreamNotice("Stream key revoked.");
-          }
-          if (action === "dcl_stream_cast") {
-            const links = await dclStream.getCastLinks();
-            renderer?.setDclStreamCast(links);
-            renderer?.setDclStreamNotice("Browser Cast links ready.");
-          }
-        } catch (err) {
-          renderer?.setDclStreamNotice(err instanceof Error ? err.message : String(err), true);
-        } finally {
-          renderer?.setDclStreamBusy(false);
-        }
-        return;
-      }
-      if (action.startsWith("streams_")) {
-        if (!edits())
-          return;
-        if (action === "streams_refresh") {
-          try {
-            await refreshStreams();
-          } catch (err) {
-            renderer?.setStreamsError(friendlyEditError(err, { connected: connected() }));
-          }
-          return;
-        }
-        if (busy)
-          return;
-        busy = true;
-        renderer?.setStreamBusy(true);
-        try {
-          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
-          if (blocked)
-            return renderer?.setStreamsError(blocked);
-          const elementId = String(data?.elementId);
-          if (action === "streams_choose") {
-            const src = sourceForChoice(String(data?.streamId), streams);
-            const preset = await activePreset();
-            const element = preset?.elements?.find((el) => el.id === elementId);
-            if (!src || !element)
-              throw new Error('HTTP 404: {"error":"Not found"}');
-            await virvi.httpClient.updateElement(elementId, { properties: withLiveSource(element.properties, src) });
-            renderer?.streamChosen();
-          }
-          if (action === "streams_off_image") {
-            const url = typeof data?.url === "string" ? data.url : "";
-            const preset = await activePreset();
-            const element = preset?.elements?.find((el) => el.id === elementId);
-            if (!element)
-              throw new Error('HTTP 404: {"error":"Not found"}');
-            await virvi.httpClient.updateElement(elementId, { properties: withOffImage(element.properties, url) });
-            renderer?.streamChosen();
-          }
-          if (action === "streams_fallbacks") {
-            const preset = await activePreset();
-            const element = preset?.elements?.find((el) => el.id === elementId);
-            if (!element)
-              throw new Error('HTTP 404: {"error":"Not found"}');
-            const current = Array.isArray(element.properties?.fallbackStreams) ? element.properties.fallbackStreams.filter((x) => typeof x === "string") : [];
-            const op = { add: str(data?.add), remove: str(data?.remove), up: str(data?.up), down: str(data?.down) };
-            await virvi.httpClient.updateElement(elementId, { properties: withFallbacks(element.properties, editFallbacks(current, op)) });
-          }
-          if (action === "streams_live")
-            await virvi.httpClient.setElementLive(elementId, data?.enabled === true);
-          await refreshStreams();
-        } catch (err) {
-          renderer?.setStreamsError(friendlyEditError(err, { connected: connected() }));
-        } finally {
-          busy = false;
-          renderer?.setStreamBusy(false);
-        }
-        return;
-      }
-      if (action === "layout_refresh" || action === "media_refresh") {
-        if (action === "media_refresh" && !edits())
-          return;
-        try {
-          if (action === "layout_refresh")
-            await refreshLayout();
-          else
-            await refreshMedia();
-        } catch (err) {
-          renderer?.setLoadFailed(action === "layout_refresh" ? "layout" : "media");
-          renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true);
-        }
-        return;
-      }
-      if (action !== "media_place" && action !== "layout_toggle" && action !== "layout_delete" && action !== "layout_clear" && action !== "layout_click" && action !== "layout_frame")
-        return;
-      if (busy)
-        return;
-      busy = true;
-      try {
-        const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
-        if (blocked) {
-          renderer?.setEditMessage(blocked, true);
-          return;
-        }
-        renderer?.setEditMessage(null);
-        if (action === "media_place")
-          await place(String(data?.assetId));
-        if (action === "layout_toggle") {
-          const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { enabled: !!data?.enabled });
-          layout = layout.map((el) => el.id === element.id ? toLayoutItem(element, el) : el);
-          renderer?.setLayout(layout);
-        }
-        if (action === "layout_delete") {
-          const id = String(data?.elementId);
-          await virvi.httpClient.deleteElement(id);
-          layout = layout.filter((el) => el.id !== id);
-          renderer?.setLayout(layout);
-        }
-        if (action === "layout_click") {
-          try {
-            const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { clickEvent: data?.clickEvent ?? null });
-            layout = layout.map((el) => el.id === element.id ? toLayoutItem(element, el) : el);
-            renderer?.setLayout(layout);
-            renderer?.clickSaved();
-            renderer?.setEditMessage("Click action saved");
-          } catch (err) {
-            renderer?.clickSaved(showControlError(err, { connected: connected() }));
-          }
-        }
-        if (action === "layout_frame") {
-          try {
-            const elementId = String(data?.elementId);
-            const preset = await activePreset();
-            const current = preset?.elements?.find((el) => el.id === elementId);
-            if (!current)
-              throw new Error('HTTP 404: {"error":"Not found"}');
-            const { element } = await virvi.httpClient.updateElement(elementId, { properties: withFrame(current.properties, data?.frame ?? null) });
-            layout = layout.map((el) => el.id === element.id ? toLayoutItem(element, el) : el);
-            renderer?.setLayout(layout);
-            renderer?.frameSaved();
-            renderer?.setEditMessage("Frame saved");
-          } catch (err) {
-            renderer?.frameSaved(showControlError(err, { connected: connected() }));
-          }
-        }
-        if (action === "layout_clear") {
-          const id = String(data?.elementId);
-          const { deleted } = await virvi.httpClient.deleteElementInstances(id);
-          const name = layout.find((el) => el.id === id)?.name ?? "";
-          layout = withCopies(layout, id, 0);
-          renderer?.setLayout(layout);
-          renderer?.setEditMessage(clearedMessage(name, deleted));
-        }
-      } catch (err) {
-        renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true);
-      } finally {
-        busy = false;
-      }
-    });
-    if (managesRoles())
-      void refresh();
-  };
-  const startEditingPlan = (configuredSceneId, first) => {
-    const currentPlan = () => hudPlan(virvi.editingStatus, virvi.binding?.sceneId === configuredSceneId);
-    const signInAgain = async () => {
-      await virvi.signInAgain();
-      if (!virvi.binding?.sceneId && virvi.connectionState === "authenticated") {
-        await virvi.connectToScene(configuredSceneId, { source: "scene", hud: !!renderer }).catch((err) => {
-          renderer?.updateConnectionState("error", { error: String(err) });
-        });
-      }
-    };
-    const teardownConnected = () => {
-      for (const off of offLibrary)
-        off();
-      offLibrary = [];
-      if (editMode?.active) {
-        editMode.revert();
-        editMode.exit();
-      }
-    };
-    const roleFromSignIn = async () => {
-      try {
-        await signInAgain();
-      } catch {
-        return null;
-      }
-      const plan = currentPlan();
-      const e = virvi.editingStatus;
-      if (plan.hud !== "full" || e?.state !== "on") {
-        flow.apply(plan);
-        return null;
-      }
-      return { role: e.role, editAreas: e.editAreas ?? null };
-    };
-    const flow = createEditingFlow({
-      plan: currentPlan,
-      signInAgain,
-      requestApproval: () => virvi.httpClient.requestPreviewApproval(configuredSceneId, adapter),
-      openUrl: openPlain,
-      syncUrl: syncUrlFor((0, import_core3.dashboardUrlFor)((0, import_core3.resolveApiUrl)(config ?? {})), configuredSceneId),
-      showFull: (plan) => {
-        const e = virvi.editingStatus;
-        if (e?.state !== "on")
-          return;
-        editAreas = e.editAreas ?? null;
-        renderer?.retire(false);
-        renderer?.setEditingOff(null);
-        renderer?.setRolesHidden(plan.hideRoles);
-        renderer?.setSceneRole(e.role);
-        renderer?.setEditAreas(editAreas);
-        if (renderer)
-          installConnectedHandler(configuredSceneId, e.role, { lookupRole: roleFromSignIn, previewPass: plan.hideRoles });
-      },
-      showPanel: (panel) => {
-        teardownConnected();
-        renderer?.retire(false);
-        renderer?.setRolesHidden(false);
-        renderer?.setEditingOff(panel);
-        setSceneActionHandler((action) => {
-          if (action === "open_analytics")
-            return openAnalytics(configuredSceneId);
-          if (action === "retry")
-            return void reconnect(configuredSceneId);
-          void flow.onAction(action);
-        });
-      },
-      showNone: () => {
-        teardownConnected();
-        renderer?.setEditingOff(null);
-        renderer?.retire(true);
-        setSceneActionHandler(() => {
-        });
-      },
-      warn: (panel) => {
-        console.log(editingOffLine(panel));
-        renderer?.showNotification({ id: `virvi-editing-off-${Date.now()}`, type: "warning", title: panel.heading, message: panel.body, timestamp: Date.now() });
-      },
-      notify: (message) => {
-        renderer?.showNotification({ id: `virvi-preview-${Date.now()}`, type: "error", title: "Allow editing", message, timestamp: Date.now() });
-      },
-      schedule: (fn, ms) => {
-        const t = setTimeout(fn, ms);
-        return () => clearTimeout(t);
-      },
-      now: () => Date.now()
-    });
-    const http = virvi.httpClient;
-    const renew = http.reauthenticate;
-    if (renew) {
-      http.reauthenticate = async () => {
-        try {
-          await renew();
-        } catch (err) {
-          if (passEnded(err))
-            flow.passEnded();
-          throw err;
-        }
-      };
-    }
-    flow.apply(first);
-    return flow;
-  };
   if (config?.sceneId) {
-    const configuredSceneId = config.sceneId;
-    let planned = false;
+    ensureRenderer();
     try {
       const platformUser = await adapter.getPlatformUser();
       const isGuest = platformUser.isGuest;
-      await virvi.authenticate({ env: "prod", ...config });
-      const plan = hudPlan(virvi.editingStatus, virvi.binding?.sceneId === configuredSceneId);
-      const setup = sceneIdSetup(plan.hud);
-      planned = true;
-      if (setup.createHud)
-        ensureRenderer();
-      const flow = setup.handler === "connected" || setup.handler === "off-panel" ? startEditingPlan(configuredSceneId, plan) : null;
       startSceneRaffles(virvi, adapter, { guest: isGuest, hud: renderer });
       startSceneBoardgames(virvi);
       startSceneOpenMic(virvi, adapter, {
@@ -27832,22 +26705,20 @@ async function startVirvi(config) {
       });
       startSceneBeats(virvi, adapter, { guest: isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) });
       startSceneGiveaways(virvi, adapter, { guest: isGuest, wallet: platformUser.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) });
-      startDclStreamWatch(virvi, adapter, { isStaff: () => flow?.current === "full" && virvi.editingStatus?.state === "on" && virvi.editingStatus.role !== "viewer" });
+      startDclStreamWatch(virvi, adapter, { isStaff: () => false });
       startSceneNotices(virvi, renderer);
-      await virvi.connectToScene(configuredSceneId, setup.connectAsHud ? { source: "scene", hud: !!renderer } : void 0);
+      await virvi.init({ env: "prod", ...config });
       if (renderer) {
-        renderer.setCurrentScene(configuredSceneId, "Scene");
+        renderer.setCurrentScene(config.sceneId, "Scene");
         await ensureHUD();
-        if (setup.handler === "stats-only") {
-          setSceneActionHandler((action) => {
-            if (action === "open_analytics")
-              openAnalytics(configuredSceneId);
-          });
-        }
+        setSceneActionHandler((action) => {
+          if (action === "open_analytics")
+            openAnalytics(config.sceneId);
+        });
       }
-      console.log("[Virvi] Connected to scene:", configuredSceneId);
-      if (plan.hud === "legacy" && virvi.binding?.sceneId !== configuredSceneId) {
-        console.log(`[Virvi] Scene ${configuredSceneId} is not set up at this location, so it shows content only. Set up Virvi at this location to edit it in-world.`);
+      console.log("[Virvi] Connected to scene:", config.sceneId);
+      if (virvi.binding?.sceneId !== config.sceneId) {
+        console.log(`[Virvi] Scene ${config.sceneId} is not set up at this location, so it shows content only. Set up Virvi at this location to edit it in-world.`);
         renderer?.showNotification({
           id: `virvi-binding-${Date.now()}`,
           type: "warning",
@@ -27858,8 +26729,6 @@ async function startVirvi(config) {
       }
       return virvi;
     } catch (err) {
-      if (!planned)
-        ensureRenderer();
       if (renderer) {
         renderer.updateConnectionState("error", { error: String(err) });
       }
@@ -27903,11 +26772,876 @@ async function startVirvi(config) {
       }
       return virvi;
     }
-    const roleAtLocation = async (configuredSceneId, sceneId) => {
-      const status = await probe.getSetupStatus(sceneRef, adapter);
-      if (status.state !== "member" || status.sceneId !== configuredSceneId && status.sceneId !== sceneId)
-        return null;
-      return { role: status.role, editAreas: status.editAreas ?? null };
+    const reconnect = async (sceneId) => {
+      try {
+        renderer?.updateConnectionState("connecting", { sceneId });
+        await virvi.connectToScene(sceneId, { source: "scene", hud: !!renderer });
+        await ensureHUD();
+      } catch (err) {
+        renderer?.updateConnectionState("error", { error: String(err) });
+      }
+    };
+    let editMode = null;
+    let editAreas = null;
+    let offLibrary = [];
+    let openMicTickInstalled = false;
+    const ensureOpenMicTick = () => {
+      if (openMicTickInstalled)
+        return;
+      openMicTickInstalled = true;
+      let elapsed = 0;
+      adapter.registerSystem((dt) => {
+        elapsed += dt;
+        if (elapsed >= 0.5) {
+          elapsed = 0;
+          if (renderer?.openMicTabOpen())
+            renderer.tickOpenMic(Date.now());
+        }
+      });
+    };
+    let roomUp = false;
+    virvi.onStateChange((state3) => {
+      if (state3 === "connected")
+        roomUp = true;
+      else if (state3 === "connecting" || state3 === "error" || state3 === "idle")
+        roomUp = false;
+    });
+    virvi.events.on("connection_lost", () => {
+      roomUp = false;
+    });
+    const installConnectedHandler = (configuredSceneId, role) => {
+      const sceneId = virvi.binding?.sceneId ?? configuredSceneId;
+      let currentRole = role;
+      const managesRoles = () => currentRole === "host" || currentRole === "cohost";
+      const edits = () => currentRole !== "viewer" || !!editAreas && editAreas.length > 0;
+      const ensureEditMode = () => {
+        if (edits() && !editMode)
+          editMode = new DclEditMode(virvi, adapter);
+        if (editMode) {
+          const em = editMode;
+          em.onChange = () => renderer?.setEditMode(em.state);
+        }
+      };
+      ensureEditMode();
+      let busy = false;
+      let media = [];
+      let layout = [];
+      let presets = [];
+      const refreshNextSwitch = async () => {
+        const res = await virvi.httpClient.getPresetSchedules(sceneId).catch(() => null);
+        renderer?.setNextSwitch(nextSwitchFrom(res));
+      };
+      const refreshPresets = async () => {
+        const { scene } = await virvi.httpClient.getScene(sceneId);
+        const got = presetsFromScene(scene);
+        presets = got.list;
+        renderer?.setPresets(presets, got.activeId);
+        renderer?.setPresetsError(null);
+        void refreshNextSwitch();
+      };
+      let hostRaffle = null;
+      const toast = (message, type) => renderer?.showNotification({ id: `virvi-raffle-${Date.now()}`, type, title: "Raffle", message, timestamp: Date.now() });
+      const refreshRaffle = async () => {
+        try {
+          const r = pickHostRaffle((await virvi.raffleList()).raffles);
+          const running2 = r?.status === "open" || r?.status === "drawn";
+          const present = r && running2 ? presentNow((await virvi.raffleDetail(r.id)).entries, Date.now()) : 0;
+          hostRaffle = r ? { id: r.id, name: r.name, status: r.status, entryCount: r.entryCount, presentNow: present } : null;
+        } catch (err) {
+          toast(raffleHostError(err, { connected: connected() }), "error");
+        }
+        renderer?.setRaffle(hostRaffle);
+      };
+      ensureOpenMicTick();
+      let openMicSessions = [];
+      let openMicConsole = null;
+      let selectedOpenMicSessionId = null;
+      const openMicToast = (message, type) => renderer?.showNotification({ id: `virvi-openmic-${Date.now()}`, type, title: "Open Mic", message, timestamp: Date.now() });
+      const refreshOpenMic = async (preferredSessionId) => {
+        try {
+          const { sessions } = await virvi.listOpenMic();
+          openMicSessions = (sessions ?? []).map((sess) => ({
+            id: String(sess.id),
+            title: String(sess.title ?? "Open Mic"),
+            status: String(sess.status ?? "scheduled"),
+            startsAt: String(sess.startsAt ?? ""),
+            endsAt: String(sess.endsAt ?? ""),
+            queuedCount: Number(sess.queuedCount ?? 0),
+            waitlistCount: Number(sess.waitlistCount ?? 0)
+          }));
+          const targetId = (preferredSessionId && openMicSessions.some((s) => s.id === preferredSessionId) ? preferredSessionId : null) ?? (selectedOpenMicSessionId && openMicSessions.some((s) => s.id === selectedOpenMicSessionId) ? selectedOpenMicSessionId : null) ?? pickActiveOpenMicSession(openMicSessions)?.id ?? null;
+          selectedOpenMicSessionId = targetId;
+          let offset2 = 0;
+          if (targetId) {
+            openMicConsole = await virvi.getOpenMicConsole(targetId);
+            offset2 = serverClockOffset(openMicConsole.serverNow, Date.now());
+          } else {
+            openMicConsole = null;
+          }
+          renderer?.setOpenMicError(null);
+          renderer?.setOpenMic(openMicSessions, openMicConsole, offset2);
+        } catch (err) {
+          const msg = openMicHostError(err, { connected: connected() });
+          renderer?.setOpenMicError(msg);
+          renderer?.setOpenMic(openMicSessions, openMicConsole, 0);
+        }
+      };
+      const refresh = async () => {
+        try {
+          const data = await virvi.httpClient.getSceneRoles(sceneId);
+          renderer?.setRoles({ hostWallets: data.host.wallets, roles: data.roles });
+          renderer?.setRolesError(null);
+        } catch (err) {
+          renderer?.setRolesError(friendlyRoleError(err));
+        }
+      };
+      const refreshRole = async () => {
+        const status = await probe.getSetupStatus(sceneRef, adapter);
+        if (status.state !== "member" || status.sceneId !== configuredSceneId && status.sceneId !== sceneId)
+          return;
+        const areas = status.editAreas ?? null;
+        if (status.role === currentRole && JSON.stringify(areas) === JSON.stringify(editAreas))
+          return;
+        currentRole = status.role;
+        editAreas = areas;
+        renderer?.setSceneRole(currentRole);
+        renderer?.setEditAreas(editAreas);
+        ensureEditMode();
+        if (managesRoles())
+          void refresh();
+      };
+      const reconnector = createReconnector({
+        connect: async () => {
+          await virvi.connectToScene(sceneId, { source: "scene", hud: !!renderer });
+          await ensureHUD();
+        },
+        onReconnected: async () => {
+          renderer?.setEditMessage(null);
+          await refreshRole();
+        },
+        onFailed: () => renderer?.updateConnectionState("error", { error: DISCONNECTED }),
+        schedule: (fn, ms) => {
+          const t = setTimeout(fn, ms);
+          return () => clearTimeout(t);
+        }
+      });
+      const onConnectionLost = () => {
+        renderer?.setEditMessage(DISCONNECTED, true);
+        reconnector.lost();
+      };
+      const connected = () => roomUp;
+      const pushMedia = () => renderer?.setMedia(toHUDMedia(media, virvi.missingModelSrcs()));
+      const refreshMedia = async () => {
+        const { items } = await virvi.httpClient.getSceneLibrary(sceneId);
+        media = items;
+        pushMedia();
+      };
+      for (const off of offLibrary)
+        off();
+      offLibrary = [
+        virvi.onLibraryChanged((change) => {
+          if (!edits())
+            return;
+          media = (0, import_core3.applyLibraryChange)(media, change);
+          pushMedia();
+        }),
+        virvi.onModelsMissing(() => {
+          if (edits() && media.length)
+            pushMedia();
+        }),
+        // Presets made, renamed or deleted elsewhere, and the live one switching (dashboard, schedule, booking)
+        virvi.onPresetsChanged((change) => {
+          if (!edits())
+            return;
+          presets = applyPresetsChange(presets, change);
+          renderer?.setPresets(presets);
+        }),
+        virvi.onActivePresetChanged((id) => {
+          renderer?.setActivePreset(id);
+          if (edits() && !presets.some((p) => p.id === id))
+            void refreshPresets().catch(() => {
+            });
+          else if (edits())
+            void refreshNextSwitch();
+        }),
+        // Opens, closes and entry counts (debounced by the server) while the Raffle tab is open
+        virvi.onRaffleChanged(() => {
+          if (edits() && renderer?.raffleTabOpen())
+            void refreshRaffle();
+        }),
+        // Live Open Mic stage, lineup, cues & soundcheck changes while the Mic tab is open
+        virvi.onOpenMicChanged(() => {
+          if (edits() && renderer?.openMicTabOpen())
+            void refreshOpenMic();
+        }),
+        // Widgets panel (LIV-158): the live preset's widgets, kept current as they change anywhere
+        virvi.onWidgetChange("*", () => renderer?.setWidgets(widgetRows(virvi.listWidgets()))),
+        (() => {
+          renderer?.setWidgets(widgetRows(virvi.listWidgets()));
+          return () => {
+          };
+        })(),
+        () => virvi.events.off("connection_lost", onConnectionLost),
+        () => reconnector.stop()
+      ];
+      virvi.events.on("connection_lost", onConnectionLost);
+      let uploadUrl = null;
+      const mintUploadLink = async () => {
+        uploadUrl = null;
+        renderer?.setUploadView({ open: true, loading: true, error: null, token: null });
+        try {
+          const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ["image", "model"] });
+          uploadUrl = token.uploadUrl;
+          renderer?.setUploadView({ loading: false, token });
+        } catch {
+          renderer?.setUploadView({ loading: false, error: "Couldn't make an upload link \u2014 try again" });
+        }
+      };
+      const activePreset = async () => {
+        const { scene } = await virvi.httpClient.getScene(sceneId);
+        return scene.presets?.find((p) => p.id === scene.activePresetId) ?? null;
+      };
+      let streams = [];
+      const refreshStreams = async () => {
+        const [preset, got, library, community] = await Promise.all([
+          activePreset(),
+          virvi.httpClient.getSceneStreams(sceneId),
+          virvi.httpClient.getSceneLibrary(sceneId).catch(() => ({ items: [] })),
+          virvi.httpClient.listCommunityStreams().catch(() => ({ streams: [] }))
+        ]);
+        streams = got.streams;
+        renderer?.setStreams(screensFromPreset(preset), streams, offImageChoices(library.items), community.streams.map((c) => ({ id: c.id, name: c.name, live: c.live })));
+        return preset;
+      };
+      const refreshLayout = async () => {
+        const preset = await activePreset();
+        layout = (preset?.elements ?? []).filter((el) => LAYOUT_TYPES.has(el.type)).map((el) => toLayoutItem(el));
+        renderer?.setLayout(layout);
+      };
+      let publishUrl = null;
+      const place = async (assetId) => {
+        let asset = media.find((a) => a.id === assetId);
+        if (!asset) {
+          await refreshMedia();
+          asset = media.find((a) => a.id === assetId);
+        }
+        const kind = asset ? mediaKind(asset) : null;
+        if (!asset || !kind) {
+          renderer?.setEditMessage("That file is no longer in the scene library", true);
+          return;
+        }
+        if (asset.status !== "ready") {
+          renderer?.setEditMessage("That file isn't ready yet", true);
+          return;
+        }
+        const scene = (await virvi.httpClient.getScene(sceneId)).scene;
+        if (!scene.activePresetId) {
+          renderer?.setEditMessage("This scene has no active preset \u2014 pick one on the dashboard", true);
+          return;
+        }
+        const where = placementInFrontOfPlayer(kind);
+        const { element } = await virvi.httpClient.createElement(scene.activePresetId, {
+          type: kind,
+          name: asset.name,
+          enabled: true,
+          properties: kind === "image" ? { textureSrc: asset.url } : { modelSrc: asset.url }
+        });
+        try {
+          await virvi.httpClient.createInstance(element.id, { ...where, enabled: true });
+        } catch (err) {
+          await virvi.httpClient.deleteElement(element.id).catch(() => {
+          });
+          throw err;
+        }
+        layout = [...layout.filter((el) => el.id !== element.id), { ...toLayoutItem(element), copies: 1 }];
+        renderer?.setLayout(layout);
+        if (kind === "image") {
+          renderer?.setEditMessage(`Placed ${asset.name}`);
+          return;
+        }
+        const destination = await virvi.httpClient.getDclPublishStatus(sceneId).then((r) => r.destination, () => null);
+        const next = (0, import_core3.placedMessage)(asset.name, destination);
+        publishUrl = next.publish && destination ? destination.publishUrl : null;
+        if (publishUrl)
+          renderer?.setEditMessage(next.text, false, { label: "Publish", action: "open_publish" });
+        else
+          renderer?.setEditMessage(next.text);
+      };
+      setSceneActionHandler(async (action, data) => {
+        if (action === "open_analytics")
+          return openAnalytics(sceneId);
+        if (action === "open_publish") {
+          if (publishUrl)
+            void Promise.resolve(adapter.openUrl(publishUrl)).catch(() => {
+            });
+          return;
+        }
+        if (action === "retry") {
+          reconnector.stop();
+          await reconnect(sceneId);
+          if (virvi.connectionState === "connected")
+            await refreshRole().catch(() => {
+            });
+          return;
+        }
+        if (action.startsWith("edit_")) {
+          if (!edits() || !editMode)
+            return;
+          if (action === "edit_enter")
+            editMode.enter();
+          if (action === "edit_exit")
+            editMode.exit();
+          if (action === "edit_mode" && ["move", "rotate", "resize"].includes(data?.mode))
+            editMode.setMode(data.mode);
+          if (action === "edit_save")
+            editMode.save();
+          if (action === "edit_revert")
+            editMode.revert();
+          if (action === "edit_value" && ["x", "y", "z"].includes(data?.axis) && typeof data?.value === "number") {
+            editMode.setValue(data.axis, data.value);
+          }
+          return;
+        }
+        if (action.startsWith("raffle_")) {
+          if (!edits())
+            return;
+          if (action === "raffle_refresh")
+            return refreshRaffle();
+          const id = hostRaffle?.id;
+          if (!id || busy)
+            return;
+          busy = true;
+          renderer?.setRaffleBusy(true);
+          try {
+            if (action === "raffle_open") {
+              await virvi.raffleOpen(id);
+              toast("Raffle open", "info");
+            }
+            if (action === "raffle_snapshot") {
+              const { snapshot } = await virvi.raffleSnapshot(id);
+              const n = Array.isArray(snapshot?.entryIds) ? snapshot.entryIds.length : 0;
+              toast(`Snapshot taken: ${n} ${n === 1 ? "entrant qualifies" : "entrants qualify"}`, "info");
+            }
+            if (action === "raffle_draw") {
+              await virvi.raffleDraw(id);
+              toast("Spinning the wheel", "info");
+            }
+            if (action === "raffle_close") {
+              await virvi.raffleClose(id);
+              toast("Raffle closed", "info");
+            }
+          } catch (err) {
+            toast(raffleHostError(err, { connected: connected() }), "error");
+          } finally {
+            busy = false;
+            renderer?.setRaffleBusy(false);
+          }
+          await refreshRaffle();
+          return;
+        }
+        if (action.startsWith("open_mic_")) {
+          if (!edits())
+            return;
+          if (action === "open_mic_refresh")
+            return refreshOpenMic(str(data?.sessionId));
+          if (action === "open_mic_select_session") {
+            const nextId = str(data?.sessionId);
+            if (nextId)
+              await refreshOpenMic(nextId);
+            return;
+          }
+          if (action === "open_mic_open_web") {
+            const next = `/scenes/${encodeURIComponent(sceneId)}/open-mic/`;
+            openDashboardPath(next, `${publicBaseUrl}${next}`);
+            return;
+          }
+          if (busy)
+            return;
+          busy = true;
+          renderer?.setOpenMicBusy(true);
+          renderer?.setOpenMicError(null);
+          let refreshTarget = str(data?.sessionId) ?? selectedOpenMicSessionId ?? void 0;
+          try {
+            if (action === "open_mic_quick_create") {
+              const title = (str(data?.title) ?? "Open Mic Night").trim().slice(0, 80) || "Open Mic Night";
+              const maxSetMinutes = Math.min(60, Math.max(2, Number(data?.maxSlotMinutes) || 10));
+              const created = await virvi.createOpenMicSeries({
+                title,
+                frequency: "once",
+                startsAt: (/* @__PURE__ */ new Date()).toISOString(),
+                durationMinutes: 120,
+                maxSetMinutes,
+                minSetMinutes: Math.min(5, maxSetMinutes),
+                defaultSetMinutes: Math.min(10, maxSetMinutes),
+                signupClosesAtStart: false,
+                requireApproval: false,
+                occurrenceCount: 1
+              });
+              const firstId = created.sessions?.[0]?.id;
+              if (firstId) {
+                await virvi.setOpenMicSessionStatus(firstId, "soundcheck").catch(() => {
+                });
+                refreshTarget = firstId;
+              }
+              openMicToast(`Started "${title}"`, "info");
+            } else {
+              const sid = str(data?.sessionId) ?? selectedOpenMicSessionId;
+              if (!sid)
+                return;
+              if (action === "open_mic_session_status") {
+                const status = str(data?.status);
+                if (status) {
+                  await virvi.setOpenMicSessionStatus(sid, status);
+                  openMicToast(`Open Mic -> ${status}`, "info");
+                }
+              } else if (action === "open_mic_soundcheck") {
+                const slotId = str(data?.slotId);
+                if (slotId)
+                  await virvi.openMicSoundcheck(sid, slotId, { passed: !!data?.passed });
+              } else if (action === "open_mic_go_live") {
+                const slotId = str(data?.slotId);
+                if (slotId) {
+                  await virvi.openMicGoLive(sid, slotId);
+                  openMicToast("Performer cut live on stage", "info");
+                }
+              } else if (action === "open_mic_slot_status") {
+                const slotId = str(data?.slotId);
+                const status = str(data?.status);
+                if (slotId && status)
+                  await virvi.openMicSlotStatus(sid, slotId, { status });
+              } else if (action === "open_mic_reorder") {
+                const slotId = str(data?.slotId);
+                const delta = data?.delta === -1 ? -1 : 1;
+                if (slotId && openMicConsole) {
+                  const ordered = moveSlotInLineup(openMicConsole.slots, slotId, delta);
+                  if (ordered)
+                    await virvi.openMicReorder(sid, ordered);
+                }
+              } else if (action === "open_mic_timer") {
+                const timerAction = str(data?.action);
+                if (timerAction === "extend_2m")
+                  await virvi.openMicTimer(sid, "extend", 2);
+                else if (timerAction === "extend_5m")
+                  await virvi.openMicTimer(sid, "extend", 5);
+                else if (timerAction === "pause")
+                  await virvi.openMicTimer(sid, "pause");
+                else if (timerAction === "resume")
+                  await virvi.openMicTimer(sid, "resume");
+                else if (timerAction === "end_now")
+                  await virvi.openMicTimer(sid, "end_set");
+              } else if (action === "open_mic_cue") {
+                const cueCode = str(data?.cueCode);
+                if (cueCode) {
+                  await virvi.openMicSendMessage(sid, { kind: "cue", cueCode, slotId: str(data?.slotId) ?? null });
+                  openMicToast("Cue sent", "info");
+                }
+              } else if (action === "open_mic_chat") {
+                const body = (str(data?.body) ?? "").trim();
+                if (body) {
+                  await virvi.openMicSendMessage(sid, { kind: "chat", body, slotId: str(data?.slotId) ?? null });
+                  renderer?.clearOpenMicChatDraft();
+                }
+              }
+            }
+          } catch (err) {
+            const msg = openMicHostError(err, { connected: connected() });
+            renderer?.setOpenMicError(msg);
+            openMicToast(msg, "error");
+          } finally {
+            busy = false;
+            renderer?.setOpenMicBusy(false);
+          }
+          await refreshOpenMic(refreshTarget);
+          return;
+        }
+        if (action.startsWith("roles_")) {
+          if (!managesRoles() || busy)
+            return;
+          busy = true;
+          try {
+            if (action === "roles_refresh")
+              await refresh();
+            if (action === "roles_add") {
+              await virvi.httpClient.addSceneRole(sceneId, data.wallet, data.role);
+              renderer?.clearRoleDraft();
+              await refresh();
+            }
+            if (action === "roles_remove") {
+              await virvi.httpClient.removeSceneRole(sceneId, data.wallet);
+              await refresh();
+            }
+            if (action === "roles_transfer" && currentRole === "host") {
+              await virvi.httpClient.transferHost(sceneId, data.wallet);
+              currentRole = "cohost";
+              renderer?.setSceneRole("cohost");
+              await refresh();
+            }
+          } catch (err) {
+            renderer?.setRolesError(friendlyRoleError(err));
+          } finally {
+            busy = false;
+          }
+          return;
+        }
+        if (action.startsWith("media_upload_")) {
+          if (!edits())
+            return;
+          if (action === "media_upload_open" || action === "media_upload_new")
+            return mintUploadLink();
+          if (action === "media_upload_back") {
+            uploadUrl = null;
+            return renderer?.setUploadView({ open: false, loading: false, error: null, token: null });
+          }
+          if (action === "media_upload_computer" && uploadUrl) {
+            void Promise.resolve(adapter.openUrl(uploadUrl)).catch(() => {
+            });
+          }
+          return;
+        }
+        if (action === "media_rename") {
+          if (!edits() || busy)
+            return;
+          busy = true;
+          try {
+            const { item } = await virvi.httpClient.renameSceneLibraryItem(sceneId, String(data?.assetId), String(data?.name ?? ""));
+            media = (0, import_core3.applyLibraryChange)(media, { action: "upsert", item });
+            pushMedia();
+            renderer?.setRenaming(null);
+          } catch (err) {
+            renderer?.setEditMessage(friendlyRenameError(err, { connected: connected() }), true);
+          } finally {
+            busy = false;
+          }
+          return;
+        }
+        if (action === "media_dismiss") {
+          if (!edits())
+            return;
+          try {
+            await virvi.httpClient.removeFromSceneLibrary(sceneId, String(data?.assetId));
+            media = media.filter((a) => a.id !== String(data?.assetId));
+            pushMedia();
+          } catch (err) {
+            renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true);
+          }
+          return;
+        }
+        if (action.startsWith("presets_")) {
+          if (!edits())
+            return;
+          if (action === "presets_refresh") {
+            try {
+              await refreshPresets();
+            } catch (err) {
+              renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() }));
+            }
+            return;
+          }
+          if (busy)
+            return;
+          busy = true;
+          renderer?.setPresetBusy(true);
+          try {
+            if (action === "presets_activate") {
+              const { activePresetId } = await virvi.httpClient.activatePreset(String(data?.presetId));
+              renderer?.setActivePreset(activePresetId);
+            }
+            if (action === "presets_create") {
+              const { preset } = await virvi.httpClient.createPreset(sceneId, String(data?.name ?? ""), data?.copyOf ? String(data.copyOf) : void 0);
+              presets = applyPresetsChange(presets, { action: "upsert", preset });
+              renderer?.setPresets(presets);
+            }
+            if (action === "presets_skip" || action === "presets_unskip") {
+              const scheduleId = String(data?.scheduleId);
+              const at = String(data?.at);
+              if (action === "presets_skip")
+                await virvi.httpClient.skipPresetScheduleRun(scheduleId, at);
+              else
+                await virvi.httpClient.unskipPresetScheduleRun(scheduleId, at);
+              renderer?.setSkipped(action === "presets_skip" ? { scheduleId, at } : null);
+              await refreshNextSwitch();
+            }
+            if (action === "presets_rename") {
+              const { preset } = await virvi.httpClient.renamePreset(String(data?.presetId), String(data?.name ?? ""));
+              presets = applyPresetsChange(presets, { action: "upsert", preset });
+              renderer?.setPresets(presets);
+            }
+            renderer?.presetDone();
+          } catch (err) {
+            renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() }));
+          } finally {
+            busy = false;
+            renderer?.setPresetBusy(false);
+          }
+          return;
+        }
+        if (action === "showings_open" || action === "showings_control") {
+          if (!edits())
+            return;
+          if (action === "showings_open") {
+            const elementId2 = String(data?.elementId);
+            renderer?.setShowings(elementId2, null);
+            try {
+              renderer?.setShowings(elementId2, showingsFromApi(await virvi.httpClient.listShowings(elementId2)));
+            } catch (err) {
+              renderer?.setShowings(elementId2, []);
+              renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true);
+            }
+            return;
+          }
+          if (busy)
+            return;
+          busy = true;
+          renderer?.setStreamBusy(true);
+          const control = String(data?.control);
+          try {
+            const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
+            if (blocked)
+              return renderer?.setShowingsNote(blocked, true);
+            await virvi.httpClient.controlShowing(String(data?.showingId), control, control === "delay" ? DELAY_STEP_MINUTES : void 0);
+            renderer?.setShowingsNote(showControlNote(control, String(data?.title ?? "")));
+          } catch (err) {
+            renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true);
+          } finally {
+            busy = false;
+            renderer?.setStreamBusy(false);
+          }
+          const elementId = renderer?.showingsOpenFor();
+          if (elementId) {
+            try {
+              renderer?.setShowings(elementId, showingsFromApi(await virvi.httpClient.listShowings(elementId)));
+            } catch {
+            }
+          }
+          return;
+        }
+        if (action === "widget_set") {
+          if (!edits() || busy)
+            return;
+          busy = true;
+          renderer?.setWidgetBusy(true);
+          const elementId = String(data?.elementId);
+          try {
+            const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
+            if (blocked)
+              return renderer?.setWidgetsError(blocked);
+            const preset = await activePreset();
+            const element = preset?.elements?.find((el) => el.id === elementId);
+            if (!element)
+              throw new Error('HTTP 404: {"error":"Not found"}');
+            await virvi.httpClient.updateElement(elementId, { properties: withWidgetValue(element.properties, data?.value) });
+            renderer?.widgetSaved(elementId);
+          } catch (err) {
+            renderer?.setWidgetsError(friendlyEditError(err, { connected: connected() }));
+          } finally {
+            busy = false;
+            renderer?.setWidgetBusy(false);
+          }
+          return;
+        }
+        if (action.startsWith("dcl_stream_")) {
+          if (!edits())
+            return;
+          const getRealmBaseUrl = async () => {
+            try {
+              const { getRealm } = await import("~system/Runtime");
+              const info = (await getRealm({}))?.realmInfo;
+              return info?.baseUrl;
+            } catch {
+              return void 0;
+            }
+          };
+          const dclStream = createDclStreamAccessClient(adapter, getRealmBaseUrl);
+          if (action === "dcl_stream_copy") {
+            const kind = str(data?.kind);
+            const access = renderer?.getDclStreamAccess();
+            const cast = renderer?.getDclStreamCast();
+            const value = kind === "url" ? access?.streamingUrl : kind === "key" ? access?.streamingKey : kind === "cast_stream" ? cast?.streamLink : kind === "cast_watcher" ? cast?.watcherLink : "";
+            if (!value)
+              return;
+            const copied = await adapter.copyToClipboard(value);
+            const label = kind === "url" ? "RTMP server URL" : kind === "key" ? "Stream key" : kind === "cast_stream" ? "Speaker Cast link" : "Viewer Cast link";
+            renderer?.setDclStreamNotice(copied ? `${label} copied to clipboard.` : "Clipboard unavailable here \u2014 tap Show to read.", !copied);
+            return;
+          }
+          renderer?.setDclStreamBusy(true);
+          renderer?.setDclStreamNotice(null);
+          try {
+            if (action === "dcl_stream_open") {
+              const current = await dclStream.getAccess();
+              renderer?.setDclStreamAccess(current);
+              if (current)
+                virvi.sendToRoom("dcl_stream_key", { createdAt: current.createdAt, endsAt: current.endsAt });
+            }
+            if (action === "dcl_stream_generate") {
+              const next = await dclStream.generateAccess();
+              renderer?.setDclStreamAccess(next);
+              virvi.sendToRoom("dcl_stream_key", { createdAt: next.createdAt, endsAt: next.endsAt });
+              renderer?.setDclStreamNotice("Stream key ready. Copy URL + key into OBS.");
+            }
+            if (action === "dcl_stream_reset") {
+              const next = await dclStream.resetAccess();
+              renderer?.setDclStreamAccess(next);
+              virvi.sendToRoom("dcl_stream_key", { createdAt: next.createdAt, endsAt: next.endsAt });
+              renderer?.setDclStreamNotice("Stream key reset. Update your key in OBS.");
+            }
+            if (action === "dcl_stream_revoke") {
+              await dclStream.revokeAccess();
+              renderer?.setDclStreamAccess(null);
+              renderer?.setDclStreamNotice("Stream key revoked.");
+            }
+            if (action === "dcl_stream_cast") {
+              const links = await dclStream.getCastLinks();
+              renderer?.setDclStreamCast(links);
+              renderer?.setDclStreamNotice("Browser Cast links ready.");
+            }
+          } catch (err) {
+            renderer?.setDclStreamNotice(err instanceof Error ? err.message : String(err), true);
+          } finally {
+            renderer?.setDclStreamBusy(false);
+          }
+          return;
+        }
+        if (action.startsWith("streams_")) {
+          if (!edits())
+            return;
+          if (action === "streams_refresh") {
+            try {
+              await refreshStreams();
+            } catch (err) {
+              renderer?.setStreamsError(friendlyEditError(err, { connected: connected() }));
+            }
+            return;
+          }
+          if (busy)
+            return;
+          busy = true;
+          renderer?.setStreamBusy(true);
+          try {
+            const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
+            if (blocked)
+              return renderer?.setStreamsError(blocked);
+            const elementId = String(data?.elementId);
+            if (action === "streams_choose") {
+              const src = sourceForChoice(String(data?.streamId), streams);
+              const preset = await activePreset();
+              const element = preset?.elements?.find((el) => el.id === elementId);
+              if (!src || !element)
+                throw new Error('HTTP 404: {"error":"Not found"}');
+              await virvi.httpClient.updateElement(elementId, { properties: withLiveSource(element.properties, src) });
+              renderer?.streamChosen();
+            }
+            if (action === "streams_off_image") {
+              const url = typeof data?.url === "string" ? data.url : "";
+              const preset = await activePreset();
+              const element = preset?.elements?.find((el) => el.id === elementId);
+              if (!element)
+                throw new Error('HTTP 404: {"error":"Not found"}');
+              await virvi.httpClient.updateElement(elementId, { properties: withOffImage(element.properties, url) });
+              renderer?.streamChosen();
+            }
+            if (action === "streams_fallbacks") {
+              const preset = await activePreset();
+              const element = preset?.elements?.find((el) => el.id === elementId);
+              if (!element)
+                throw new Error('HTTP 404: {"error":"Not found"}');
+              const current = Array.isArray(element.properties?.fallbackStreams) ? element.properties.fallbackStreams.filter((x) => typeof x === "string") : [];
+              const op = { add: str(data?.add), remove: str(data?.remove), up: str(data?.up), down: str(data?.down) };
+              await virvi.httpClient.updateElement(elementId, { properties: withFallbacks(element.properties, editFallbacks(current, op)) });
+            }
+            if (action === "streams_live")
+              await virvi.httpClient.setElementLive(elementId, data?.enabled === true);
+            await refreshStreams();
+          } catch (err) {
+            renderer?.setStreamsError(friendlyEditError(err, { connected: connected() }));
+          } finally {
+            busy = false;
+            renderer?.setStreamBusy(false);
+          }
+          return;
+        }
+        if (action === "layout_refresh" || action === "media_refresh") {
+          if (action === "media_refresh" && !edits())
+            return;
+          try {
+            if (action === "layout_refresh")
+              await refreshLayout();
+            else
+              await refreshMedia();
+          } catch (err) {
+            renderer?.setLoadFailed(action === "layout_refresh" ? "layout" : "media");
+            renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true);
+          }
+          return;
+        }
+        if (action !== "media_place" && action !== "layout_toggle" && action !== "layout_delete" && action !== "layout_clear" && action !== "layout_click" && action !== "layout_frame")
+          return;
+        if (busy)
+          return;
+        busy = true;
+        try {
+          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole });
+          if (blocked) {
+            renderer?.setEditMessage(blocked, true);
+            return;
+          }
+          renderer?.setEditMessage(null);
+          if (action === "media_place")
+            await place(String(data?.assetId));
+          if (action === "layout_toggle") {
+            const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { enabled: !!data?.enabled });
+            layout = layout.map((el) => el.id === element.id ? toLayoutItem(element, el) : el);
+            renderer?.setLayout(layout);
+          }
+          if (action === "layout_delete") {
+            const id = String(data?.elementId);
+            await virvi.httpClient.deleteElement(id);
+            layout = layout.filter((el) => el.id !== id);
+            renderer?.setLayout(layout);
+          }
+          if (action === "layout_click") {
+            try {
+              const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { clickEvent: data?.clickEvent ?? null });
+              layout = layout.map((el) => el.id === element.id ? toLayoutItem(element, el) : el);
+              renderer?.setLayout(layout);
+              renderer?.clickSaved();
+              renderer?.setEditMessage("Click action saved");
+            } catch (err) {
+              renderer?.clickSaved(showControlError(err, { connected: connected() }));
+            }
+          }
+          if (action === "layout_frame") {
+            try {
+              const elementId = String(data?.elementId);
+              const preset = await activePreset();
+              const current = preset?.elements?.find((el) => el.id === elementId);
+              if (!current)
+                throw new Error('HTTP 404: {"error":"Not found"}');
+              const { element } = await virvi.httpClient.updateElement(elementId, { properties: withFrame(current.properties, data?.frame ?? null) });
+              layout = layout.map((el) => el.id === element.id ? toLayoutItem(element, el) : el);
+              renderer?.setLayout(layout);
+              renderer?.frameSaved();
+              renderer?.setEditMessage("Frame saved");
+            } catch (err) {
+              renderer?.frameSaved(showControlError(err, { connected: connected() }));
+            }
+          }
+          if (action === "layout_clear") {
+            const id = String(data?.elementId);
+            const { deleted } = await virvi.httpClient.deleteElementInstances(id);
+            const name = layout.find((el) => el.id === id)?.name ?? "";
+            layout = withCopies(layout, id, 0);
+            renderer?.setLayout(layout);
+            renderer?.setEditMessage(clearedMessage(name, deleted));
+          }
+        } catch (err) {
+          renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true);
+        } finally {
+          busy = false;
+        }
+      });
+      if (managesRoles())
+        void refresh();
     };
     let updateNotice = null;
     const connectAs = async (sceneId, role) => {
@@ -27919,7 +27653,7 @@ async function startVirvi(config) {
       renderer?.updateConnectionState("connecting", { sceneId });
       renderer?.setCurrentScene(sceneId, sceneRef.title || "Scene");
       if (renderer)
-        installConnectedHandler(sceneId, role, { lookupRole: roleAtLocation });
+        installConnectedHandler(sceneId, role);
       startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: renderer });
       startSceneBoardgames(virvi);
       startSceneOpenMic(virvi, adapter, {

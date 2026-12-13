@@ -79,6 +79,29 @@ describe('ensureNetworkPolyfills (runtimes without URL / XMLHttpRequest, e.g. De
     expect(typeof g.URL).toBe('function')
     expect(typeof g.XMLHttpRequest).toBe('function')
   })
+
+  it('ColyseusManager uses native fetch for matchmaking even when XMLHttpRequest is unavailable/unwritable', async () => {
+    delete g.XMLHttpRequest
+    const fetchMock = vi.fn(async (_url: string, init: any) => ({
+      status: 200,
+      statusText: 'OK',
+      headers: new Map([['content-type', 'application/json']]),
+      text: async () => JSON.stringify({ ok: true, echo: JSON.parse(init.body) }),
+    }))
+    g.fetch = fetchMock
+    const mgr = new ColyseusManager()
+    mgr.connect('wss://api.virvi.io')
+    // Simulate a sandbox where XMLHttpRequest is deleted/shadowed AFTER connect()
+    delete g.XMLHttpRequest
+    const res = await (mgr as any).client.http.post('matchmake/joinOrCreate/virvi_scene', {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sceneId: 'scene-42' }),
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.virvi.io/matchmake/joinOrCreate/virvi_scene')
+    expect(res.statusCode).toBe(200)
+    expect(res.data).toEqual({ ok: true, echo: { sceneId: 'scene-42' } })
+  })
 })
 
 describe('Virvi.connectToScene', () => {
