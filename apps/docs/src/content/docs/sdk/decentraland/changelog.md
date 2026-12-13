@@ -11,6 +11,10 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.26.2 — unreleased
+
+- **Fix (in-world editing with `sceneId`):** rebuilt `@virvixr/adapter-dcl` into `@virvixr/dcl` so scenes that pass `sceneId` to `createVirvi` receive the 2.26.0 editing role, preview approval, and "Editing is off" panel instead of staying in viewer-only mode. The bundle script now always rebuilds all workspace packages first.
+
 ## 2.26.1 — 2026-12-13
 
 - **Fix (`ServerError: XMLHttpRequest is not defined`):** Decentraland's browser WebWorker scene sandbox blocks or shadows `XMLHttpRequest`, causing the HUD to fail during Colyseus matchmaking. Virvi now bypasses `httpie`/`XMLHttpRequest` completely and routes Colyseus HTTP requests directly through native `fetch`, leaving zero `XMLHttpRequest` calls in the `@virvixr/dcl` and Creator Hub bundles.

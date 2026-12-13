@@ -1,6 +1,6 @@
 {
   "name": "@virvixr/dcl",
-  "version": "2.26.1",
+  "version": "2.26.2",
   "description": "Virvi for Decentraland SDK7: analytics, in-world HUD and live scene management. Use from code or as a Creator Hub script.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -9,7 +9,8 @@
   },
   "scripts": {
     "build": "echo 'virvi-dcl: skip in CI, build locally with pnpm run bundle'",
-    "bundle": "tsc && node build.mjs",
+    "build:deps": "pnpm --filter @virvixr/shared --filter @virvixr/client --filter @virvixr/hud --filter @virvixr/core --filter @virvixr/adapter-dcl build",
+    "bundle": "pnpm run build:deps && tsc && node build.mjs",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist .turbo",
     "prepublishOnly": "pnpm run bundle && pnpm test",

@@ -4,6 +4,7 @@
  * that's behind is missing.
  */
 export const DCL_CHANGELOG: readonly { version: string; highlights: readonly string[] }[] = [
+  { version: '2.26.2', highlights: ['Fix (in-world editing with `sceneId`)'] },
   { version: '2.26.1', highlights: ['Fix (`ServerError: XMLHttpRequest is not defined`)'] },
   { version: '2.26.0', highlights: ['The HUD says why editing is off', 'Editing from a local preview', 'Visitors no longer see the HUD in scenes that pass `sceneId`'] },
   { version: '2.25.1', highlights: ['Fix'] },
