@@ -12,7 +12,14 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(30)
+    expect(DCL_RUNTIME_VERSION).toBe(31)
+  })
+
+  it('carries collapsible and dismissible BEAT notification card and zero XHR calls (v31)', async () => {
+    const src = Buffer.from((await runtimeFiles(31)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('Claim ready')
+    expect(src).toContain('collapse')
+    expect(src).not.toContain('new XMLHttpRequest')
   })
 
   it('carries managed interactive packs (dcl-cat-kit + dcl-sittables), 2.26.2 editing flow, and zero XHR calls (v30)', async () => {

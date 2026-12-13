@@ -284,4 +284,58 @@ describe('startSceneBeats', () => {
     await flush()
     expect(t.virvi.currentBeat).toHaveBeenCalledTimes(1)
   })
+
+  it('collapses while tracking (check-ins keep running), auto-expands when claimable, and dismisses once pending/minted until a new BEAT starts', async () => {
+    const t = setup()
+    t.virvi.currentBeat.mockResolvedValue({ beat: beat(present(60)) })
+    t.connect()
+    await flush()
+    expect(state()).toBe('tracking')
+
+    // Collapse while waiting to reach minimum time
+    overlay.handler!('collapse')
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'tracking', visible: true, collapsed: true, pillLabel: '1/5m' })
+
+    // Dismissing while tracking is ignored (only collapse is allowed)
+    overlay.handler!('dismiss')
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui).visible).toBe(true)
+
+    // Check-ins still run while collapsed
+    t.virvi.beatCheckIn.mockResolvedValueOnce({ beat: beat(present(120)) })
+    t.tick(CHECKIN_INTERVAL_MS / 1000)
+    await flush()
+    expect(t.virvi.beatCheckIn).toHaveBeenCalledTimes(1)
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'tracking', collapsed: true, pillLabel: '2/5m' })
+
+    // Reaching minimum transitions tracking -> claimable and auto-expands so the visitor doesn't miss Claim
+    t.virvi.beatCheckIn.mockResolvedValueOnce({ beat: beat(present(300)) })
+    t.tick(CHECKIN_INTERVAL_MS / 1000)
+    await flush()
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'claimable', collapsed: false })
+
+    // Visitor can collapse again while claimable and expand back manually
+    overlay.handler!('collapse')
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'claimable', collapsed: true, pillLabel: 'Claim ready' })
+    overlay.handler!('expand')
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'claimable', collapsed: false })
+
+    // Claiming moves to pending, where dismiss hides this BEAT even across subsequent polls
+    overlay.handler!('claim')
+    await flush()
+    expect(state()).toBe('pending')
+    overlay.handler!('dismiss')
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'hidden', visible: false })
+
+    // Subsequent poll returning the same BEAT (now minted) stays dismissed
+    t.virvi.currentBeat.mockResolvedValueOnce({ beat: beat({ myClaim: { status: 'minted', secondsPresent: 300, txUrl: null, final: false, heldUntil: null } }) })
+    t.tick(CHECKIN_INTERVAL_MS / 1000)
+    await flush()
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'hidden', visible: false })
+
+    // A different BEAT shows up fresh
+    t.virvi.currentBeat.mockResolvedValueOnce({ beat: beat({ id: 'b2', name: 'Afterparty' }) })
+    t.tick(CHECKIN_INTERVAL_MS / 1000)
+    await flush()
+    expect(cardView(overlay.card!.beat, NOW, overlay.card!.ui)).toMatchObject({ state: 'offer', visible: true, collapsed: false, title: 'Afterparty' })
+  })
 })

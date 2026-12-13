@@ -62,6 +62,18 @@ const TAG_FONT = 11
 const press = (a: BeatAction) => () => { markHudPress(); ui.onAction?.(a) }
 const PRIMARY: BeatAction[] = ['track', 'confirm', 'claim']
 
+function HeaderButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <UiEntity
+      uiTransform={{ width: 22, height: 20, margin: { left: 4 }, alignItems: 'center', justifyContent: 'center' }}
+      uiBackground={{ color: C.btn }}
+      onMouseDown={onPress}
+    >
+      <Label value={label} fontSize={NOTE_FONT} color={C.text} textAlign="middle-center" />
+    </UiEntity>
+  )
+}
+
 function CardButton({ label, onPress, primary }: { label: string; onPress: () => void; primary?: boolean; key?: string }) {
   return (
     <UiEntity
@@ -86,15 +98,45 @@ export function BeatOverlay() {
   if (!v.visible) return null
   const bodyWidth = CARD_W - 28
   const good = v.state === 'minted' || v.state === 'claimable'
+  if (v.collapsed) {
+    const pillText = v.pillLabel ? `BEAT · ${v.pillLabel}` : 'BEAT'
+    return (
+      <UiEntity
+        uiTransform={{ height: 30, flexDirection: 'row', alignItems: 'center', margin: { top: CARD_GAP } }}
+        uiBackground={{ color: C.bg }}
+        onMouseDown={markHudPress}
+      >
+        <UiEntity
+          uiTransform={{ height: 30, padding: { left: 10, right: v.canDismiss ? 6 : 10 }, alignItems: 'center', justifyContent: 'center' }}
+          onMouseDown={press('expand')}
+        >
+          <Label value={pillText} fontSize={NOTE_FONT} color={good ? C.success : C.virvi} textWrap="nowrap" />
+        </UiEntity>
+        {v.canDismiss && (
+          <UiEntity uiTransform={{ padding: { right: 6 }, alignItems: 'center' }}>
+            <HeaderButton label="X" onPress={press('dismiss')} />
+          </UiEntity>
+        )}
+      </UiEntity>
+    )
+  }
   return (
     <UiEntity
       uiTransform={{ width: CARD_W, flexDirection: 'column', padding: 12, margin: { top: CARD_GAP } }}
       uiBackground={{ color: C.bg }}
       onMouseDown={markHudPress}
     >
-      <UiEntity uiTransform={{ width: '100%', height: 14, flexDirection: 'row' }}>
-        <Label value="BEAT" fontSize={TAG_FONT} color={C.virvi} textAlign="top-left" uiTransform={{ height: 14 }} />
-        {v.test && <Label value="Test" fontSize={TAG_FONT} color={C.test} textAlign="top-left" uiTransform={{ height: 14, margin: { left: 8 } }} />}
+      <UiEntity uiTransform={{ width: '100%', height: 20, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Label value="BEAT" fontSize={TAG_FONT} color={C.virvi} textAlign="middle-left" uiTransform={{ height: 14 }} />
+          {v.test && <Label value="Test" fontSize={TAG_FONT} color={C.test} textAlign="middle-left" uiTransform={{ height: 14, margin: { left: 8 } }} />}
+        </UiEntity>
+        {(v.canCollapse || v.canDismiss) && (
+          <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+            {v.canCollapse && <HeaderButton label="-" onPress={press('collapse')} />}
+            {v.canDismiss && <HeaderButton label="X" onPress={press('dismiss')} />}
+          </UiEntity>
+        )}
       </UiEntity>
       <Label value={plainText(v.title)} fontSize={15} color={C.text} textAlign="top-left" textWrap="wrap" uiTransform={{ width: '100%', height: textHeight(v.title, 15, bodyWidth) }} />
       {v.body !== null && (

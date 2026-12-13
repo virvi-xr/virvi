@@ -171,6 +171,51 @@ describe('BEAT card', () => {
   it('shows the last note', () => {
     expect(cardView(beat(), DURING, ui({ note: 'Nope' })).note).toBe('Nope')
   })
+
+  describe('collapse and dismiss', () => {
+    it('allows collapsing while waiting (tracking, claimable, pending) or after minted, with concise pill labels', () => {
+      const tracking = cardView(beat(claim('present', 130)), DURING, ui({ collapsed: true }))
+      expect(tracking).toMatchObject({ state: 'tracking', visible: true, collapsed: true, canCollapse: true, canDismiss: false, pillLabel: '2/5m' })
+
+      const beforeStart = cardView(beat(claim('present', 0)), START - 20 * 60_000, ui({ collapsed: true }))
+      expect(beforeStart).toMatchObject({ state: 'tracking', collapsed: true, pillLabel: 'Starts 10:00 AM UTC' })
+
+      const claimable = cardView(beat(claim('present', 300)), DURING, ui({ collapsed: true }))
+      expect(claimable).toMatchObject({ state: 'claimable', collapsed: true, canCollapse: true, canDismiss: false, pillLabel: 'Claim ready' })
+
+      const pending = cardView(beat(claim('claimed', 300)), DURING, ui({ collapsed: true }))
+      expect(pending).toMatchObject({ state: 'pending', collapsed: true, canCollapse: true, canDismiss: true, pillLabel: 'Sending…' })
+
+      const held = cardView(beat(claim('claimed', 300, null, { heldUntil: new Date(CLAIM_UNTIL).toISOString() })), DURING, ui({ collapsed: true }))
+      expect(held).toMatchObject({ state: 'pending', collapsed: true, canCollapse: true, canDismiss: true, pillLabel: 'Held' })
+
+      const minted = cardView(beat(claim('minted', 300)), DURING, ui({ collapsed: true }))
+      expect(minted).toMatchObject({ state: 'minted', collapsed: true, canCollapse: true, canDismiss: true, pillLabel: 'Claimed' })
+
+      // Never collapses in consent or while busy
+      expect(cardView(beat(), DURING, ui({ view: 'consent', collapsed: true }))).toMatchObject({ state: 'consent', collapsed: false, canCollapse: false, canDismiss: false })
+      expect(cardView(beat(claim('present', 300)), DURING, ui({ busy: true, collapsed: true }))).toMatchObject({ collapsed: false, canCollapse: false, canDismiss: false })
+    })
+
+    it('dismisses pending, minted, and terminal states, but refuses to hide active unclaimed states', () => {
+      for (const b of [
+        beat(claim('claimed', 300)),
+        beat(claim('minting', 300)),
+        beat(claim('minted', 300)),
+        beat(claim('failed', 300)),
+        beat(claim('removed', 300)),
+        beat({ soldOut: true }),
+      ]) {
+        expect(cardView(b, DURING, ui({ dismissed: true }))).toMatchObject({ state: 'hidden', visible: false })
+      }
+      expect(cardView(beat(claim('present', 60)), AFTER, ui({ dismissed: true }))).toMatchObject({ state: 'hidden', visible: false })
+
+      // Active offer / tracking / claimable cannot be permanently dismissed (only collapsed)
+      expect(cardView(beat(), DURING, ui({ dismissed: true }))).toMatchObject({ state: 'offer', visible: true })
+      expect(cardView(beat(claim('present', 130)), DURING, ui({ dismissed: true }))).toMatchObject({ state: 'tracking', visible: true })
+      expect(cardView(beat(claim('present', 300)), DURING, ui({ dismissed: true }))).toMatchObject({ state: 'claimable', visible: true })
+    })
+  })
 })
 
 describe('GuestNotice', () => {

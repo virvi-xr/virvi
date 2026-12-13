@@ -1777,7 +1777,7 @@ var require_hud_protocol = __commonJS({
     exports.REDEPLOY_REQUIRED = "redeploy_required";
     exports.HUD_VERSION_HEADER = "x-virvi-hud-version";
     exports.DCL_HUD_VERSION = "2.26.2";
-    exports.DCL_HUD_LATEST = "2.26.1";
+    exports.DCL_HUD_LATEST = "2.26.2";
     function parseHudVersion(v) {
       if (typeof v !== "string")
         return null;
@@ -24678,11 +24678,11 @@ function OpenMicCard() {
   const cd = liveSlot ? (0, import_shared27.formatOpenMicCountdown)(liveSlot.liveEndsAt, liveSlot.pausedRemainingSeconds, tickMs + cardState.clockOffsetMs) : null;
   const statusLabel = SESSION_STATUS_LABEL[session.status] ?? session.status;
   if (cardState.collapsed) {
-    const pillText = liveSlot ? `OPEN MIC \xB7 ${plainText(liveSlot.stageName).slice(0, 14)}${cd ? ` \xB7 ${cd.label}` : ""}` : `OPEN MIC \xB7 ${statusLabel} (${lineup.length})`;
+    const pillText2 = liveSlot ? `OPEN MIC \xB7 ${plainText(liveSlot.stageName).slice(0, 14)}${cd ? ` \xB7 ${cd.label}` : ""}` : `OPEN MIC \xB7 ${statusLabel} (${lineup.length})`;
     return ReactEcs6.createElement(
       UiEntity6,
       { uiTransform: { width: 256, height: 32, padding: { left: 10, right: 10 }, margin: { top: CARD_GAP }, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, uiBackground: { color: C4.bg }, onMouseDown: () => fire({ type: "toggle_collapse" }) },
-      ReactEcs6.createElement(Label5, { value: pillText, fontSize: 10, color: liveSlot ? C4.okText : C4.text, textAlign: "middle-left", uiTransform: { width: "85%", height: 24 } }),
+      ReactEcs6.createElement(Label5, { value: pillText2, fontSize: 10, color: liveSlot ? C4.okText : C4.text, textAlign: "middle-left", uiTransform: { width: "85%", height: 24 } }),
       ReactEcs6.createElement(Label5, { value: "+", fontSize: 12, color: C4.dim, uiTransform: { width: "15%", height: 24 } })
     );
   }
@@ -25473,7 +25473,15 @@ var import_shared29 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/beat/card.js
 var import_shared28 = __toESM(require_dist());
-var initialBeatUi = (guest) => ({ guest, noticeDone: false, view: "card", busy: false, note: null });
+var initialBeatUi = (guest) => ({
+  guest,
+  noticeDone: false,
+  collapsed: false,
+  dismissed: false,
+  view: "card",
+  busy: false,
+  note: null
+});
 var GUEST_LINE2 = "Sign in to Decentraland with a wallet to earn this BEAT. Guests can't.";
 var WORKING_LINE = "Working\u2026";
 var PRACTICE_LINE = "This is a practice BEAT.";
@@ -25533,13 +25541,55 @@ function offerLine(b, now) {
     parts.push(PRACTICE_LINE);
   return parts.join(" ");
 }
+var COLLAPSIBLE_STATES = ["offer", "tracking", "claimable", "pending", "minted"];
+var DISMISSIBLE_STATES = ["pending", "minted", "failed", "removed", "soldOut", "ended"];
+var canCollapseState = (state3) => COLLAPSIBLE_STATES.includes(state3);
+var canDismissState = (state3) => DISMISSIBLE_STATES.includes(state3);
+function pillText(beat, state3, now) {
+  const c = beat.myClaim;
+  switch (state3) {
+    case "offer":
+      return "Available";
+    case "tracking": {
+      if (now < Date.parse(beat.startsAt))
+        return `Starts ${cardTime(beat.startsAt)}`;
+      const seconds = c?.secondsPresent ?? 0;
+      return `${Math.floor(seconds / 60)}/${minMinutes(beat)}m`;
+    }
+    case "claimable":
+      return "Claim ready";
+    case "pending":
+      return c?.heldUntil ? "Held" : "Sending\u2026";
+    case "minted":
+      return "Claimed";
+    default:
+      return null;
+  }
+}
 function cardView2(beat, now, ui5 = initialBeatUi(false)) {
   let state3 = beatState(beat, now, ui5);
   if (state3 === "offer" && ui5.view === "consent")
     state3 = "consent";
+  const emptyControls = { collapsed: false, canCollapse: false, canDismiss: false, pillLabel: null };
+  if (ui5.dismissed && canDismissState(state3)) {
+    return {
+      state: "hidden",
+      visible: false,
+      ...emptyControls,
+      title: beat?.name ?? "",
+      test: !!beat?.test,
+      line: null,
+      body: null,
+      progress: null,
+      txUrl: null,
+      actions: [],
+      note: ui5.note
+    };
+  }
   const base = {
     state: state3,
     visible: state3 !== "hidden",
+    ...emptyControls,
     title: beat?.name ?? "",
     test: !!beat?.test,
     line: null,
@@ -25560,7 +25610,10 @@ function cardView2(beat, now, ui5 = initialBeatUi(false)) {
     v.actions.push({ id: "stop", label: "Stop tracking" });
   if (ui5.busy && v.actions.length)
     return { ...v, line: WORKING_LINE, actions: [] };
-  return v;
+  const canCollapse = !ui5.busy && canCollapseState(state3);
+  const canDismiss = !ui5.busy && canDismissState(state3);
+  const collapsed = canCollapse && !!ui5.collapsed;
+  return { ...v, canCollapse, canDismiss, collapsed, pillLabel: collapsed ? pillText(beat, state3, now) : null };
 }
 function view(beat, state3, now, base) {
   const c = beat.myClaim;
@@ -25710,6 +25763,13 @@ var press3 = (a) => () => {
   ui3.onAction?.(a);
 };
 var PRIMARY2 = ["track", "confirm", "claim"];
+function HeaderButton({ label, onPress }) {
+  return ReactEcs7.createElement(
+    UiEntity7,
+    { uiTransform: { width: 22, height: 20, margin: { left: 4 }, alignItems: "center", justifyContent: "center" }, uiBackground: { color: C5.btn }, onMouseDown: onPress },
+    ReactEcs7.createElement(Label6, { value: label, fontSize: NOTE_FONT2, color: C5.text, textAlign: "middle-center" })
+  );
+}
 function CardButton3({ label, onPress, primary }) {
   return ReactEcs7.createElement(
     UiEntity7,
@@ -25728,14 +25788,41 @@ function BeatOverlay() {
     return null;
   const bodyWidth = CARD_W3 - 28;
   const good = v.state === "minted" || v.state === "claimable";
+  if (v.collapsed) {
+    const pillText2 = v.pillLabel ? `BEAT \xB7 ${v.pillLabel}` : "BEAT";
+    return ReactEcs7.createElement(
+      UiEntity7,
+      { uiTransform: { height: 30, flexDirection: "row", alignItems: "center", margin: { top: CARD_GAP } }, uiBackground: { color: C5.bg }, onMouseDown: markHudPress },
+      ReactEcs7.createElement(
+        UiEntity7,
+        { uiTransform: { height: 30, padding: { left: 10, right: v.canDismiss ? 6 : 10 }, alignItems: "center", justifyContent: "center" }, onMouseDown: press3("expand") },
+        ReactEcs7.createElement(Label6, { value: pillText2, fontSize: NOTE_FONT2, color: good ? C5.success : C5.virvi, textWrap: "nowrap" })
+      ),
+      v.canDismiss && ReactEcs7.createElement(
+        UiEntity7,
+        { uiTransform: { padding: { right: 6 }, alignItems: "center" } },
+        ReactEcs7.createElement(HeaderButton, { label: "X", onPress: press3("dismiss") })
+      )
+    );
+  }
   return ReactEcs7.createElement(
     UiEntity7,
     { uiTransform: { width: CARD_W3, flexDirection: "column", padding: 12, margin: { top: CARD_GAP } }, uiBackground: { color: C5.bg }, onMouseDown: markHudPress },
     ReactEcs7.createElement(
       UiEntity7,
-      { uiTransform: { width: "100%", height: 14, flexDirection: "row" } },
-      ReactEcs7.createElement(Label6, { value: "BEAT", fontSize: TAG_FONT2, color: C5.virvi, textAlign: "top-left", uiTransform: { height: 14 } }),
-      v.test && ReactEcs7.createElement(Label6, { value: "Test", fontSize: TAG_FONT2, color: C5.test, textAlign: "top-left", uiTransform: { height: 14, margin: { left: 8 } } })
+      { uiTransform: { width: "100%", height: 20, flexDirection: "row", justifyContent: "space-between", alignItems: "center" } },
+      ReactEcs7.createElement(
+        UiEntity7,
+        { uiTransform: { flexDirection: "row", alignItems: "center" } },
+        ReactEcs7.createElement(Label6, { value: "BEAT", fontSize: TAG_FONT2, color: C5.virvi, textAlign: "middle-left", uiTransform: { height: 14 } }),
+        v.test && ReactEcs7.createElement(Label6, { value: "Test", fontSize: TAG_FONT2, color: C5.test, textAlign: "middle-left", uiTransform: { height: 14, margin: { left: 8 } } })
+      ),
+      (v.canCollapse || v.canDismiss) && ReactEcs7.createElement(
+        UiEntity7,
+        { uiTransform: { flexDirection: "row", alignItems: "center" } },
+        v.canCollapse && ReactEcs7.createElement(HeaderButton, { label: "-", onPress: press3("collapse") }),
+        v.canDismiss && ReactEcs7.createElement(HeaderButton, { label: "X", onPress: press3("dismiss") })
+      )
     ),
     ReactEcs7.createElement(Label6, { value: plainText(v.title), fontSize: 15, color: C5.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight3(v.title, 15, bodyWidth) } }),
     v.body !== null && // The whole consent is shown at once, never in a scroll box: the agree button sits under all of it
@@ -25772,6 +25859,7 @@ function startSceneBeats(virvi, systems, opts) {
   let beat = null;
   let ui5 = initialBeatUi(guest);
   const notice = new GuestNotice(GUEST_NOTICE_MS);
+  const dismissedBeats = /* @__PURE__ */ new Set();
   let disposed = false;
   let connected = false;
   let inFlight = false;
@@ -25780,7 +25868,7 @@ function startSceneBeats(virvi, systems, opts) {
   const visitorBeat = () => beat && "id" in beat ? beat : null;
   const publish = () => {
     const key = beatKey(beat);
-    ui5 = { ...ui5, noticeDone: !!key && notice.done(key) };
+    ui5 = { ...ui5, noticeDone: !!key && notice.done(key), dismissed: !!key && dismissedBeats.has(key) };
     setBeatCard({ beat, ui: ui5 });
   };
   const setUi = (next) => {
@@ -25788,8 +25876,17 @@ function startSceneBeats(virvi, systems, opts) {
     publish();
   };
   const setBeat = (next) => {
-    if (beatKey(next) !== beatKey(beat))
+    const prevKey = beatKey(beat);
+    const nextKey = beatKey(next);
+    if (nextKey !== prevKey) {
       ui5 = initialBeatUi(guest);
+    } else if (ui5.collapsed && beat && next) {
+      const prevState = beatState(beat, now(), ui5);
+      const nextState = beatState(next, now(), ui5);
+      if (prevState === "tracking" && nextState === "claimable") {
+        ui5 = { ...ui5, collapsed: false };
+      }
+    }
     beat = next;
     publish();
   };
@@ -25883,8 +25980,19 @@ function startSceneBeats(virvi, systems, opts) {
     if (disposed || !beat)
       return;
     if (action === "dismiss") {
-      notice.dismiss(beatKey(beat));
-      return publish();
+      const key = beatKey(beat);
+      if (guest) {
+        notice.dismiss(key);
+        return publish();
+      }
+      const b2 = visitorBeat();
+      if (!b2 || ui5.busy)
+        return;
+      if (canDismissState(beatState(b2, now(), ui5))) {
+        dismissedBeats.add(key);
+        setUi({ dismissed: true, collapsed: false });
+      }
+      return;
     }
     const b = visitorBeat();
     if (!b || guest)
@@ -25892,6 +26000,14 @@ function startSceneBeats(virvi, systems, opts) {
     const beatId = b.id;
     const state3 = beatState(b, now(), ui5);
     switch (action) {
+      case "collapse":
+        if (canCollapseState(state3) && ui5.view !== "consent" && !ui5.busy)
+          setUi({ collapsed: true });
+        return;
+      case "expand":
+        if (ui5.collapsed)
+          setUi({ collapsed: false });
+        return;
       case "track":
         if (state3 === "offer" && !ui5.busy)
           setUi({ view: "consent", note: null });

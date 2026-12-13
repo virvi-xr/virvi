@@ -30,6 +30,10 @@ export interface BeatUi {
   guest: boolean
   /** The guest notice for this BEAT has been shown (GuestNotice). */
   noticeDone: boolean
+  /** Visitor collapsed the card into a compact status pill (for this BEAT). */
+  collapsed?: boolean
+  /** Visitor dismissed the card for this BEAT (for this session). */
+  dismissed?: boolean
   view: 'card' | 'consent'
   /** An opt-in, stop or claim is on its way. */
   busy: boolean
@@ -37,13 +41,23 @@ export interface BeatUi {
   note: string | null
 }
 
-export const initialBeatUi = (guest: boolean): BeatUi => ({ guest, noticeDone: false, view: 'card', busy: false, note: null })
+export const initialBeatUi = (guest: boolean): BeatUi => ({
+  guest, noticeDone: false, collapsed: false, dismissed: false, view: 'card', busy: false, note: null,
+})
 
-export type BeatAction = 'track' | 'confirm' | 'cancel' | 'stop' | 'claim' | 'view_tx' | 'dismiss'
+export type BeatAction = 'track' | 'confirm' | 'cancel' | 'stop' | 'claim' | 'view_tx' | 'dismiss' | 'collapse' | 'expand'
 
 export interface BeatViewModel {
   state: BeatCardState
   visible: boolean
+  /** Card is folded into a compact status pill; clicking it expands back. */
+  collapsed: boolean
+  /** Show the minimize ("-") control in the card header. */
+  canCollapse: boolean
+  /** Show the dismiss ("X") control to hide this BEAT for the rest of the session. */
+  canDismiss: boolean
+  /** Short status text next to "BEAT" when collapsed (e.g. "2/5m", "Claim ready", "Sending…", "Claimed"). */
+  pillLabel: string | null
   title: string
   /** On the test network: a small "Test" label. */
   test: boolean
@@ -123,11 +137,47 @@ function offerLine(b: VisitorBeat, now: number): string {
   return parts.join(' ')
 }
 
+/** States where the visitor can fold the card into a small status pill without losing access to it. */
+const COLLAPSIBLE_STATES: readonly BeatCardState[] = ['offer', 'tracking', 'claimable', 'pending', 'minted']
+/** States where the visitor can dismiss the card completely for this BEAT (already claimed/minting/done, or terminal). */
+const DISMISSIBLE_STATES: readonly BeatCardState[] = ['pending', 'minted', 'failed', 'removed', 'soldOut', 'ended']
+
+export const canCollapseState = (state: BeatCardState): boolean => COLLAPSIBLE_STATES.includes(state)
+export const canDismissState = (state: BeatCardState): boolean => DISMISSIBLE_STATES.includes(state)
+
+function pillText(beat: VisitorBeat, state: BeatCardState, now: number): string | null {
+  const c = beat.myClaim
+  switch (state) {
+    case 'offer':
+      return 'Available'
+    case 'tracking': {
+      if (now < Date.parse(beat.startsAt)) return `Starts ${cardTime(beat.startsAt)}`
+      const seconds = c?.secondsPresent ?? 0
+      return `${Math.floor(seconds / 60)}/${minMinutes(beat)}m`
+    }
+    case 'claimable':
+      return 'Claim ready'
+    case 'pending':
+      return c?.heldUntil ? 'Held' : 'Sending…'
+    case 'minted':
+      return 'Claimed'
+    default:
+      return null
+  }
+}
+
 export function cardView(beat: CardBeat | null, now: number, ui: BeatUi = initialBeatUi(false)): BeatViewModel {
   let state = beatState(beat, now, ui)
   if (state === 'offer' && ui.view === 'consent') state = 'consent'
+  const emptyControls = { collapsed: false, canCollapse: false, canDismiss: false, pillLabel: null }
+  if (ui.dismissed && canDismissState(state)) {
+    return {
+      state: 'hidden', visible: false, ...emptyControls, title: beat?.name ?? '', test: !!beat?.test,
+      line: null, body: null, progress: null, txUrl: null, actions: [], note: ui.note,
+    }
+  }
   const base: BeatViewModel = {
-    state, visible: state !== 'hidden', title: beat?.name ?? '', test: !!beat?.test, line: null, body: null, progress: null, txUrl: null, actions: [], note: ui.note,
+    state, visible: state !== 'hidden', ...emptyControls, title: beat?.name ?? '', test: !!beat?.test, line: null, body: null, progress: null, txUrl: null, actions: [], note: ui.note,
   }
   if (!beat) return base
   if (state === 'guest') return { ...base, line: GUEST_LINE, actions: [{ id: 'dismiss', label: 'OK' }] }
@@ -136,7 +186,10 @@ export function cardView(beat: CardBeat | null, now: number, ui: BeatUi = initia
   if (stopAllowed(beat, now, ui) && !v.actions.some((a) => a.id === 'stop')) v.actions.push({ id: 'stop', label: 'Stop tracking' })
   // While an opt-in, stop or claim is on its way the buttons go, and the card says it's working rather than look frozen
   if (ui.busy && v.actions.length) return { ...v, line: WORKING_LINE, actions: [] }
-  return v
+  const canCollapse = !ui.busy && canCollapseState(state)
+  const canDismiss = !ui.busy && canDismissState(state)
+  const collapsed = canCollapse && !!ui.collapsed
+  return { ...v, canCollapse, canDismiss, collapsed, pillLabel: collapsed ? pillText(beat, state, now) : null }
 }
 
 function view(beat: VisitorBeat, state: BeatCardState, now: number, base: BeatViewModel): BeatViewModel {

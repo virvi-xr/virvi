@@ -9,7 +9,10 @@
  */
 import type { Virvi } from '@virvixr/core'
 import { CHECKIN_INTERVAL_MS, type VisitorBeat } from '@virvixr/shared'
-import { beatError, beatKey, beatState, checkInWanted, GuestNotice, initialBeatUi, stopAllowed, type BeatAction, type BeatUi, type CardBeat } from './card.js'
+import {
+  beatError, beatKey, beatState, canCollapseState, canDismissState, checkInWanted, GuestNotice, initialBeatUi, stopAllowed,
+  type BeatAction, type BeatUi, type CardBeat,
+} from './card.js'
 import { errorCodeOf } from '../raffle/card.js'
 import { mountBeatOverlay, setBeatCard, setBeatCardHandler } from './BeatOverlay.js'
 
@@ -36,6 +39,7 @@ export function startSceneBeats(
   let beat: CardBeat | null = null
   let ui: BeatUi = initialBeatUi(guest)
   const notice = new GuestNotice(GUEST_NOTICE_MS)
+  const dismissedBeats = new Set<string>()
   let disposed = false
   let connected = false
   let inFlight = false
@@ -45,7 +49,7 @@ export function startSceneBeats(
   const visitorBeat = (): VisitorBeat | null => (beat && 'id' in beat ? beat : null)
   const publish = () => {
     const key = beatKey(beat)
-    ui = { ...ui, noticeDone: !!key && notice.done(key) }
+    ui = { ...ui, noticeDone: !!key && notice.done(key), dismissed: !!key && dismissedBeats.has(key) }
     setBeatCard({ beat, ui })
   }
   const setUi = (next: Partial<BeatUi>) => {
@@ -53,8 +57,19 @@ export function startSceneBeats(
     publish()
   }
   const setBeat = (next: CardBeat | null) => {
-    // Another BEAT (or none): the last one's consent view and note don't carry over
-    if (beatKey(next) !== beatKey(beat)) ui = initialBeatUi(guest)
+    const prevKey = beatKey(beat)
+    const nextKey = beatKey(next)
+    // Another BEAT (or none): the last one's consent view, collapse state and note don't carry over
+    if (nextKey !== prevKey) {
+      ui = initialBeatUi(guest)
+    } else if (ui.collapsed && beat && next) {
+      // Auto-expand once when a collapsed tracking BEAT becomes ready to claim so the visitor doesn't miss it
+      const prevState = beatState(beat, now(), ui)
+      const nextState = beatState(next, now(), ui)
+      if (prevState === 'tracking' && nextState === 'claimable') {
+        ui = { ...ui, collapsed: false }
+      }
+    }
     beat = next
     publish()
   }
@@ -132,14 +147,30 @@ export function startSceneBeats(
   setBeatCardHandler((action: BeatAction) => {
     if (disposed || !beat) return
     if (action === 'dismiss') {
-      notice.dismiss(beatKey(beat)!)
-      return publish()
+      const key = beatKey(beat)!
+      if (guest) {
+        notice.dismiss(key)
+        return publish()
+      }
+      const b = visitorBeat()
+      if (!b || ui.busy) return
+      if (canDismissState(beatState(b, now(), ui))) {
+        dismissedBeats.add(key)
+        setUi({ dismissed: true, collapsed: false })
+      }
+      return
     }
     const b = visitorBeat()
     if (!b || guest) return
     const beatId = b.id
     const state = beatState(b, now(), ui)
     switch (action) {
+      case 'collapse':
+        if (canCollapseState(state) && ui.view !== 'consent' && !ui.busy) setUi({ collapsed: true })
+        return
+      case 'expand':
+        if (ui.collapsed) setUi({ collapsed: false })
+        return
       case 'track':
         if (state === 'offer' && !ui.busy) setUi({ view: 'consent', note: null })
         return
