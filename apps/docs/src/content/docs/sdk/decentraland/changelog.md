@@ -11,7 +11,7 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
-## 2.26.1 — unreleased
+## 2.26.1 — 2026-12-13
 
 - **Fix (`ServerError: XMLHttpRequest is not defined`):** Decentraland's browser WebWorker scene sandbox blocks or shadows `XMLHttpRequest`, causing the HUD to fail during Colyseus matchmaking. Virvi now bypasses `httpie`/`XMLHttpRequest` completely and routes Colyseus HTTP requests directly through native `fetch`, leaving zero `XMLHttpRequest` calls in the `@virvixr/dcl` and Creator Hub bundles.
 
