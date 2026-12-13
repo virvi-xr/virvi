@@ -11,6 +11,10 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.26.1 — unreleased
+
+- **Fix (`ServerError: XMLHttpRequest is not defined`):** Decentraland's browser WebWorker scene sandbox blocks or shadows `XMLHttpRequest`, causing the HUD to fail during Colyseus matchmaking. Virvi now bypasses `httpie`/`XMLHttpRequest` completely and routes Colyseus HTTP requests directly through native `fetch`, leaving zero `XMLHttpRequest` calls in the `@virvixr/dcl` and Creator Hub bundles.
+
 ## 2.26.0 — 2026-12-12
 
 - **The HUD says why editing is off:** in a scene that passes `sceneId` to `createVirvi`, when you can't edit at that place the HUD shows one panel that says why and what to do next: link the place on the Sync & Worlds page of your dashboard, publish again or redeploy, try again while Decentraland isn't answering, or restore a deleted scene. Stats and Alerts stay. Before, Layout sat on "Loading…" and the other tabs said only hosts, co-hosts and editors could use them. The console line names the fix for developers: once the place is linked, call `createVirvi()` without `sceneId`.
