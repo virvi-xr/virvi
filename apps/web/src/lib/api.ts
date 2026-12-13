@@ -14,7 +14,25 @@ import { reporter } from './errors/reporter'
 import type { ErrorDetail, ErrorSettings, ErrorsOverview, ErrorThresholds } from './errors/admin'
 import { accountRequired, openSignUp, readTextRecovering, sendRecovering, type BlockedCtx } from './trial'
 import { backupPath } from './backup'
-import type { EditArea, InteractivePackManifest, Plot, PrivacyButtonConfig, RoomSetOptions } from '@virvixr/shared'
+import type {
+  DclCreatorCollectionsResponse,
+  DclHistoryResponse,
+  DclHoldersResponse,
+  DclItemRefreshResponse,
+  EditArea,
+  InteractivePackManifest,
+  ParsedDclItemRef,
+  Plot,
+  PrivacyButtonConfig,
+  RoomSetOptions,
+} from '@virvixr/shared'
+import {
+  buildExportCsvPath,
+  buildHistoryQueryString,
+  buildHoldersQueryString,
+  type HistoryFilterState,
+  type HoldersFilterState,
+} from './dcl-holders'
 import type { RoomNudge } from './room-set'
 import type { MediaNames } from './media-names'
 import type { AuthChain } from '@dcl/crypto'
@@ -831,6 +849,34 @@ function useRealApi() {
     getSceneRoles: (sceneId: string) =>
       apiFetch<{ host: { userId: string; displayName: string | null; wallets: string[] }; roles: { wallet: string; role: 'cohost' | 'editor' | 'viewer'; area: EditArea | null; userId: string | null; displayName: string | null; createdAt: string }[] }>(`/api/scenes/${sceneId}/roles`),
     getCollection: () => apiFetch<Collection>('/api/collection'),
+    // Decentraland Item Holders & Buyers Lookup (LIV-324)
+    getDclCreatorCollections: () => apiFetch<DclCreatorCollectionsResponse>('/api/dcl/creator/collections'),
+    resolveDclItem: (input: string) =>
+      apiFetch<ParsedDclItemRef>(`/api/dcl/items/resolve?input=${encodeURIComponent(input)}`),
+    getDclItemHolders: (contractAddress: string, itemId: string, filters: Partial<HoldersFilterState> = {}) =>
+      apiFetch<DclHoldersResponse>(
+        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/holders${buildHoldersQueryString(filters)}`,
+      ),
+    getDclItemHistory: (contractAddress: string, itemId: string, filters: Partial<HistoryFilterState> = {}) =>
+      apiFetch<DclHistoryResponse>(
+        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/history${buildHistoryQueryString(filters)}`,
+      ),
+    refreshDclItem: (contractAddress: string, itemId: string) =>
+      apiFetch<DclItemRefreshResponse>(
+        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/refresh`,
+        { method: 'POST', userAction: true, body: '{}' },
+      ),
+    downloadDclItemCsv: (
+      contractAddress: string,
+      itemId: string,
+      view: 'holders' | 'history',
+      holdersFilters: HoldersFilterState,
+      historyFilters: HistoryFilterState,
+    ) =>
+      downloadBlob(
+        buildExportCsvPath(contractAddress, itemId, view, holdersFilters, historyFilters),
+        `dcl-item-${itemId}-${view}.csv`,
+      ),
     /** LIV-37: the getting-started checklist. */
     getOnboarding: () => apiFetch<Onboarding>('/api/me/onboarding'),
     dismissOnboarding: (dismissed: boolean) => apiFetch<Onboarding>('/api/me/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),

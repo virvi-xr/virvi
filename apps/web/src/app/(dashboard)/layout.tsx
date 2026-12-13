@@ -25,7 +25,7 @@ import { AssistantButton, useAssistantAccess, useAssistantOpenRequest, useAssist
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import {
   BookIcon, BugIcon, CalendarIcon, ChartIcon, ContractsIcon, GearIcon, GiftIcon, HangerIcon, IdentityIcon, LayersIcon, LockIcon,
-  MenuIcon, ScenesIcon, ShieldIcon, SparkleIcon,
+  MenuIcon, ScenesIcon, ShieldIcon, SparkleIcon, UsersIcon,
 } from '@/components/icons'
 import { siteLinks } from '@/lib/site'
 import { reporter } from '@/lib/errors/reporter'
@@ -55,6 +55,7 @@ const WORKSPACE_ITEMS: NavItem[] = [
 ]
 
 const COLLECTION_ITEM: NavItem = { href: '/collection', labelKey: 'nav.collection', icon: HangerIcon, descriptionKey: 'nav.collection.desc' }
+const ITEM_HOLDERS_ITEM: NavItem = { href: '/item-holders', labelKey: 'nav.itemHolders', icon: UsersIcon, descriptionKey: 'nav.itemHolders.desc' }
 const SYSTEM_ITEMS: NavItem[] = [{ href: '/settings', labelKey: 'nav.settings', icon: GearIcon }]
 const ADMIN_ITEM: NavItem = { href: '/admin', labelKey: 'nav.admin', icon: ShieldIcon }
 
@@ -90,7 +91,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const navSections = useMemo<NavSection[]>(() => {
     if (scenePass) return []
     const workspace = studioOn !== false || trial ? [DESIGN_STUDIO_ITEM, ...WORKSPACE_ITEMS] : WORKSPACE_ITEMS
-    const systemBase = trial ? SYSTEM_ITEMS : [COLLECTION_ITEM, ...SYSTEM_ITEMS]
+    const systemBase = trial ? SYSTEM_ITEMS : [COLLECTION_ITEM, ITEM_HOLDERS_ITEM, ...SYSTEM_ITEMS]
     const system = user?.role === 'admin' ? [...systemBase, ADMIN_ITEM] : systemBase
     return [
       { id: 'workspace', labelKey: 'nav.section.workspace', items: workspace },

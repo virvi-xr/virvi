@@ -55,3 +55,5 @@ export const MenuIcon = (p: IconProps) => <Icon {...p}><path d="M4 7h16M4 12h16M
 /** A smart contract / revenue split: document with branching share lines. */
 export const ContractsIcon = (p: IconProps) => <Icon {...p}><path d="M6 3h9l4 4v14H6V3Z" /><path d="M15 3v4h4" /><path d="M9 12h6M9 16h3M15 16l2 2m0-4-2 2" /></Icon>
 export const IdentityIcon = (p: IconProps) => <Icon {...p}><circle cx="10" cy="8" r="3.5" /><path d="M3.5 19.5a6.5 6.5 0 0 1 11.5-4" /><path d="m15.5 17.5 1.8 1.8 3.7-3.8" /></Icon>
+/** Holders / community members: two overlapping people silhouettes. */
+export const UsersIcon = (p: IconProps) => <Icon {...p}><circle cx="9" cy="8" r="3.25" /><path d="M3 19a6 6 0 0 1 12 0" /><circle cx="16.5" cy="9" r="2.5" /><path d="M16.5 14a4.5 4.5 0 0 1 4.5 4.5" /></Icon>

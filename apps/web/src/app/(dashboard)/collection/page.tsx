@@ -53,7 +53,12 @@ export default function CollectionPage() {
     <div className="mx-auto max-w-7xl">
       <PageHeader crumbs={[t('studioWs.crumbSystem'), t('collection.title')]} title={t('collection.title')} count={data ? String(data.items.length) : undefined}
         subtitle={t('collection.subtitle')}
-        actions={<Link href="/scenes" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">{t('collection.openCreatorWorkspace')}</Link>} />
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/item-holders" className="inline-flex items-center gap-1.5 rounded-md border border-gray-700 bg-gray-900 px-3.5 py-2 text-sm font-medium text-gray-200 hover:border-gray-500 hover:text-white">{t('nav.itemHolders')}</Link>
+            <Link href="/scenes" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">{t('collection.openCreatorWorkspace')}</Link>
+          </div>
+        )} />
       {error && <p role="alert" className="text-red-400">{error}</p>}
       {!data && !error && <Skeleton />}
       {data && data.wallets.length === 0 && (

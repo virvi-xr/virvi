@@ -56,3 +56,4 @@ export * from './resonite.js';
 export * from './interactive-packs.js';
 export * from './boardgames.js';
 export * from './studio-selection.js';
+export * from './dcl-holders.js';

@@ -114,6 +114,7 @@ import assistantShowRoutes from './routes/assistant-shows.js'
 import adminErrorRoutes from './routes/admin-errors.js'
 import statusRoutes from './routes/status.js'
 import collectionRoutes from './routes/collection.js'
+import dclHoldersRoutes from './routes/dcl-holders.js'
 import onboardingRoutes from './routes/onboarding.js'
 import accountExportRoutes from './routes/account-export.js'
 import accountBackupRoutes from './routes/account-backups.js'
@@ -455,6 +456,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(adminErrorRoutes)
   await app.register(statusRoutes)
   await app.register(collectionRoutes)
+  await app.register(dclHoldersRoutes)
   await app.register(onboardingRoutes)
   await app.register(accountExportRoutes)
   await app.register(accountBackupRoutes)

@@ -9,6 +9,7 @@ import { DASHBOARD_BEATS_ES_MESSAGES } from './dashboard-beats'
 import { DASHBOARD_CONTRACTS_ES_MESSAGES } from './dashboard-contracts'
 import { DASHBOARD_EVENTS_ES_MESSAGES } from './dashboard-events'
 import { DASHBOARD_IDENTITY_ES_MESSAGES } from './dashboard-identity'
+import { DASHBOARD_ITEM_HOLDERS_ES_MESSAGES } from './dashboard-item-holders'
 import { DASHBOARD_LIBRARY_ES_MESSAGES } from './dashboard-library'
 import { DASHBOARD_REWARDS_ES_MESSAGES } from './dashboard-rewards'
 import { DASHBOARD_SETTINGS_ES_MESSAGES } from './dashboard-settings'
@@ -51,6 +52,7 @@ export const EXTENDED_ES_MESSAGES = {
   ...DASHBOARD_REWARDS_ES_MESSAGES,
   ...DASHBOARD_BEATS_ES_MESSAGES,
   ...DASHBOARD_IDENTITY_ES_MESSAGES,
+  ...DASHBOARD_ITEM_HOLDERS_ES_MESSAGES,
   ...DASHBOARD_CONTRACTS_ES_MESSAGES,
   ...DASHBOARD_SETTINGS_ES_MESSAGES,
   ...DASHBOARD_ADMIN_ES_MESSAGES,
