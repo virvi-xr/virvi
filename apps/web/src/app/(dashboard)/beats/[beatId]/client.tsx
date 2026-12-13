@@ -63,6 +63,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
   const [formError, setFormError] = useState<FieldError | null>(null)
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<Mode>({ kind: 'view' })
+  const [pendingAction, setPendingAction] = useState<{ action: BeatAction; question: string } | null>(null)
   // Back from Stripe: the payment param, when it came, and the cap a raise waits for
   const [payment, setPayment] = useState<{ param: string; startedAt: number; waitCap: number | null } | null>(null)
 
@@ -146,8 +147,6 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
     const e = beatFieldError(err)
     setError({ message: e.message, reload: (err as { body?: { error?: string } })?.body?.error === 'conflict' })
   }
-
-  const [pendingAction, setPendingAction] = useState<{ action: BeatAction; question: string } | null>(null)
 
   const executeBeatAction = async (a: BeatAction) => {
     setPendingAction(null)

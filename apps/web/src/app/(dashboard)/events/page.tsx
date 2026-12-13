@@ -347,17 +347,28 @@ function EventDetail({
   // delete
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  const apiRef = useRef(api)
+  apiRef.current = api
+  const loadedEventIdRef = useRef<string | null>(null)
+
   useEffect(() => {
-    if (!token) return
-    loadEvent()
-    api.getScenes().then((d) => setAllScenes(d.scenes)).catch(() => {})
-    api.getGiveaways().then((d) => setAllGiveaways(d.giveaways)).catch(() => {})
+    if (!token) {
+      loadedEventIdRef.current = null
+      return
+    }
+    // Only run the full initial load when opening a new event; background token rotations must not
+    // unmount EventCoverCard / MediaPicker or wipe unsaved form edits (LIV-352).
+    if (loadedEventIdRef.current === eventId) return
+    loadedEventIdRef.current = eventId
+    loadEvent({ showSkeleton: true })
+    apiRef.current.getScenes().then((d) => setAllScenes(d.scenes)).catch(() => {})
+    apiRef.current.getGiveaways().then((d) => setAllGiveaways(d.giveaways)).catch(() => {})
   }, [token, eventId])
 
-  async function loadEvent() {
-    setLoading(true)
+  async function loadEvent(opts?: { showSkeleton?: boolean }) {
+    if (opts?.showSkeleton) setLoading(true)
     try {
-      const { event: ev, presetSchedules, scenePresets, showings, locations } = await api.getEvent(eventId)
+      const { event: ev, presetSchedules, scenePresets, showings, locations } = await apiRef.current.getEvent(eventId)
       setEvent(ev)
       setEventPresets({ eventId, schedules: presetSchedules ?? [], presets: scenePresets ?? [], showings: showings ?? [] })
       setLocationsBundle(locations ?? null)

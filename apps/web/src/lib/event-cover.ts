@@ -8,7 +8,8 @@ export const EVENT_COVER_MIN = { width: 400, height: 200 } as const
 export const EVENT_COVER_MAX_BYTES = 10 * 1024 * 1024
 export const EVENT_COVER_RATIO = 2 // 2:1 landscape (1340 / 670)
 
-export const EVENT_COVER_ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+export const EVENT_COVER_ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp'])
+const ALLOWED_EXT_RE = /\.(png|jpe?g|webp)$/i
 
 export interface CoverCropPosition {
   /** 1 = widest 2:1 box that fits; higher zooms in. */
@@ -28,8 +29,10 @@ export interface CoverCropRect {
   sh: number
 }
 
-export function coverPickedFileError(file: { type: string; size: number }): string | null {
-  if (!EVENT_COVER_ALLOWED_TYPES.has(file.type.toLowerCase())) {
+export function coverPickedFileError(file: { type: string; size: number; name?: string }): string | null {
+  const mime = file.type.toLowerCase()
+  const okType = mime ? EVENT_COVER_ALLOWED_TYPES.has(mime) : Boolean(file.name && ALLOWED_EXT_RE.test(file.name))
+  if (!okType) {
     return 'Use a PNG, JPEG, or WebP image.'
   }
   if (file.size > EVENT_COVER_MAX_BYTES) {

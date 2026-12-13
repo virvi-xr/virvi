@@ -20,15 +20,21 @@ describe('linking events to listings', () => {
     return (await db.insert(externalEvents).values({ sourceKey: 'decentraland', platform: 'decentraland', externalId: DCL_ID, title: 'Mountain Rush', description: 'Climb', startsAt: new Date(Date.now() + 2 * H), endsAt: new Date(Date.now() + 4 * H), url: 'https://decentraland.org/jump/?position=-22,104', ...over }).returning())[0]
   }
 
-  it('makes a Virvi event from a listing, linked to it', async () => {
-    const l = await listing()
+  it('makes a Virvi event from a listing, linked to it, and inherits its cover image (LIV-352)', async () => {
+    const cover = 'https://events-assets-099ac00.decentraland.org/poster/mountain-rush.jpg'
+    const l = await listing({ imageUrl: cover })
     const res = await app.inject({ method: 'POST', url: `/api/external-events/${l.id}/create-event`, headers: as(me) })
     expect(res.statusCode, res.body).toBe(201)
     const ev = res.json().event
-    expect(ev).toMatchObject({ name: 'Mountain Rush', description: 'Climb', ownerId: me.id })
+    expect(ev).toMatchObject({ name: 'Mountain Rush', description: 'Climb', ownerId: me.id, imageUrl: cover, imageKey: null })
     expect(new Date(ev.startTime).getTime()).toBe(l.startsAt.getTime())
     const links = (await app.inject({ method: 'GET', url: `/api/events/${ev.id}/external-links`, headers: as(me) })).json().links
     expect(links).toEqual([expect.objectContaining({ relation: 'mirrors', listing: expect.objectContaining({ id: l.id, title: 'Mountain Rush' }), changed: expect.objectContaining({ times: false, cancelled: false }) })])
+
+    // Removing an inherited external cover clears imageUrl cleanly (imageKey is null, no R2 delete)
+    const delRes = await app.inject({ method: 'DELETE', url: `/api/events/${ev.id}/image`, headers: as(me) })
+    expect(delRes.statusCode, delRes.body).toBe(200)
+    expect(delRes.json().event.imageUrl).toBeNull()
   })
 
   it("links an existing event by a pasted Decentraland link; refuses twice, others' events and hidden calendars", async () => {

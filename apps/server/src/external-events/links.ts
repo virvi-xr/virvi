@@ -69,13 +69,13 @@ async function ownEvent(user: User, eventId: string) {
   return ev
 }
 
-/** A Virvi event made from a listing, with the same name, description and times, linked to it. */
+/** A Virvi event made from a listing, with the same name, description, cover image and times, linked to it. */
 export async function createEventFromListing(user: User, externalEventId: string) {
   const l = await findListing(user, { externalEventId })
   return db.transaction(async (tx) => {
     const [event] = await tx.insert(events).values({
       ownerId: user.id, orgId: user.orgId ?? null, name: l.title.slice(0, 200), description: l.description || null,
-      startTime: l.startsAt, endTime: l.endsAt, timezone: 'UTC',
+      imageUrl: l.imageUrl ?? null, startTime: l.startsAt, endTime: l.endsAt, timezone: 'UTC',
     }).returning()
     await tx.insert(eventExternalLinks).values({ eventId: event.id, externalEventId: l.id, relation: 'mirrors', seenStartsAt: l.startsAt, seenEndsAt: l.endsAt, seenStatus: l.status })
     return event
@@ -197,14 +197,19 @@ export async function linkedListings(eventId: string) {
 
 /** Update to match: the event takes the listing's times (presets and showings that follow the event move too). */
 export async function matchListing(user: User, eventId: string, linkId: string) {
-  await ownEvent(user, eventId)
+  const ev = await ownEvent(user, eventId)
   if (!UUID_EXACT.test(linkId)) throw new LinkError(404, 'not_found', 'Link not found')
   const [row] = await db.select({ link: eventExternalLinks, l: externalEvents }).from(eventExternalLinks)
     .innerJoin(externalEvents, eq(externalEvents.id, eventExternalLinks.externalEventId))
     .where(and(eq(eventExternalLinks.id, linkId), eq(eventExternalLinks.eventId, eventId)))
   if (!row) throw new LinkError(404, 'not_found', 'Link not found')
   await db.transaction(async (tx) => {
-    await tx.update(events).set({ startTime: row.l.startsAt, endTime: row.l.endsAt, updatedAt: new Date() }).where(eq(events.id, eventId))
+    await tx.update(events).set({
+      startTime: row.l.startsAt,
+      endTime: row.l.endsAt,
+      ...(!ev.imageUrl && row.l.imageUrl ? { imageUrl: row.l.imageUrl } : {}),
+      updatedAt: new Date(),
+    }).where(eq(events.id, eventId))
     await tx.update(eventExternalLinks).set({ seenStartsAt: row.l.startsAt, seenEndsAt: row.l.endsAt, seenStatus: row.l.status, notifiedFor: null }).where(eq(eventExternalLinks.id, linkId))
   })
   await syncEventSchedules(eventId)

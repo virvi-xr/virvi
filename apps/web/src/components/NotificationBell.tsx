@@ -21,6 +21,8 @@ const POLL_MS = 60_000
 export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' }) {
   const { locale, t } = useI18n()
   const api = useApi()
+  const apiRef = useRef(api)
+  apiRef.current = api
   const router = useRouter()
   const [count, setCount] = useState(0)
   const [open, setOpen] = useState(false)
@@ -54,8 +56,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
   useEffect(() => { if (open && placed) panel.current?.focus() }, [open, placed])
 
   const refreshCount = useCallback(() => {
-    api.getUnreadNotifications().then((r) => setCount(r.count)).catch(() => {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    apiRef.current.getUnreadNotifications().then((r) => setCount(r.count)).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -74,7 +75,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
     setLoading(true)
     setFailed(false)
     try {
-      const r = await api.getNotifications(before)
+      const r = await apiRef.current.getNotifications(before)
       setItems((prev) => (before && prev ? [...prev, ...r.items] : r.items))
       setMore(r.more)
     } catch {
@@ -82,7 +83,6 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
     } finally {
       setLoading(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
