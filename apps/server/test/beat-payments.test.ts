@@ -668,4 +668,45 @@ describe('BEAT payments (LIV-11)', () => {
       expect(cap.headers['cache-control']).toBe('private, no-store')
     })
   })
+
+  describe('admin free BEATs', () => {
+    it('lets a Virvi admin activate a mainnet BEAT and raise its cap for free, cancels cleanly with $0 refund, and refuses non-admins', async () => {
+      const admin = await createUser({ role: 'admin', wallet: randomWallet() })
+      const b = await seed()
+      // Non-admin is refused on quote, checkout, and cap topup with method=admin
+      const hostQuote = await call('GET', `/api/beats/${b.id}/quote?method=admin`, host)
+      expect([hostQuote.statusCode, hostQuote.json().error]).toEqual([403, 'forbidden'])
+      const hostCheckout = await call('POST', `/api/beats/${b.id}/checkout`, host, { method: 'admin' })
+      expect([hostCheckout.statusCode, hostCheckout.json().error]).toEqual([403, 'forbidden'])
+
+      // Admin quote is $0
+      const adminQuote = await call('GET', `/api/beats/${b.id}/quote?method=admin`, admin)
+      expect(adminQuote.statusCode).toBe(200)
+      expect(adminQuote.json().cents).toBe(0)
+
+      // Admin checkout activates immediately with no Stripe call
+      const co = await call('POST', `/api/beats/${b.id}/checkout`, admin, { method: 'admin' })
+      expect([co.statusCode, co.json()]).toEqual([200, { paid: true }])
+      expect(stripe.calls.sessions).toHaveLength(0)
+      expect(await beatOf(b.id)).toMatchObject({ status: 'paid', tokenId: 1, supplyCap: 100 })
+
+      // Non-admin still refused on admin cap raise
+      const hostCap = await call('POST', `/api/beats/${b.id}/cap`, host, { supplyCap: 250, method: 'admin' })
+      expect([hostCap.statusCode, hostCap.json().error]).toEqual([403, 'forbidden'])
+
+      // Admin cap raise works for free immediately (even for small raises below card minimum)
+      const capRes = await call('POST', `/api/beats/${b.id}/cap`, admin, { supplyCap: 105, method: 'admin' })
+      expect([capRes.statusCode, capRes.json()]).toEqual([200, { paid: true }])
+      expect(await beatOf(b.id)).toMatchObject({ status: 'paid', supplyCap: 105 })
+
+      const pays = await paymentsOf(b.id)
+      expect(pays).toHaveLength(2)
+      expect(pays.every((p) => p.method === 'admin' && p.amountCents === 0 && p.creditCents === 0 && p.status === 'paid')).toBe(true)
+
+      // Cancelling refunds $0 (no Stripe refund, no free Virvi credit)
+      const refunded = await refundBeat(b.id, new Date())
+      expect(refunded).toEqual({ stripeCents: 0, creditCents: 0 })
+      expect((await beatOf(b.id)).status).toBe('cancelled')
+    })
+  })
 })

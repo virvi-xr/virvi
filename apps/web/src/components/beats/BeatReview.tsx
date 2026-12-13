@@ -2,6 +2,7 @@
 // The BEAT review step (LIV-11): the quote's lines and total, the no-refund sentence, and the ways to pay.
 import { useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
 import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { PAY_BUSY, beatFieldError, payBody, reviewModel, topupKey, type BeatQuote, type ReviewMethod } from '@/lib/beats'
@@ -20,7 +21,9 @@ export function BeatReview({ beatId, test, raiseTo, summary, onPaid, onBack }: {
   onBack: () => void
 }) {
   const { t } = useI18n()
+  const { user } = useAuth()
   const api = useApi()
+  const isAdmin = user?.role === 'admin'
   const [quote, setQuote] = useState<BeatQuote | null>(null)
   const [creditCents, setCreditCents] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -69,8 +72,8 @@ export function BeatReview({ beatId, test, raiseTo, summary, onPaid, onBack }: {
     setBusy(null)
   }
 
-  const model = quote ? reviewModel(quote, { test, creditCents }) : null
-  // Under the card minimum only credit can pay
+  const model = quote ? reviewModel(quote, { test, creditCents, admin: isAdmin, isRaise: raiseTo !== undefined }) : null
+  // Under the card minimum only credit (or admin comp) can pay
   const r = model && cardMin ? { ...model, buttons: model.buttons.filter((x) => x.method !== 'card') } : model
   return (
     <section aria-label={t('beats.reviewBtn')} className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-6">
@@ -93,7 +96,13 @@ export function BeatReview({ beatId, test, raiseTo, summary, onPaid, onBack }: {
           <div className="flex flex-wrap gap-2">
             {r.buttons.map((b, i) => (
               <button key={b.method} type="button" disabled={busy !== null} onClick={() => pay(b.method)}
-                className={`rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50 ${i === 0 ? 'bg-blue-600 text-white hover:bg-blue-500' : 'bg-gray-800 text-gray-200 hover:bg-gray-700'}`}>
+                className={`rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50 ${
+                  b.method === 'admin'
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    : i === 0
+                      ? 'bg-blue-600 text-white hover:bg-blue-500'
+                      : 'bg-gray-800 text-gray-200 hover:bg-gray-700'
+                }`}>
                 {busy === b.method ? PAY_BUSY[b.method] : b.label}
               </button>
             ))}

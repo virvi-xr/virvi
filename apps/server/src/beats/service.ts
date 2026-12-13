@@ -916,14 +916,15 @@ export async function quoteBeat(c: BeatCaller, beatId: string, capRaw: unknown, 
     throw new BeatError(409, 'locked', "This BEAT can't be changed any more.")
   }
   const method = methodRaw === undefined || methodRaw === '' ? 'card' : parseMethod(methodRaw)
-  const q = beatQuote(row, cap)
+  if (method === 'admin' && !c.admin) throw new BeatError(403, 'forbidden', 'Free admin BEATs are for Virvi admins.')
+  const q = beatQuote(row, cap, { adminFree: method === 'admin' })
   if (method === 'card') refuseBelowCardMinimum(row, q)
   return q
 }
 
 function parseMethod(v: unknown): BeatPayMethod {
   if (v === undefined) return 'card'
-  if (v !== 'card' && v !== 'credit') throw new BeatError(400, 'bad_request', 'Pay by card or with credit.')
+  if (v !== 'card' && v !== 'credit' && v !== 'admin') throw new BeatError(400, 'bad_request', 'Pay by card or with credit.')
   return v
 }
 

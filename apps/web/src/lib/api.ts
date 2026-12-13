@@ -841,7 +841,7 @@ function useRealApi() {
     scanBeatAttendee: (beatId: string, code: string) => apiFetch<{ result: 'claimed'; wallet: string | null; name?: string | null; waiting?: boolean }>(beatApiPath(beatId, 'scan'), { method: 'POST', body: JSON.stringify({ code }) }),
     cancelBeat: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'cancel'), { method: 'POST', userAction: true }),
     endBeatEarly: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'end-early'), { method: 'POST', userAction: true }),
-    getBeatQuote: (beatId: string, cap?: number, method?: 'credit') =>
+    getBeatQuote: (beatId: string, cap?: number, method?: 'credit' | 'admin') =>
       apiFetch<BeatQuote>(`${beatApiPath(beatId, 'quote')}?${new URLSearchParams({ ...(cap === undefined ? {} : { cap: String(cap) }), ...(method ? { method } : {}) })}`),
     checkoutBeat: (beatId: string, body: ReturnType<typeof payBody>) =>
       apiFetch<BeatCheckoutResult>(beatApiPath(beatId, 'checkout'), { method: 'POST', userAction: true, body: JSON.stringify(body) }),

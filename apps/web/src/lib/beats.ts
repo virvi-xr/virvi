@@ -413,23 +413,37 @@ export const errorCode = (err: unknown): string | null => (err as { body?: { err
 
 // ── Review ───────────────────────────────────────────────────────────────────
 
-export type ReviewMethod = 'card' | 'credit' | 'test'
-const METHOD_LABELS: Record<ReviewMethod, string> = { card: 'Pay with card', credit: 'Use credit', test: 'Create test BEAT' }
+export type ReviewMethod = 'card' | 'credit' | 'test' | 'admin'
+const METHOD_LABELS: Record<ReviewMethod, string> = {
+  card: 'Pay with card',
+  credit: 'Use credit',
+  test: 'Create test BEAT',
+  admin: 'Create free (Admin)',
+}
 
 /** The review step: the quote's lines and total, the no-refund sentence, the ways to pay, and the credit when it isn't enough. */
-export function reviewModel(q: BeatQuote, o: { test: boolean; creditCents: number }) {
-  const methods: ReviewMethod[] = o.test ? ['test'] : o.creditCents >= q.cents ? ['card', 'credit'] : ['card']
+export function reviewModel(q: BeatQuote, o: { test: boolean; creditCents: number; admin?: boolean; isRaise?: boolean }) {
+  const methods: ReviewMethod[] = o.test
+    ? ['test']
+    : [
+        ...(o.admin ? (['admin'] as const) : []),
+        'card',
+        ...(o.creditCents >= q.cents ? (['credit'] as const) : []),
+      ]
   return {
     lines: q.lines.map((l) => ({ label: l.label, amount: formatCredit(l.cents) })),
     total: formatCredit(q.cents),
     note: BEAT_NO_REFUND,
-    buttons: methods.map((method) => ({ method, label: METHOD_LABELS[method] })),
+    buttons: methods.map((method) => ({
+      method,
+      label: method === 'admin' && o.isRaise ? 'Raise cap free (Admin)' : METHOD_LABELS[method],
+    })),
     credit: !o.test && o.creditCents > 0 && o.creditCents < q.cents ? `Your Virvi credit: ${formatCredit(o.creditCents)}, not enough for this BEAT.` : null,
   }
 }
 
 /** A pay button's label while it's working (plain-ux M15). */
-export const PAY_BUSY: Record<ReviewMethod, string> = { card: 'Opening Stripe…', credit: 'Paying…', test: 'Creating…' }
+export const PAY_BUSY: Record<ReviewMethod, string> = { card: 'Opening Stripe…', credit: 'Paying…', test: 'Creating…', admin: 'Creating…' }
 
 /** An API path with the BEAT id encoded (the id comes from the page's `?id=`). */
 export const beatApiPath = (beatId: string, sub?: string) => `/api/beats/${encodeURIComponent(beatId)}${sub ? `/${sub}` : ''}`

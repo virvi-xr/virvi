@@ -43,10 +43,14 @@ const storage = () => storageOverride ?? (made ??= createStorage())
 
 export interface BeatQuote { cents: number; lines: { label: string; cents: number }[]; refundableUnclaimed: false }
 
-/** The price of a draft at `cap`, or of raising a paid BEAT's cap to `cap`. A test BEAT (Amoy) is free. */
-export function beatQuote(row: BeatRow, cap: number): BeatQuote {
+/** The price of a draft at `cap`, or of raising a paid BEAT's cap to `cap`. A test BEAT (Amoy) or admin comp is free. */
+export function beatQuote(row: BeatRow, cap: number, opts?: { adminFree?: boolean }): BeatQuote {
   const p = config.beats.price
   if (isAmoy(row.chain)) return { cents: 0, lines: [{ label: 'Test BEAT (free, practice network)', cents: 0 }], refundableUnclaimed: false }
+  if (opts?.adminFree) {
+    const label = row.status === 'draft' ? `Admin comp (up to ${cap} BEATs)` : `Admin comp (raise from ${row.supplyCap} to ${cap} BEATs)`
+    return { cents: 0, lines: [{ label, cents: 0 }], refundableUnclaimed: false }
+  }
   if (row.status !== 'draft') {
     const cents = beatTopupCents(row.supplyCap, cap, p)
     return { cents, lines: [{ label: `Raise from ${row.supplyCap} to ${cap} BEATs`, cents }], refundableUnclaimed: false }
@@ -74,7 +78,7 @@ export function refuseBelowCardMinimum(row: BeatRow, quote: BeatQuote): void {
 
 // ── Checkout ─────────────────────────────────────────────────────────────────
 
-export type BeatPayMethod = 'card' | 'credit'
+export type BeatPayMethod = 'card' | 'credit' | 'admin'
 export type BeatCheckoutResult = { url: string } | { paid: true }
 export interface BeatPayer { id: string; email: string | null; admin: boolean }
 
@@ -83,6 +87,9 @@ export interface BeatPayer { id: string; email: string | null; admin: boolean }
  * under the BEAT's lock.
  */
 export async function createBeatCheckout(row: BeatRow, payer: BeatPayer, method: BeatPayMethod, now: Date): Promise<BeatCheckoutResult> {
+  if (method === 'admin' && !payer.admin) {
+    throw new BeatError(403, 'forbidden', 'Free admin BEATs are for Virvi admins.')
+  }
   if (row.status !== 'draft') {
     throw new BeatError(409, 'locked', row.status === 'cancelled' ? 'This BEAT is cancelled.' : 'This BEAT is already paid for.')
   }
@@ -100,18 +107,21 @@ export async function createBeatCheckout(row: BeatRow, payer: BeatPayer, method:
       )
     }
   }
-  const q = beatQuote(row, row.supplyCap)
+  const q = beatQuote(row, row.supplyCap, { adminFree: method === 'admin' })
   if (method === 'card') refuseBelowCardMinimum(row, q)
   return checkout(row, payer, method, { kind: 'create', capFrom: 0, capTo: row.supplyCap, quote: q }, now)
 }
 
 /** Raises a paid or live BEAT's cap before its end; the cap changes only when the payment is granted. */
 export async function createCapTopup(row: BeatRow, payer: BeatPayer, supplyCap: number, method: BeatPayMethod, now: Date): Promise<BeatCheckoutResult> {
+  if (method === 'admin' && !payer.admin) {
+    throw new BeatError(403, 'forbidden', 'Free admin BEATs are for Virvi admins.')
+  }
   if (row.status === 'draft') throw new BeatError(409, 'locked', 'This BEAT isn\'t paid for yet. Change its supply in its settings.')
   if (row.status === 'cancelled') throw new BeatError(409, 'locked', 'This BEAT is cancelled.')
   if (row.status === 'ended' || row.endsAt.getTime() <= now.getTime()) throw new BeatError(409, 'too_late', 'This BEAT is over.')
   if (supplyCap <= row.supplyCap) throw new BeatError(400, 'bad_cap', `The new supply must be more than ${row.supplyCap}.`)
-  const q = beatQuote(row, supplyCap)
+  const q = beatQuote(row, supplyCap, { adminFree: method === 'admin' })
   if (method === 'card') refuseBelowCardMinimum(row, q)
   return checkout(row, payer, method, { kind: 'topup', capFrom: row.supplyCap, capTo: supplyCap, quote: q }, now)
 }
@@ -122,9 +132,16 @@ async function checkout(
 ): Promise<BeatCheckoutResult> {
   const test = isAmoy(row.chain)
   if (test && !payer.admin) throw new BeatError(403, 'forbidden', 'Test BEATs are for Virvi admins.')
-  const cents = what.quote.cents
-  // Nothing to charge (a test BEAT, or a raise still inside the included supply): granted at once
-  const paidMethod = test ? 'test' : cents === 0 ? 'credit' : method
+  if (method === 'admin' && !payer.admin) throw new BeatError(403, 'forbidden', 'Free admin BEATs are for Virvi admins.')
+  // Nothing to charge (a test BEAT, an admin comp, or a raise still inside the included supply): granted at once
+  const paidMethod: 'card' | 'credit' | 'test' | 'admin' = test
+    ? 'test'
+    : method === 'admin'
+      ? 'admin'
+      : what.quote.cents === 0
+        ? 'credit'
+        : method
+  const cents = paidMethod === 'admin' || paidMethod === 'test' ? 0 : what.quote.cents
   if (paidMethod === 'credit' && cents > 0 && (await creditBalance(payer.id)) < cents) {
     throw new BeatError(402, 'insufficient_credit', "Your Virvi credit doesn't cover this. Pay by card instead.")
   }

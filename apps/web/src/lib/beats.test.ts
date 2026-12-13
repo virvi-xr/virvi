@@ -65,6 +65,17 @@ describe('review step', () => {
     const free = { cents: 0, lines: [{ label: 'Test BEAT (free, practice network)', cents: 0 }], refundableUnclaimed: false as const }
     expect(reviewModel(free, { test: true, creditCents: 10_000 }).buttons).toEqual([{ method: 'test', label: 'Create test BEAT' }])
   })
+  it('offers free admin activation and cap raise for Virvi admins on mainnet', () => {
+    expect(reviewModel(quote, { test: false, creditCents: 0, admin: true }).buttons).toEqual([
+      { method: 'admin', label: 'Create free (Admin)' },
+      { method: 'card', label: 'Pay with card' },
+    ])
+    expect(reviewModel(quote, { test: false, creditCents: 600, admin: true, isRaise: true }).buttons).toEqual([
+      { method: 'admin', label: 'Raise cap free (Admin)' },
+      { method: 'card', label: 'Pay with card' },
+      { method: 'credit', label: 'Use credit' },
+    ])
+  })
 })
 
 describe('form', () => {

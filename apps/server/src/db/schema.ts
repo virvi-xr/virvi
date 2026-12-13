@@ -3881,7 +3881,7 @@ export const beatPayments = pgTable('beat_payments', {
   kind: text('kind').$type<'create' | 'topup'>().notNull(),
   capFrom: integer('cap_from').notNull(),
   capTo: integer('cap_to').notNull(),
-  method: text('method').$type<'card' | 'credit' | 'test'>().notNull(),
+  method: text('method').$type<'card' | 'credit' | 'test' | 'admin'>().notNull(),
   amountCents: integer('amount_cents').notNull(),
   creditCents: integer('credit_cents').notNull().default(0),
   status: text('status').$type<'pending' | 'paid' | 'expired' | 'refunded'>().notNull().default('pending'),
