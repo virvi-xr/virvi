@@ -165,6 +165,22 @@ export class VirviApi {
     return r.ok ? { ok: true, value: { deleted: r.value.deleted ?? 0 } } : r
   }
 
+  /** POST /api/elements/:id/duplicate: duplicate an element or add a duplicated copy on the same element. */
+  duplicateElement(
+    elementId: string,
+    opts?: { mode?: 'element' | 'instance'; offset?: Vec3; position?: Vec3; rotation?: Vec3; scale?: Vec3 },
+  ): Promise<ApiResult<{ element?: unknown; instance?: unknown }>> {
+    return this.call('POST', `/api/elements/${encodeURIComponent(elementId)}/duplicate`, opts ?? {})
+  }
+
+  /** POST /api/instances/:id/duplicate: duplicate a specific placed instance on its parent element. */
+  duplicateInstance(
+    instanceId: string,
+    data?: Partial<VirviTransform> & { offset?: Vec3 },
+  ): Promise<ApiResult<{ instance?: unknown }>> {
+    return this.call('POST', `/api/instances/${encodeURIComponent(instanceId)}/duplicate`, data ?? {})
+  }
+
   /** GET /api/elements/:id/showings: a Schedule-mode screen's showings, each with its shows on now or coming up (LIV-87). */
   async listShowings(elementId: string): Promise<ApiResult<Array<{ id: string; title: string; enabled: boolean; upcoming: Array<{ startsAt: number; lengthSeconds: number }> }>>> {
     type Raw = { id: string; title?: string | null; enabled?: boolean; upcoming?: Array<{ startsAt: string; lengthSeconds: number }> }

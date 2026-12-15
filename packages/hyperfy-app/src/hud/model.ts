@@ -459,6 +459,8 @@ export interface HudViewModel {
     /** Unsaved changes blocked a selection or Done: Save or Revert. */
     prompt: boolean
     selectedName: string | null
+    /** True when the selected object is a model or image and can be duplicated. */
+    canDuplicate: boolean
     values: Array<{ axis: Axis; text: string; typing: boolean }> | null
     /** On-screen keys while typing an axis value (there's no text input): each types like the key `prop`/`char`. */
     keypad: KeypadKey[] | null
@@ -739,6 +741,9 @@ export function hudModel(state: HudState): HudViewModel {
   const omTargetSlot = omConsole?.slots.find((s) => s.id === ui.openMicCueTargetSlotId) ?? null
   const omSessionIdx = omConsole && omSessions ? omSessions.findIndex((s) => s.id === omConsole.session.id) : -1
 
+  const selectedPlanItem = e.selectedKey ? state.plan.find((p) => p.key === e.selectedKey) : undefined
+  const canDuplicate = selectedPlanItem?.kind === 'model' || selectedPlanItem?.kind === 'image'
+
   return {
     link: linkCard(state.pairing, ui.linking),
     linked,
@@ -755,6 +760,7 @@ export function hudModel(state: HudState): HudViewModel {
             saving: e.saving,
             prompt: e.prompt,
             selectedName: e.selectedName,
+            canDuplicate,
             values,
             keypad: values && typingAxis ? KEYPAD : null,
             hint: KEY_HINT,
@@ -851,6 +857,10 @@ export function clearCopiesPrompt(item: { name: string; copies: number }): strin
 export function clearedAlert(name: string, deleted: number): HudAlert {
   if (deleted === 0) return { kind: 'info', text: `${unnamed(name)} had no copies left` }
   return { kind: 'info', text: `Removed ${deleted} ${deleted === 1 ? 'copy' : 'copies'} of ${unnamed(name)}` }
+}
+
+export function duplicatedAlert(name: string): HudAlert {
+  return { kind: 'info', text: `Duplicated ${unnamed(name)}` }
 }
 
 const liveSrcOf = (v: Record<string, unknown>) => (typeof v.liveSrc === 'string' ? v.liveSrc.trim() : '')

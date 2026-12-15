@@ -6243,6 +6243,13 @@ var require_http = __commonJS({
       async deleteElement(elementId) {
         await this._fetch(`/api/elements/${encodeURIComponent(elementId)}`, { method: "DELETE" });
       }
+      /** Duplicate an element (new element + offset instances) or add a duplicated instance to the same element. */
+      async duplicateElement(elementId, opts) {
+        return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/duplicate`, {
+          method: "POST",
+          body: JSON.stringify(opts ?? {})
+        });
+      }
       // Instances
       async createInstance(elementId, data) {
         return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/instances`, {
@@ -6258,6 +6265,13 @@ var require_http = __commonJS({
         return this._fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
           method: "PUT",
           body: JSON.stringify(data)
+        });
+      }
+      /** Duplicate a specific placed instance on its parent element, optionally from an unsaved transform draft. */
+      async duplicateInstance(instanceId, data) {
+        return this._fetch(`/api/instances/${encodeURIComponent(instanceId)}/duplicate`, {
+          method: "POST",
+          body: JSON.stringify(data ?? {})
         });
       }
       // ── Open Mic (LIV-288 HUD integration) ──────────────────────────────────
@@ -19856,10 +19870,14 @@ function clearCopiesPrompt(item) {
   const what = item.copies === 1 ? "the only copy" : `all ${item.copies} copies`;
   return `Remove ${what} of ${nameOf(item.name)}? The element stays. This can't be undone.`;
 }
+var DUPLICABLE_TYPES = /* @__PURE__ */ new Set(["model", "image"]);
 function clearedMessage(name, deleted) {
   if (deleted === 0)
     return `${nameOf(name)} had no copies left`;
   return `Removed ${deleted} ${deleted === 1 ? "copy" : "copies"} of ${nameOf(name)}`;
+}
+function duplicatedMessage(name) {
+  return `Placed a copy of ${nameOf(name)} in front of you`;
 }
 
 // ../adapter-dcl/dist/clicks.js
@@ -20253,6 +20271,7 @@ var NO_EDIT_MODE = {
   mode: "move",
   lock: "free",
   selectedName: null,
+  canDuplicate: false,
   dirty: false,
   message: null,
   prompt: false,
@@ -20273,7 +20292,7 @@ var LOCK_COLORS = {
   y: Color44.create(0.3, 0.85, 0.4, 1),
   z: Color44.create(0.35, 0.55, 0.95, 1)
 };
-var BAR_W = 640;
+var BAR_W = 698;
 var BAR_H = 44;
 var PROMPT_W = 400;
 var PROMPT_H = 70;
@@ -20370,6 +20389,7 @@ function EditModeBar({ s, act }) {
       ReactEcs3.createElement(Label2, { value: s.selectedName ?? "Click an item to select it", fontSize: 11, color: s.selectedName ? WHITE : DIM, uiTransform: { width: 130, height: 30, margin: { left: 6, right: 6 } } }),
       s.mode === "move" && ReactEcs3.createElement(Label2, { value: s.lock === "free" ? "Free" : s.lock.toUpperCase(), fontSize: 12, color: LOCK_COLORS[s.lock], uiTransform: { width: 36, height: 30 } }),
       ReactEcs3.createElement(UiEntity3, { uiTransform: { flexGrow: 1 } }),
+      ReactEcs3.createElement(Btn, { label: "Copy", width: 52, off: !s.canDuplicate || s.saving, onPress: () => act("edit_duplicate") }),
       ReactEcs3.createElement(Btn, { label: "Exact", width: 52, color: exactOpen ? ACCENT : BTN, off: !s.values, onPress: () => {
         exactOpen = !exactOpen;
       } }),
@@ -21333,17 +21353,23 @@ function SceneLayoutPanel2() {
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center" } },
           ReactEcs4.createElement(Button, { label: el.enabled ? "Hide" : "Show", color: el.enabled ? void 0 : C2.accent, onPress: () => onSceneAction?.("layout_toggle", { elementId: el.id, enabled: !el.enabled }), width: ROW_BUTTON.toggle, height: 24, fontSize: 10 }),
-          ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
+          DUPLICABLE_TYPES.has(el.type) && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 3 } }),
+          DUPLICABLE_TYPES.has(el.type) && ReactEcs4.createElement(Button, { label: "Copy", onPress: () => {
+            state2.confirmDelete = null;
+            state2.confirmClear = null;
+            onSceneAction?.("layout_duplicate", { elementId: el.id });
+          }, width: ROW_BUTTON.copy, height: 24, fontSize: 10 }),
+          ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 3 } }),
           ReactEcs4.createElement(Button, { label: "Delete", color: C2.danger, onPress: () => {
             state2.confirmClear = null;
             state2.confirmDelete = el.id;
           }, width: ROW_BUTTON.delete, height: 24, fontSize: 10 }),
-          el.copies > 0 && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
+          el.copies > 0 && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 3 } }),
           el.copies > 0 && ReactEcs4.createElement(Button, { label: "Clear", onPress: () => {
             state2.confirmDelete = null;
             state2.confirmClear = el.id;
           }, width: ROW_BUTTON.clear, height: 24, fontSize: 10 }),
-          CLICKABLE_TYPES.has(el.type) && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
+          CLICKABLE_TYPES.has(el.type) && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 3 } }),
           CLICKABLE_TYPES.has(el.type) && ReactEcs4.createElement(Button, { label: "Click", color: state2.clicking?.elementId === el.id ? C2.accent : void 0, onPress: () => {
             state2.confirmDelete = null;
             state2.confirmClear = null;
@@ -21351,7 +21377,7 @@ function SceneLayoutPanel2() {
             state2.framing = null;
             state2.clicking = state2.clicking?.elementId === el.id ? null : { elementId: el.id, draft: clickDraftOf(el.click) };
           }, width: ROW_BUTTON.click, height: 24, fontSize: 10 }),
-          FRAMEABLE.has(el.type) && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
+          FRAMEABLE.has(el.type) && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 3 } }),
           FRAMEABLE.has(el.type) && ReactEcs4.createElement(Button, { label: "Frame", color: state2.framing?.elementId === el.id ? C2.accent : void 0, onPress: () => {
             state2.confirmDelete = null;
             state2.confirmClear = null;
@@ -21360,7 +21386,7 @@ function SceneLayoutPanel2() {
             state2.remoteEditing = null;
             state2.framing = state2.framing?.elementId === el.id ? null : { elementId: el.id, draft: frameDraftOf(el.frame) };
           }, width: ROW_BUTTON.frame, height: 24, fontSize: 10 }),
-          state2.hudMode === "remote" && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
+          state2.hudMode === "remote" && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 3 } }),
           state2.hudMode === "remote" && ReactEcs4.createElement(Button, { label: "Pos", color: state2.remoteEditing?.elementId === el.id ? C2.accent : void 0, onPress: () => {
             state2.confirmDelete = null;
             state2.confirmClear = null;
@@ -21427,11 +21453,13 @@ function RemoteTransformEditor() {
     ))
   );
 }
-var ROW_BUTTON = { toggle: 44, delete: 48, clear: 44, click: 38, frame: 42 };
+var ROW_BUTTON = { toggle: 36, copy: 36, delete: 42, clear: 38, click: 34, frame: 38 };
 var ROW_INNER = 300;
 function rowNameWidth(type) {
-  const gap = 4;
+  const gap = 3;
   let used = ROW_BUTTON.toggle + gap + ROW_BUTTON.delete + gap + ROW_BUTTON.clear;
+  if (DUPLICABLE_TYPES.has(type))
+    used += gap + ROW_BUTTON.copy;
   if (CLICKABLE_TYPES.has(type))
     used += gap + ROW_BUTTON.click;
   if (FRAMEABLE.has(type))
@@ -23740,6 +23768,7 @@ var DclEditMode = class {
   exitAfterPrompt = false;
   /** The sk of a Save waiting for the server's ack, or null. */
   savingSk = null;
+  duplicating = false;
   /** The server refused a draft as forbidden: stop sending them (Save will report the same). */
   draftsForbidden = false;
   lastDirty = false;
@@ -23770,10 +23799,11 @@ var DclEditMode = class {
       mode: this.session.mode,
       lock: this.session.lock,
       selectedName: sel ? sel.name || sel.element : null,
+      canDuplicate: Boolean(sel && (sel.element === "model" || sel.element === "image")),
       dirty: this.session.dirty,
       message: this.message,
       prompt: this.prompt,
-      saving: this.savingSk !== null,
+      saving: this.savingSk !== null || this.duplicating,
       values: sel ? modeValues(this.session.mode, this.session.draft) : null
     };
   }
@@ -23804,6 +23834,7 @@ var DclEditMode = class {
     this.selectedEntity = null;
     this.pending = null;
     this.prompt = false;
+    this.duplicating = false;
     this.message = null;
     this.gizmo.clear();
     this.outline.clear();
@@ -23896,6 +23927,42 @@ var DclEditMode = class {
     this.releaseHold();
     this.message = null;
     this.answerPrompt();
+  }
+  /** Duplicates the selected model or image instance (+1m X offset on the server). */
+  duplicate() {
+    if (this.savingSk !== null || this.duplicating)
+      return;
+    this.scan();
+    const sel = this.session.selected;
+    if (!sel || sel.element !== "model" && sel.element !== "image")
+      return;
+    const t = this.session.draft ?? sel.transform;
+    const label = sel.name || sel.element;
+    this.duplicating = true;
+    this.message = "Duplicating\u2026";
+    this.changed();
+    this.virvi.httpClient.duplicateInstance(sel.sk, {
+      position: t.position,
+      rotation: t.rotation,
+      scale: t.scale
+    }).then(() => {
+      this.duplicating = false;
+      if (!this._active)
+        return;
+      this.message = `Duplicated ${label}`;
+      this.scan();
+      this.changed();
+    }, (err) => {
+      this.duplicating = false;
+      if (!this._active)
+        return;
+      const text = err instanceof Error ? err.message : String(err);
+      if (/"error"\s*:\s*"outside_area"/.test(text))
+        this.message = OUTSIDE_AREA;
+      else
+        this.message = "Duplicate failed \u2014 try again";
+      this.changed();
+    });
   }
   // ── EditHost (called by the frame system) ─────────────────────────────
   handleAt(entity) {
@@ -27405,6 +27472,8 @@ async function startVirvi(config) {
           editMode.save();
         if (action === "edit_revert")
           editMode.revert();
+        if (action === "edit_duplicate")
+          editMode.duplicate();
         if (action === "edit_value" && ["x", "y", "z"].includes(data?.axis) && typeof data?.value === "number") {
           editMode.setValue(data.axis, data.value);
         }
@@ -27885,7 +27954,7 @@ async function startVirvi(config) {
         }
         return;
       }
-      if (action !== "media_place" && action !== "layout_toggle" && action !== "layout_delete" && action !== "layout_clear" && action !== "layout_click" && action !== "layout_frame")
+      if (action !== "media_place" && action !== "layout_toggle" && action !== "layout_duplicate" && action !== "layout_delete" && action !== "layout_clear" && action !== "layout_click" && action !== "layout_frame")
         return;
       if (busy)
         return;
@@ -27903,6 +27972,20 @@ async function startVirvi(config) {
           const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { enabled: !!data?.enabled });
           layout = layout.map((el) => el.id === element.id ? toLayoutItem(element, el) : el);
           renderer?.setLayout(layout);
+        }
+        if (action === "layout_duplicate") {
+          const id = String(data?.elementId);
+          const item = layout.find((el) => el.id === id);
+          const kind = item?.type === "image" ? "image" : "model";
+          const where = placementInFrontOfPlayer(kind);
+          await virvi.httpClient.duplicateElement(id, {
+            mode: "instance",
+            position: where.position,
+            rotation: where.rotation
+          });
+          layout = withCopies(layout, id, (item?.copies ?? 0) + 1);
+          renderer?.setLayout(layout);
+          renderer?.setEditMessage(duplicatedMessage(item?.name ?? ""));
         }
         if (action === "layout_delete") {
           const id = String(data?.elementId);

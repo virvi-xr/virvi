@@ -11,6 +11,7 @@ export interface EditModeHUDState {
   mode: TransformMode
   lock: MoveLock
   selectedName: string | null
+  canDuplicate: boolean
   dirty: boolean
   message: string | null
   prompt: boolean
@@ -19,7 +20,7 @@ export interface EditModeHUDState {
 }
 
 export const NO_EDIT_MODE: EditModeHUDState = {
-  active: false, mode: 'move', lock: 'free', selectedName: null, dirty: false, message: null, prompt: false, saving: false, values: null,
+  active: false, mode: 'move', lock: 'free', selectedName: null, canDuplicate: false, dirty: false, message: null, prompt: false, saving: false, values: null,
 }
 
 const BG = Color4.create(0.06, 0.06, 0.1, 0.96)
@@ -38,7 +39,7 @@ const LOCK_COLORS: Record<string, Color4> = {
   z: Color4.create(0.35, 0.55, 0.95, 1),
 }
 
-const BAR_W = 640
+const BAR_W = 698
 const BAR_H = 44
 const PROMPT_W = 400
 const PROMPT_H = 70
@@ -166,6 +167,7 @@ export function EditModeBar({ s, act }: { s: EditModeHUDState; act: Act }) {
           <Label value={s.lock === 'free' ? 'Free' : s.lock.toUpperCase()} fontSize={12} color={LOCK_COLORS[s.lock]} uiTransform={{ width: 36, height: 30 }} />
         )}
         <UiEntity uiTransform={{ flexGrow: 1 }} />
+        <Btn label="Copy" width={52} off={!s.canDuplicate || s.saving} onPress={() => act('edit_duplicate')} />
         <Btn label="Exact" width={52} color={exactOpen ? ACCENT : BTN} off={!s.values} onPress={() => { exactOpen = !exactOpen }} />
         <Btn label="Save" width={52} color={ACCENT} off={!s.dirty || s.saving} onPress={() => act('edit_save')} />
         <Btn label="Revert" width={52} color={DANGER} off={!s.dirty || s.saving} onPress={() => act('edit_revert')} />

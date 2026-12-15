@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toLayoutItem, clearCopiesPrompt, clearedMessage, withCopies } from '../src/layout.js'
+import { toLayoutItem, clearCopiesPrompt, clearedMessage, duplicatedMessage, DUPLICABLE_TYPES, withCopies } from '../src/layout.js'
 
 describe('toLayoutItem', () => {
   it('counts the element’s copies from its instances', () => {
@@ -31,5 +31,13 @@ describe('messages', () => {
     expect(clearedMessage('Poster', 3)).toBe('Removed 3 copies of Poster')
     expect(clearedMessage('Poster', 1)).toBe('Removed 1 copy of Poster')
     expect(clearedMessage('Poster', 0)).toBe('Poster had no copies left')
+  })
+
+  it('report duplication and mark models & images as duplicable', () => {
+    expect(duplicatedMessage('Poster')).toBe('Placed a copy of Poster in front of you')
+    expect(duplicatedMessage('')).toBe('Placed a copy of Unnamed in front of you')
+    expect(DUPLICABLE_TYPES.has('model')).toBe(true)
+    expect(DUPLICABLE_TYPES.has('image')).toBe(true)
+    expect(DUPLICABLE_TYPES.has('video')).toBe(false)
   })
 })

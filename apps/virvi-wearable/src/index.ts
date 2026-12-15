@@ -170,6 +170,16 @@ function wireRemoteActions(): void {
       renderer.setRemoteInstances(data.elementId, cachedInstances.get(data.elementId) ?? [])
       return
     }
+    if (action === 'layout_duplicate' && typeof data?.elementId === 'string') {
+      try {
+        await session.http.duplicateElement(data.elementId, { mode: 'instance' })
+        await refreshLayout(activeSceneId)
+        renderer.setEditMessage('Duplicated item')
+      } catch (err) {
+        renderer.setEditMessage(err instanceof Error ? err.message : 'Duplicate failed', true)
+      }
+      return
+    }
     if (action === 'instance_nudge' || action === 'instance_update') {
       const instanceId = String(data?.instanceId ?? '')
       const field = data?.field as TransformField

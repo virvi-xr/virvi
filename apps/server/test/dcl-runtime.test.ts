@@ -12,7 +12,14 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(31)
+    expect(DCL_RUNTIME_VERSION).toBe(32)
+  })
+
+  it('carries HUD duplicate actions for models and images and zero XHR calls (v32)', async () => {
+    const src = Buffer.from((await runtimeFiles(32)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('edit_duplicate')
+    expect(src).toContain('layout_duplicate')
+    expect(src).not.toContain('new XMLHttpRequest')
   })
 
   it('carries collapsible and dismissible BEAT notification card and zero XHR calls (v31)', async () => {

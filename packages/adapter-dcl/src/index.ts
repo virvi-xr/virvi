@@ -36,7 +36,7 @@ import { editFallbacks, offImageChoices, screensFromPreset, withFallbacks, withL
 /** A non-empty string from a HUD action's data, or undefined. */
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
 import type { HUDMediaItem } from './DclHUDRenderer.js'
-import { toLayoutItem, withCopies, clearedMessage, type HUDLayoutItem } from './layout.js'
+import { toLayoutItem, withCopies, clearedMessage, duplicatedMessage, type HUDLayoutItem } from './layout.js'
 import { withFrame } from './frames.js'
 import { startSceneRaffles } from './raffle/connect.js'
 import { startSceneOpenMic } from './open-mic/connect.js'
@@ -573,6 +573,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
         // Answering the Done prompt completes, then leaves edit mode (DclEditMode.exitAfterPrompt)
         if (action === 'edit_save') editMode.save()
         if (action === 'edit_revert') editMode.revert()
+        if (action === 'edit_duplicate') editMode.duplicate()
         if (action === 'edit_value' && ['x', 'y', 'z'].includes(data?.axis) && typeof data?.value === 'number') {
           editMode.setValue(data.axis, data.value)
         }
@@ -1013,7 +1014,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
         return
       }
 
-      if (action !== 'media_place' && action !== 'layout_toggle' && action !== 'layout_delete' && action !== 'layout_clear' && action !== 'layout_click' && action !== 'layout_frame') return
+      if (action !== 'media_place' && action !== 'layout_toggle' && action !== 'layout_duplicate' && action !== 'layout_delete' && action !== 'layout_clear' && action !== 'layout_click' && action !== 'layout_frame') return
       if (busy) return
       busy = true
       try {
@@ -1029,6 +1030,20 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
           const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { enabled: !!data?.enabled })
           layout = layout.map((el) => (el.id === element.id ? toLayoutItem(element, el) : el))
           renderer?.setLayout(layout)
+        }
+        if (action === 'layout_duplicate') {
+          const id = String(data?.elementId)
+          const item = layout.find((el) => el.id === id)
+          const kind: 'image' | 'model' = item?.type === 'image' ? 'image' : 'model'
+          const where = placementInFrontOfPlayer(kind)
+          await virvi.httpClient.duplicateElement(id, {
+            mode: 'instance',
+            position: where.position,
+            rotation: where.rotation,
+          })
+          layout = withCopies(layout, id, (item?.copies ?? 0) + 1)
+          renderer?.setLayout(layout)
+          renderer?.setEditMessage(duplicatedMessage(item?.name ?? ''))
         }
         if (action === 'layout_delete') {
           const id = String(data?.elementId)

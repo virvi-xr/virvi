@@ -553,6 +553,23 @@ export class VirviHttpClient {
     await this._fetch(`/api/elements/${encodeURIComponent(elementId)}`, { method: 'DELETE' })
   }
 
+  /** Duplicate an element (new element + offset instances) or add a duplicated instance to the same element. */
+  async duplicateElement(
+    elementId: string,
+    opts?: {
+      mode?: 'element' | 'instance'
+      offset?: { x: number; y: number; z: number }
+      position?: { x: number; y: number; z: number }
+      rotation?: { x: number; y: number; z: number }
+      scale?: { x: number; y: number; z: number }
+    },
+  ): Promise<{ element?: any; instance?: any }> {
+    return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(opts ?? {}),
+    })
+  }
+
   // Instances
   async createInstance(elementId: string, data: Record<string, unknown>): Promise<{ instance: any }> {
     return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/instances`, {
@@ -570,6 +587,22 @@ export class VirviHttpClient {
     return this._fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    })
+  }
+
+  /** Duplicate a specific placed instance on its parent element, optionally from an unsaved transform draft. */
+  async duplicateInstance(
+    instanceId: string,
+    data?: {
+      position?: { x: number; y: number; z: number }
+      rotation?: { x: number; y: number; z: number }
+      scale?: { x: number; y: number; z: number }
+      offset?: { x: number; y: number; z: number }
+    },
+  ): Promise<{ instance: any }> {
+    return this._fetch(`/api/instances/${encodeURIComponent(instanceId)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(data ?? {}),
     })
   }
 

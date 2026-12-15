@@ -1137,6 +1137,190 @@ export default async function sceneRoutes(app: FastifyInstance) {
     },
   )
 
+  // ── POST /api/elements/:elementId/duplicate — duplicate element or add a cloned copy ──
+
+  app.post<{
+    Params: { elementId: string }
+    Body?: {
+      mode?: 'element' | 'instance'
+      offset?: { x?: number; y?: number; z?: number }
+      position?: { x?: number; y?: number; z?: number }
+      rotation?: { x?: number; y?: number; z?: number }
+      scale?: { x?: number; y?: number; z?: number }
+    }
+  }>(
+    '/api/elements/:elementId/duplicate',
+    { config: { scenePass: { sceneFrom: fromElement, hyperfy: true, ar: true }, trial: true } },
+    async (request, reply) => {
+      const { elementId } = request.params
+      if (!UUID_RE.test(elementId)) return reply.status(404).send({ error: 'Element not found' })
+      const body = (request.body ?? {}) as {
+        mode?: unknown
+        offset?: { x?: unknown; y?: unknown; z?: unknown }
+        position?: { x?: unknown; y?: unknown; z?: unknown }
+        rotation?: { x?: unknown; y?: unknown; z?: unknown }
+        scale?: { x?: unknown; y?: unknown; z?: unknown }
+      }
+      const mode = body.mode === 'instance' ? 'instance' : 'element'
+
+      const element = await db.query.sceneElements.findFirst({
+        where: eq(sceneElements.id, elementId),
+        with: { preset: { with: { scene: true } }, instances: true },
+      })
+      if (!element) return reply.status(404).send({ error: 'Element not found' })
+      if (element.type === 'claim_point') {
+        return reply.status(400).send({ error: 'claim_point elements cannot be duplicated' })
+      }
+
+      const access = await accessFor(request, element.preset.sceneId)
+      const ox = typeof body.offset?.x === 'number' && Number.isFinite(body.offset.x) ? body.offset.x : 1
+      const oy = typeof body.offset?.y === 'number' && Number.isFinite(body.offset.y) ? body.offset.y : 0
+      const oz = typeof body.offset?.z === 'number' && Number.isFinite(body.offset.z) ? body.offset.z : 0
+      const shiftPos = (p: { x: number; y: number; z: number } | null | undefined) => ({
+        x: Math.round(((p?.x ?? 8) + ox) * 1000) / 1000,
+        y: Math.round(((p?.y ?? 1) + oy) * 1000) / 1000,
+        z: Math.round(((p?.z ?? 8) + oz) * 1000) / 1000,
+      })
+
+      if (mode === 'instance') {
+        const readVec3 = (v: { x?: unknown; y?: unknown; z?: unknown } | undefined) =>
+          v && typeof v.x === 'number' && Number.isFinite(v.x) && typeof v.y === 'number' && Number.isFinite(v.y) && typeof v.z === 'number' && Number.isFinite(v.z)
+            ? {
+                x: Math.round(v.x * 1000) / 1000,
+                y: Math.round(v.y * 1000) / 1000,
+                z: Math.round(v.z * 1000) / 1000,
+              }
+            : null
+        const source = element.instances[element.instances.length - 1]
+        const explicitPos = readVec3(body.position)
+        const nextPos = explicitPos ?? (source ? shiftPos(source.position as any) : { x: 8, y: 1, z: 8 })
+        const nextRot = readVec3(body.rotation) ?? (source?.rotation ?? { x: 0, y: 0, z: 0 })
+        const defaultScale = element.type === 'image' ? { x: 2, y: 2, z: 1 } : { x: 1, y: 1, z: 1 }
+        const nextScale = readVec3(body.scale) ?? (source?.scale ?? defaultScale)
+        const parentInstanceId = explicitPos ? null : (source?.parentInstanceId ?? null)
+        if (!hasScope(access, 'scene.edit')) {
+          if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
+          if (!TENANT_TYPES.has(element.type)) return reply.status(403).send({ error: 'tenant_type', message: 'In your area you can add images, videos, 3D models and sounds.' })
+          if (!tenantMayPlace(access, nextPos, parentInstanceId)) return reply.status(403).send(outsideAreaReply(access))
+          const zoneCheck = await checkTenantZoneRule(element.preset.sceneId, element.type, nextPos, access)
+          if (!zoneCheck.ok) return reply.status(403).send({ error: zoneCheck.code, message: zoneCheck.message })
+        }
+
+        const [instance] = await db
+          .insert(sceneElementInstances)
+          .values({
+            elementId: element.id,
+            enabled: source?.enabled ?? true,
+            customId: null,
+            customRendering: source?.customRendering ?? false,
+            position: nextPos,
+            rotation: nextRot,
+            scale: nextScale,
+            clickEvent: source?.clickEvent ?? null,
+            parentInstanceId,
+            withCollisions: source?.withCollisions ?? false,
+            properties: source?.properties ?? null,
+          })
+          .returning()
+
+        await elementChanged({
+          sceneId: element.preset.sceneId,
+          presetId: element.presetId,
+          elementId: element.id,
+          elementType: element.type,
+          deleted: false,
+        }, { user: request.user, action: 'instance.added', name: element.name })
+        return reply.status(201).send({ instance })
+      }
+
+      // mode === 'element': create an independent copy of the element + all its instances
+      const trialRefusal = request.user.trial ? trialElementRefusal(element.type, element.properties) : null
+      if (trialRefusal) return refuseTrial(request, reply, trialRefusal)
+      if (!hasScope(access, 'scene.edit')) {
+        if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
+        if (!TENANT_TYPES.has(element.type)) return reply.status(403).send({ error: 'tenant_type', message: 'In your area you can add images, videos, 3D models and sounds.' })
+        const zoneCheck = await checkTenantZoneRule(element.preset.sceneId, element.type, null, access)
+        if (!zoneCheck.ok) return reply.status(403).send({ error: zoneCheck.code, message: zoneCheck.message })
+        for (const src of element.instances) {
+          const nextPos = shiftPos(src.position as any)
+          if (!tenantMayPlace(access, nextPos, src.parentInstanceId)) return reply.status(403).send(outsideAreaReply(access))
+        }
+      }
+
+      let prepared: PreparedRoomSet | null = null
+      try {
+        if (element.type === 'model') {
+          prepared = await prepareRoomSetForPlacement((element.properties as { modelSrc?: unknown } | null)?.modelSrc, element.preset.sceneId, request.user.id)
+        }
+      } catch (err) {
+        if (err instanceof RoomSetError) return reply.status(err.status).send({ error: err.code })
+        throw err
+      }
+
+      const copyName = `${element.name} (copy)`
+      const insertCopy = async (tx: Pick<typeof db, 'insert'>, props: unknown) => {
+        const [createdEl] = await tx
+          .insert(sceneElements)
+          .values({
+            presetId: element.presetId,
+            type: element.type,
+            name: copyName,
+            enabled: element.enabled,
+            customId: null,
+            customRendering: element.customRendering,
+            clickEvent: element.clickEvent ?? null,
+            properties: props ?? null,
+          })
+          .returning()
+
+        const createdInstances: Array<typeof sceneElementInstances.$inferSelect> = []
+        for (const src of element.instances) {
+          const [inst] = await tx
+            .insert(sceneElementInstances)
+            .values({
+              elementId: createdEl.id,
+              enabled: src.enabled,
+              customId: null,
+              customRendering: src.customRendering,
+              position: shiftPos(src.position as any),
+              rotation: src.rotation ?? { x: 0, y: 0, z: 0 },
+              scale: src.scale ?? { x: 1, y: 1, z: 1 },
+              clickEvent: src.clickEvent ?? null,
+              parentInstanceId: src.parentInstanceId ?? null,
+              withCollisions: src.withCollisions,
+              properties: src.properties ?? null,
+            })
+            .returning()
+          createdInstances.push(inst)
+        }
+        return { element: createdEl, instances: createdInstances }
+      }
+
+      const duplicated = prepared
+        ? await commitRoomSet(prepared, async (tx) => {
+            const rawProps = (element.properties && typeof element.properties === 'object' && !Array.isArray(element.properties))
+              ? (element.properties as Record<string, unknown>)
+              : {}
+            const { element: createdEl, instances } = await insertCopy(tx, { ...rawProps, modelSrc: prepared!.glbUrl })
+            const set = await insertRoomSet(prepared!, { sceneElementId: createdEl.id }, tx)
+            return { ...createdEl, instances, roomSetId: set.id as string | null }
+          })
+        : await db.transaction(async (tx) => {
+            const { element: createdEl, instances } = await insertCopy(tx, element.properties)
+            return element.type === 'model' ? { ...createdEl, instances, roomSetId: null } : { ...createdEl, instances }
+          })
+
+      await elementChanged({
+        sceneId: element.preset.sceneId,
+        presetId: element.presetId,
+        elementId: duplicated.id,
+        elementType: duplicated.type,
+        deleted: false,
+      }, { user: request.user, action: 'element.created', name: duplicated.name })
+      return reply.status(201).send({ element: duplicated })
+    },
+  )
+
   // ── POST /api/elements/:elementId/instances — create instance ────────────
 
   app.post<{ Params: { elementId: string }; Body: CreateInstanceBody }>(
@@ -1202,6 +1386,82 @@ export default async function sceneRoutes(app: FastifyInstance) {
         elementType: element.type,
         deleted: false,
       }, { user: request.user, action: 'instance.added', name: element.name })
+      return reply.status(201).send({ instance })
+    },
+  )
+
+  // ── POST /api/instances/:instanceId/duplicate — duplicate one placed instance ──
+
+  app.post<{
+    Params: { instanceId: string }
+    Body?: {
+      position?: { x: number; y: number; z: number }
+      rotation?: { x: number; y: number; z: number }
+      scale?: { x: number; y: number; z: number }
+      offset?: { x?: number; y?: number; z?: number }
+    }
+  }>(
+    '/api/instances/:instanceId/duplicate',
+    { config: { scenePass: { sceneFrom: fromInstance, hyperfy: true, ar: true }, trial: true } },
+    async (request, reply) => {
+      const { instanceId } = request.params
+      if (!UUID_RE.test(instanceId)) return reply.status(404).send({ error: 'Instance not found' })
+
+      const source = await db.query.sceneElementInstances.findFirst({
+        where: eq(sceneElementInstances.id, instanceId),
+        with: { element: { with: { preset: { with: { scene: true } } } } },
+      })
+      if (!source) return reply.status(404).send({ error: 'Instance not found' })
+
+      const body = (request.body ?? {}) as {
+        position?: { x: number; y: number; z: number }
+        rotation?: { x: number; y: number; z: number }
+        scale?: { x: number; y: number; z: number }
+        offset?: { x?: unknown; y?: unknown; z?: unknown }
+      }
+      const ox = typeof body.offset?.x === 'number' && Number.isFinite(body.offset.x) ? body.offset.x : 1
+      const oy = typeof body.offset?.y === 'number' && Number.isFinite(body.offset.y) ? body.offset.y : 0
+      const oz = typeof body.offset?.z === 'number' && Number.isFinite(body.offset.z) ? body.offset.z : 0
+      const basePos = body.position ?? (source.position as { x: number; y: number; z: number } | null) ?? { x: 8, y: 1, z: 8 }
+      const nextPos = {
+        x: Math.round((basePos.x + ox) * 1000) / 1000,
+        y: Math.round((basePos.y + oy) * 1000) / 1000,
+        z: Math.round((basePos.z + oz) * 1000) / 1000,
+      }
+
+      const access = await accessFor(request, source.element.preset.sceneId)
+      if (!hasScope(access, 'scene.edit')) {
+        if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
+        if (!TENANT_TYPES.has(source.element.type)) return reply.status(403).send({ error: 'tenant_type', message: 'In your area you can add images, videos, 3D models and sounds.' })
+        if (!tenantMayPlace(access, nextPos, source.parentInstanceId)) return reply.status(403).send(outsideAreaReply(access))
+        const zoneCheck = await checkTenantZoneRule(source.element.preset.sceneId, source.element.type, nextPos, access)
+        if (!zoneCheck.ok) return reply.status(403).send({ error: zoneCheck.code, message: zoneCheck.message })
+      }
+
+      const [instance] = await db
+        .insert(sceneElementInstances)
+        .values({
+          elementId: source.elementId,
+          enabled: source.enabled,
+          customId: null,
+          customRendering: source.customRendering,
+          position: nextPos,
+          rotation: body.rotation ?? source.rotation ?? { x: 0, y: 0, z: 0 },
+          scale: body.scale ?? source.scale ?? { x: 1, y: 1, z: 1 },
+          clickEvent: source.clickEvent ?? null,
+          parentInstanceId: source.parentInstanceId ?? null,
+          withCollisions: source.withCollisions,
+          properties: source.properties ?? null,
+        })
+        .returning()
+
+      await elementChanged({
+        sceneId: source.element.preset.sceneId,
+        presetId: source.element.presetId,
+        elementId: source.elementId,
+        elementType: source.element.type,
+        deleted: false,
+      }, { user: request.user, action: 'instance.added', name: source.element.name })
       return reply.status(201).send({ instance })
     },
   )

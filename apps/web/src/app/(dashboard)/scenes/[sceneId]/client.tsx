@@ -355,11 +355,12 @@ function SceneCodeFields({ customId, customRendering, canRender, byItem, copy, o
   )
 }
 
-/** An element's name and Enabled, with Delete (after a confirmation: its instances go with it). */
-function ElementHeader({ element, onUpdateElement, onDelete }: {
+/** An element's name and Enabled, with optional Duplicate and Delete (after a confirmation: its instances go with it). */
+function ElementHeader({ element, onUpdateElement, onDelete, onDuplicate }: {
   element: Element
   onUpdateElement: (id: string, data: Record<string, any>, opts?: SaveOpts) => void | Promise<void>
   onDelete: (id: string) => void
+  onDuplicate?: (id: string) => void
 }) {
   const { t } = useI18n()
   const [confirming, setConfirming] = useState(false)
@@ -374,6 +375,11 @@ function ElementHeader({ element, onUpdateElement, onDelete }: {
               className="accent-blue-500" />
             {t('sceneEd.core.enabled')}
           </label>
+          {onDuplicate && !confirming && (
+            <button type="button" onClick={() => onDuplicate(element.id)} className="text-xs text-blue-400 hover:text-blue-300">
+              Duplicate
+            </button>
+          )}
           {!confirming && <button type="button" onClick={() => setConfirming(true)} className="text-xs text-red-400 hover:text-red-300">{t('sceneEd.presetDelete')}</button>}
         </div>
       </div>
@@ -421,10 +427,11 @@ function InstancesHeader({ count, onAdd, onDeleteAll }: { count: number; onAdd: 
   )
 }
 
-function InstanceEditor({ instance, onUpdate, onDelete, click, item }: {
+function InstanceEditor({ instance, onUpdate, onDelete, onDuplicate, click, item }: {
   instance: Instance
   onUpdate: (data: Partial<Instance>, opts?: SaveOpts) => void | Promise<void>
   onDelete: () => void
+  onDuplicate?: () => void
   /** Items with click actions: the item's own (the copy uses it unless it has one), for the copy's override. */
   click?: { inherited: ClickEvent | null | undefined; api: ReturnType<typeof import('@/lib/api').useApi> }
   /** Kinds scene code can draw: the copy's item, so the copy gets its own custom ID and custom rendering switch (LIV-350). */
@@ -452,6 +459,11 @@ function InstanceEditor({ instance, onUpdate, onDelete, click, item }: {
               className="accent-blue-500" />
             {t('sceneEd.core.enabled')}
           </label>
+          {onDuplicate && (
+            <button type="button" onClick={onDuplicate} className="text-xs text-blue-400 hover:text-blue-300">
+              Duplicate
+            </button>
+          )}
           <button onClick={onDelete} className="text-xs text-red-400 hover:text-red-300">{t('sceneEd.presetDelete')}</button>
         </div>
       </div>
@@ -938,14 +950,16 @@ function ImageSourceField({ label, value, onChange, hint, api, sceneId }: {
   )
 }
 
-function ImageElementEditor({ element, sceneId, onUpdateElement, onUpdateInstance, onDeleteInstance, onAddInstance, onDeleteAllInstances, onDeleteElement, api }: {
+function ImageElementEditor({ element, sceneId, onUpdateElement, onUpdateInstance, onDeleteInstance, onAddInstance, onDuplicateInstance, onDeleteAllInstances, onDeleteElement, onDuplicateElement, api }: {
   element: Element
   onUpdateElement: (id: string, data: Record<string, any>, opts?: SaveOpts) => void | Promise<void>
   onUpdateInstance: (id: string, data: Partial<Instance>, opts?: SaveOpts) => void | Promise<void>
   onDeleteInstance: (id: string) => void
   onAddInstance: (elementId: string) => void
+  onDuplicateInstance: (elementId: string, instanceId: string) => void
   onDeleteAllInstances: (elementId: string) => void
   onDeleteElement: (elementId: string) => void
+  onDuplicateElement: (elementId: string) => void
   api: ReturnType<typeof import('@/lib/api').useApi>
   sceneId: string
 }) {
@@ -958,7 +972,7 @@ function ImageElementEditor({ element, sceneId, onUpdateElement, onUpdateInstanc
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-4">
-      <ElementHeader element={element} onUpdateElement={onUpdateElement} onDelete={onDeleteElement} />
+      <ElementHeader element={element} onUpdateElement={onUpdateElement} onDelete={onDeleteElement} onDuplicate={onDuplicateElement} />
       <ClickActionField value={element.clickEvent} api={api} MediaPicker={MediaPicker}
         onSave={(clickEvent) => onUpdateElement(element.id, { clickEvent }, { rethrow: true })} />
 
@@ -972,6 +986,7 @@ function ImageElementEditor({ element, sceneId, onUpdateElement, onUpdateInstanc
           <InstanceEditor key={inst.id} instance={inst} item={element}
             onUpdate={(data, opts) => onUpdateInstance(inst.id, data, opts)}
             click={{ inherited: element.clickEvent, api }}
+            onDuplicate={() => onDuplicateInstance(element.id, inst.id)}
             onDelete={() => onDeleteInstance(inst.id)} />
         ))}
       </div>
@@ -1052,7 +1067,7 @@ function AdSpaceElementEditor({ element, sceneId, onUpdateElement, onUpdateInsta
 // Model Element Editor
 // ---------------------------------------------------------------------------
 
-function ModelElementEditor({ element, onUpdateElement, onRoomSetSaved, onUpdateInstance, onDeleteInstance, onAddInstance, onDeleteAllInstances, onDeleteElement, api }: {
+function ModelElementEditor({ element, onUpdateElement, onRoomSetSaved, onUpdateInstance, onDeleteInstance, onAddInstance, onDuplicateInstance, onDeleteAllInstances, onDeleteElement, onDuplicateElement, api }: {
   element: Element
   onUpdateElement: (id: string, data: Record<string, any>, opts?: SaveOpts) => void | Promise<void>
   /** The room set rewrote this element's model on the server: show the new URL. */
@@ -1060,8 +1075,10 @@ function ModelElementEditor({ element, onUpdateElement, onRoomSetSaved, onUpdate
   onUpdateInstance: (id: string, data: Partial<Instance>, opts?: SaveOpts) => void | Promise<void>
   onDeleteInstance: (id: string) => void
   onAddInstance: (elementId: string) => void
+  onDuplicateInstance: (elementId: string, instanceId: string) => void
   onDeleteAllInstances: (elementId: string) => void
   onDeleteElement: (elementId: string) => void
+  onDuplicateElement: (elementId: string) => void
   api: ReturnType<typeof import('@/lib/api').useApi>
 }) {
   const props = element.properties || {}
@@ -1073,7 +1090,7 @@ function ModelElementEditor({ element, onUpdateElement, onRoomSetSaved, onUpdate
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-4">
-      <ElementHeader element={element} onUpdateElement={onUpdateElement} onDelete={onDeleteElement} />
+      <ElementHeader element={element} onUpdateElement={onUpdateElement} onDelete={onDeleteElement} onDuplicate={onDuplicateElement} />
       <ClickActionField value={element.clickEvent} api={api} MediaPicker={MediaPicker}
         onSave={(clickEvent) => onUpdateElement(element.id, { clickEvent }, { rethrow: true })} />
 
@@ -1087,6 +1104,7 @@ function ModelElementEditor({ element, onUpdateElement, onRoomSetSaved, onUpdate
           <InstanceEditor key={inst.id} instance={inst} item={element}
             onUpdate={(data, opts) => onUpdateInstance(inst.id, data, opts)}
             click={{ inherited: element.clickEvent, api }}
+            onDuplicate={() => onDuplicateInstance(element.id, inst.id)}
             onDelete={() => onDeleteInstance(inst.id)} />
         ))}
       </div>
@@ -2072,6 +2090,47 @@ export default function SceneEditorPage() {
     }
   }, [api])
 
+  const handleDuplicateInstance = useCallback(async (elementId: string, instanceId: string) => {
+    try {
+      const { instance } = await api.duplicateInstance(instanceId)
+      setScene(prev => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          presets: prev.presets.map(preset => ({
+            ...preset,
+            elements: preset.elements.map(el => {
+              if (el.id !== elementId) return el
+              return { ...el, instances: [...el.instances, instance] }
+            }),
+          })),
+        }
+      })
+    } catch (err: any) {
+      console.error('Failed to duplicate instance:', err)
+    }
+  }, [api])
+
+  const handleDuplicateElement = useCallback(async (elementId: string) => {
+    if (!activePreset) return
+    try {
+      const { element } = await api.duplicateElement(elementId, { mode: 'element' })
+      if (!element) return
+      setScene(prev => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          presets: prev.presets.map(preset => {
+            if (preset.id !== activePreset.id) return preset
+            return { ...preset, elements: [...preset.elements, { ...element, instances: element.instances || [] }] }
+          }),
+        }
+      })
+    } catch (err: any) {
+      console.error('Failed to duplicate element:', err)
+    }
+  }, [api, activePreset])
+
   // -----------------------------------------------------------------------
   // Widget: Add / Delete
   // -----------------------------------------------------------------------
@@ -2450,8 +2509,8 @@ export default function SceneEditorPage() {
 
               switch (el.type) {
                 case 'video': return <VideoElementEditor key={el.id} {...editorProps} sceneId={sceneId} screens={filteredElements} api={api} />
-                case 'image': return <ImageElementEditor key={el.id} {...editorProps} sceneId={sceneId} api={api} />
-                case 'model': return <ModelElementEditor key={el.id} {...editorProps} onRoomSetSaved={handleRoomSetSaved} api={api} />
+                case 'image': return <ImageElementEditor key={el.id} {...editorProps} onDuplicateInstance={handleDuplicateInstance} onDuplicateElement={handleDuplicateElement} sceneId={sceneId} api={api} />
+                case 'model': return <ModelElementEditor key={el.id} {...editorProps} onDuplicateInstance={handleDuplicateInstance} onDuplicateElement={handleDuplicateElement} onRoomSetSaved={handleRoomSetSaved} api={api} />
                 case 'sound': return <SoundElementEditor key={el.id} {...editorProps} />
                 case 'ad_space': return <AdSpaceElementEditor key={el.id} {...editorProps} sceneId={sceneId} api={api} />
                 case 'claim_point': return <KioskElementEditor key={el.id} {...editorProps} sceneId={sceneId} api={api} />

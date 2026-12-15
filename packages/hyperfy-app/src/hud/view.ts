@@ -32,11 +32,13 @@ export interface HudActions {
   save(): void
   revert(): void
   done(): void
+  duplicateSelected(): void
   typeAxis(axis: Axis): void
   /** An on-screen key of the exact-value panel, as the keyboard key `prop` with text `char`. */
   typeKey(prop: string, char: string): void
   openPanel(panel: Exclude<Panel, null>): void
   toggleEnabled(elementId: string, enabled: boolean): void
+  duplicateElement(elementId: string): void
   /** Ask to remove every copy of an object (null cancels the question). */
   askClear(elementId: string | null): void
   clearCopies(elementId: string): void
@@ -278,6 +280,7 @@ export class HudView {
         ...MODES.map(([m, text]) => this.button(text, () => a.setMode(m), b.mode === m)),
         this.button(`Lock: ${b.lockLabel}`, () => a.cycleLock(), b.lock !== 'free'),
         this.button('Snap', () => a.toggleSnap(), b.snap),
+        ...(b.canDuplicate ? [this.button('Duplicate', () => a.duplicateSelected())] : []),
         this.button(b.saving ? 'Saving…' : 'Save', () => a.save(), b.dirty),
         this.button('Revert', () => a.revert()),
         this.button('Done', () => a.done()),
@@ -325,6 +328,9 @@ export class HudView {
                 () => a.toggleEnabled(i.elementId, !i.enabled),
                 i.enabled,
               ),
+              ...((i.kind === 'model' || i.kind === 'image') && !i.clearPrompt
+                ? [this.button('Copy', () => a.duplicateElement(i.elementId))]
+                : []),
               ...(i.copies > 0 && !i.clearPrompt ? [this.button('Clear', () => a.askClear(i.elementId))] : []),
             ]),
             ...(i.clearPrompt

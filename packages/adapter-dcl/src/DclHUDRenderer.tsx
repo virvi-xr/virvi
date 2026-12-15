@@ -11,7 +11,7 @@
 import { type HUDWidget, HUD_SELECTOR_BUTTONS, parseDatetime, sliderValue, TYPE_LABEL, widgetValueLabel, WIDGET_TEXT_MAX } from './widgets.js'
 import ReactEcs, { ReactEcsRenderer, UiEntity, Label, Input } from '@dcl/sdk/react-ecs'
 import { copyName, nextSwitchText, presetLabel, PRESET_NAME_MAX, type HUDNextSwitch, type HUDPreset } from './presets.js'
-import { clearCopiesPrompt, type HUDLayoutItem } from './layout.js'
+import { clearCopiesPrompt, DUPLICABLE_TYPES, type HUDLayoutItem } from './layout.js'
 import { CLICK_KIND_LABELS, CLICKABLE_TYPES, clickDraftOf, clickFromDraft, clickLabel, type ClickDraft } from './clicks.js'
 import { FRAMEABLE, FRAME_CHOICES, frameDraftOf, frameFromDraft, frameLabel, stepThickness, withDraftStyle } from './frames.js'
 import { FRAME_STYLE_HINTS, FRAME_SWATCHES, frameColorRgb, type FrameSettings, DCL_STREAM_CHOICE, isDclStream } from '@virvixr/shared'
@@ -1047,15 +1047,21 @@ function SceneLayoutPanel() {
                   <Button label={el.enabled ? 'Hide' : 'Show'} color={el.enabled ? undefined : C.accent}
                     onPress={() => onSceneAction?.('layout_toggle', { elementId: el.id, enabled: !el.enabled })}
                     width={ROW_BUTTON.toggle} height={24} fontSize={10} />
-                  <UiEntity uiTransform={{ width: 4 }} />
+                  {DUPLICABLE_TYPES.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
+                  {DUPLICABLE_TYPES.has(el.type) && (
+                    <Button label="Copy"
+                      onPress={() => { state.confirmDelete = null; state.confirmClear = null; onSceneAction?.('layout_duplicate', { elementId: el.id }) }}
+                      width={ROW_BUTTON.copy} height={24} fontSize={10} />
+                  )}
+                  <UiEntity uiTransform={{ width: 3 }} />
                   <Button label="Delete" color={C.danger} onPress={() => { state.confirmClear = null; state.confirmDelete = el.id }}
                     width={ROW_BUTTON.delete} height={24} fontSize={10} />
-                  {el.copies > 0 && <UiEntity uiTransform={{ width: 4 }} />}
+                  {el.copies > 0 && <UiEntity uiTransform={{ width: 3 }} />}
                   {el.copies > 0 && (
                     <Button label="Clear" onPress={() => { state.confirmDelete = null; state.confirmClear = el.id }}
                       width={ROW_BUTTON.clear} height={24} fontSize={10} />
                   )}
-                  {CLICKABLE_TYPES.has(el.type) && <UiEntity uiTransform={{ width: 4 }} />}
+                  {CLICKABLE_TYPES.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
                   {CLICKABLE_TYPES.has(el.type) && (
                     <Button label="Click" color={state.clicking?.elementId === el.id ? C.accent : undefined}
                       onPress={() => {
@@ -1067,7 +1073,7 @@ function SceneLayoutPanel() {
                       }}
                       width={ROW_BUTTON.click} height={24} fontSize={10} />
                   )}
-                  {FRAMEABLE.has(el.type) && <UiEntity uiTransform={{ width: 4 }} />}
+                  {FRAMEABLE.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
                   {FRAMEABLE.has(el.type) && (
                     <Button label="Frame" color={state.framing?.elementId === el.id ? C.accent : undefined}
                       onPress={() => {
@@ -1080,7 +1086,7 @@ function SceneLayoutPanel() {
                       }}
                       width={ROW_BUTTON.frame} height={24} fontSize={10} />
                   )}
-                  {state.hudMode === 'remote' && <UiEntity uiTransform={{ width: 4 }} />}
+                  {state.hudMode === 'remote' && <UiEntity uiTransform={{ width: 3 }} />}
                   {state.hudMode === 'remote' && (
                     <Button label="Pos" color={state.remoteEditing?.elementId === el.id ? C.accent : undefined}
                       onPress={() => {
@@ -1188,13 +1194,14 @@ function RemoteTransformEditor() {
 }
 
 /** Layout row button widths: they and the name share the row (310 px inside the panel, 10 kept spare). */
-const ROW_BUTTON = { toggle: 44, delete: 48, clear: 44, click: 38, frame: 42 }
+const ROW_BUTTON = { toggle: 36, copy: 36, delete: 42, clear: 38, click: 34, frame: 38 }
 const ROW_INNER = 300
 
 /** The name's share of an editor's row: what the widest set of buttons this type can show leaves. */
 function rowNameWidth(type: string): number {
-  const gap = 4
+  const gap = 3
   let used = ROW_BUTTON.toggle + gap + ROW_BUTTON.delete + gap + ROW_BUTTON.clear
+  if (DUPLICABLE_TYPES.has(type)) used += gap + ROW_BUTTON.copy
   if (CLICKABLE_TYPES.has(type)) used += gap + ROW_BUTTON.click
   if (FRAMEABLE.has(type)) used += gap + ROW_BUTTON.frame
   return ROW_INNER - used

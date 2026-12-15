@@ -563,8 +563,10 @@ const CASES: Case[] = [
   // A's own image with B's giveaway id becoming a kiosk (no properties sent): refused, so B's giveaway's items never go out
   { route: 'PUT /api/elements/:elementId', url: (f) => `/api/elements/${f.aImage.id}`, body: () => ({ type: 'claim_point' }) },
   { route: 'DELETE /api/elements/:elementId', url: (f) => `/api/elements/${f.element.id}` },
+  { route: 'POST /api/elements/:elementId/duplicate', url: (f) => `/api/elements/${f.element.id}/duplicate`, body: () => ({}) },
   { route: 'POST /api/elements/:elementId/live', url: (f) => `/api/elements/${f.element.id}/live`, body: () => ({ enabled: true }) },
   { route: 'POST /api/elements/:elementId/instances', url: (f) => `/api/elements/${f.element.id}/instances`, body: () => ({ position: { x: 0, y: 0, z: 0 } }) },
+  { route: 'POST /api/instances/:instanceId/duplicate', url: (f) => `/api/instances/${f.instance.id}/duplicate`, body: () => ({}) },
   { route: 'PUT /api/instances/:instanceId', url: (f) => `/api/instances/${f.instance.id}`, body: () => ({ enabled: false }) },
   { route: 'DELETE /api/instances/:instanceId', url: (f) => `/api/instances/${f.instance.id}` },
   { route: 'DELETE /api/elements/:elementId/instances', url: (f) => `/api/elements/${f.element.id}/instances` },

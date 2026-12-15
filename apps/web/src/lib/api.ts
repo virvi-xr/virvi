@@ -959,12 +959,32 @@ function useRealApi() {
       apiFetch<{ elements: any[] }>(`/api/presets/${presetId}/elements/batch`, { method: 'POST', userAction: true, body: JSON.stringify({ elements }) }),
     updateElement: (id: string, data: Record<string, any>) =>
       apiFetch<{ element: any }>(`/api/elements/${id}`, { method: 'PUT', userAction: true, body: JSON.stringify(data) }),
+    duplicateElement: (id: string, opts?: { mode?: 'element' | 'instance'; offset?: { x?: number; y?: number; z?: number } }) =>
+      apiFetch<{ element?: any; instance?: any }>(`/api/elements/${id}/duplicate`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(opts ?? {}),
+      }),
     deleteElement: (id: string) =>
       apiFetch(`/api/elements/${id}`, { method: 'DELETE' }),
 
     // Instances
     createInstance: (elementId: string, data: Record<string, any>) =>
       apiFetch<{ instance: any }>(`/api/elements/${elementId}/instances`, { method: 'POST', userAction: true, body: JSON.stringify(data) }),
+    duplicateInstance: (
+      id: string,
+      data?: {
+        position?: { x: number; y: number; z: number }
+        rotation?: { x: number; y: number; z: number }
+        scale?: { x: number; y: number; z: number }
+        offset?: { x?: number; y?: number; z?: number }
+      },
+    ) =>
+      apiFetch<{ instance: any }>(`/api/instances/${id}/duplicate`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data ?? {}),
+      }),
     updateInstance: (id: string, data: Record<string, any>) =>
       apiFetch<{ instance: any }>(`/api/instances/${id}`, { method: 'PUT', userAction: true, body: JSON.stringify(data) }),
     deleteInstance: (id: string) =>

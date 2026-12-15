@@ -1,6 +1,6 @@
 import type { SerializedScene } from '@virvixr/shared'
 import { TransformSession } from '@virvixr/core/transform/session'
-import { EditController, type HudAlert } from '../edit/controller.js'
+import { EditController, instanceIdOf, type HudAlert } from '../edit/controller.js'
 import { Gizmo, type GizmoNode } from '../edit/gizmo.js'
 import { pointerRay } from '../edit/rays.js'
 import { Pairing, type PairingState, type PassRenewer } from '../pairing.js'
@@ -36,6 +36,7 @@ import {
   inFrontOf,
   initialUi,
   clearedAlert,
+  duplicatedAlert,
   alertClickSaved,
   clickDraftOf,
   clickDraftWithLink,
@@ -160,6 +161,7 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
         save: () => void controller.save(),
         revert: () => controller.revert(),
         done: () => controller.done(),
+        duplicateSelected: () => void duplicateSelected(),
         typeAxis: (axis) =>
           controller.state.values && setUi({ typing: { target: axis, text: '' } }),
         typeKey: (prop, char) => void typeInto(prop, char),
@@ -173,6 +175,7 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
           }
         },
         toggleEnabled: (id, on) => void request(api.setEnabled(id, on)),
+        duplicateElement: (id) => void duplicateElement(id),
         askClear: (id) => setUi({ clearing: id }),
         clearCopies: (id) => void clearCopies(id),
         openClick: (id) => openClick(id),
@@ -448,6 +451,39 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
     const r = await api.deleteInstances(elementId)
     if (r.ok) pushAlert(clearedAlert(item?.name ?? '', r.value.deleted))
     else pushAlert(failureAlert(r.reason))
+  }
+
+  /** Duplicates the currently selected model or image instance (+1m X offset on the server). */
+  async function duplicateSelected(): Promise<void> {
+    const key = controller.state.selectedKey
+    const item = key ? hooks.items().get(key) : undefined
+    if (!key || !item || (item.kind !== 'model' && item.kind !== 'image')) return
+    const t = session.draft ?? item.transform
+    const r = await api.duplicateInstance(instanceIdOf(key), {
+      position: t.position,
+      rotation: t.rotation,
+      scale: t.scale,
+    })
+    if (r.ok) pushAlert(duplicatedAlert(item.name))
+    else pushAlert(r.message ? { kind: 'error', text: r.message } : failureAlert(r.reason))
+  }
+
+  /** Adds a duplicated copy to a model or image element right in front of the player. */
+  async function duplicateElement(elementId: string): Promise<void> {
+    const item = hudModel({ pairing: link, edit: controller.state, plan, scene, alerts: [], ui }).layout.items.find((i) => i.elementId === elementId)
+    if (item && item.kind !== 'model' && item.kind !== 'image') return
+    const me = world.getPlayer()
+    const where = me && control ? inFrontOf(control.camera, me.position.y, rootInverse()) : null
+    const position = where
+      ? {
+          x: where.position.x,
+          y: item?.kind === 'image' ? Math.round((where.position.y + 1.2) * 100) / 100 : where.position.y,
+          z: where.position.z,
+        }
+      : undefined
+    const r = await api.duplicateElement(elementId, position ? { mode: 'instance', position } : { mode: 'instance' })
+    if (r.ok) pushAlert(duplicatedAlert(item?.name ?? ''))
+    else pushAlert(r.message ? { kind: 'error', text: r.message } : failureAlert(r.reason))
   }
 
   /** The element in the current snapshot, by id. */

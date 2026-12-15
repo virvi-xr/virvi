@@ -18,11 +18,12 @@ export interface DclEditModeState {
   mode: TransformMode
   lock: MoveLock
   selectedName: string | null
+  canDuplicate: boolean
   dirty: boolean
   message: string | null
   /** Unsaved changes block the request (select another item, Done): the HUD asks Save or Revert. */
   prompt: boolean
-  /** A Save is waiting for the server: Save / Revert are off and the item can't be dragged. */
+  /** A Save or Duplicate is waiting for the server: actions are disabled and the item can't be dragged. */
   saving: boolean
   /** The selected item's draft value for the current mode (position, rotation in degrees, or scale), for exact input. */
   values: Vec3 | null
@@ -74,6 +75,7 @@ export class DclEditMode implements EditHost {
   private exitAfterPrompt = false
   /** The sk of a Save waiting for the server's ack, or null. */
   private savingSk: string | null = null
+  private duplicating = false
   /** The server refused a draft as forbidden: stop sending them (Save will report the same). */
   private draftsForbidden = false
   private lastDirty = false
@@ -107,10 +109,11 @@ export class DclEditMode implements EditHost {
       mode: this.session.mode,
       lock: this.session.lock,
       selectedName: sel ? sel.name || sel.element : null,
+      canDuplicate: Boolean(sel && (sel.element === 'model' || sel.element === 'image')),
       dirty: this.session.dirty,
       message: this.message,
       prompt: this.prompt,
-      saving: this.savingSk !== null,
+      saving: this.savingSk !== null || this.duplicating,
       values: sel ? modeValues(this.session.mode, this.session.draft) : null,
     }
   }
@@ -141,6 +144,7 @@ export class DclEditMode implements EditHost {
     this.selectedEntity = null
     this.pending = null
     this.prompt = false
+    this.duplicating = false
     this.message = null
     this.gizmo.clear()
     this.outline.clear()
@@ -233,6 +237,42 @@ export class DclEditMode implements EditHost {
     this.releaseHold()
     this.message = null
     this.answerPrompt()
+  }
+
+  /** Duplicates the selected model or image instance (+1m X offset on the server). */
+  duplicate(): void {
+    if (this.savingSk !== null || this.duplicating) return
+    this.scan()
+    const sel = this.session.selected
+    if (!sel || (sel.element !== 'model' && sel.element !== 'image')) return
+    const t = this.session.draft ?? sel.transform
+    const label = sel.name || sel.element
+    this.duplicating = true
+    this.message = 'Duplicating…'
+    this.changed()
+    this.virvi.httpClient
+      .duplicateInstance(sel.sk, {
+        position: t.position,
+        rotation: t.rotation,
+        scale: t.scale,
+      })
+      .then(
+        () => {
+          this.duplicating = false
+          if (!this._active) return
+          this.message = `Duplicated ${label}`
+          this.scan()
+          this.changed()
+        },
+        (err: unknown) => {
+          this.duplicating = false
+          if (!this._active) return
+          const text = err instanceof Error ? err.message : String(err)
+          if (/"error"\s*:\s*"outside_area"/.test(text)) this.message = OUTSIDE_AREA
+          else this.message = 'Duplicate failed — try again'
+          this.changed()
+        },
+      )
   }
 
   // ── EditHost (called by the frame system) ─────────────────────────────

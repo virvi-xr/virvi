@@ -178,8 +178,30 @@ describe('HudView layout panel: clearing copies (LIV-12)', () => {
   it('shows the copy count and a Clear button that asks first', () => {
     const t = setup({})
     expect(t.all).toContain('×2')
+    t.press('Copy')
     t.press('Clear')
-    expect(t.calls).toEqual([['askClear', 'm1']])
+    expect(t.calls).toEqual([['duplicateElement', 'm1'], ['askClear', 'm1']])
+  })
+
+  it('shows Duplicate on the edit bar when a model or image is selected', () => {
+    const h = host()
+    const calls: unknown[][] = []
+    const act = new Proxy({}, { get: (_t, name) => (...args: unknown[]) => void calls.push([name, ...args]) }) as HudActions
+    const modelScene = {
+      videos: [],
+      images: [],
+      models: [{ sk: 'm1', name: 'Tree', modelSrc: 'https://cdn/tree.glb', instances: [{ sk: 'i1', position: { x: 1, y: 0, z: 0 } }] }],
+      sounds: [],
+    }
+    new HudView(h, act).render(hudModel({
+      ...vmState(),
+      plan: planScene(modelScene as never),
+      scene: modelScene as never,
+      ui: { editing: true },
+    }))
+    const press = (label: string) => h.created.find((n) => n.onPointerDown && texts(n).length === 1 && texts(n)[0] === label)!.onPointerDown()
+    press('Duplicate')
+    expect(calls).toEqual([['duplicateSelected']])
   })
 
   it('while confirming: the prompt, then Remove or Cancel', () => {

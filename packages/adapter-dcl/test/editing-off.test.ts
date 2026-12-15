@@ -168,7 +168,7 @@ describe('preview pass limits', () => {
   })
 
   it('keeps the actions a preview pass may use (scene, layout edits, library, streams, showings, Open Mic)', () => {
-    for (const a of ['open_analytics', 'retry', 'layout_refresh', 'layout_toggle', 'layout_delete', 'layout_clear', 'layout_click', 'layout_frame', 'media_refresh', 'media_place', 'streams_refresh', 'streams_choose', 'streams_live', 'showings_open', 'showings_control', 'widget_set', 'open_mic_refresh', 'open_mic_go_live', 'edit_enter', 'edit_save', 'dcl_stream_open', 'media_upload_back']) {
+    for (const a of ['open_analytics', 'retry', 'layout_refresh', 'layout_toggle', 'layout_duplicate', 'layout_delete', 'layout_clear', 'layout_click', 'layout_frame', 'media_refresh', 'media_place', 'streams_refresh', 'streams_choose', 'streams_live', 'showings_open', 'showings_control', 'widget_set', 'open_mic_refresh', 'open_mic_go_live', 'edit_enter', 'edit_save', 'edit_duplicate', 'dcl_stream_open', 'media_upload_back']) {
       expect(previewRefused(a), a).toBe(false)
     }
   })
