@@ -555,6 +555,7 @@ const CASES: Case[] = [
   { route: 'DELETE /api/rules/:ruleId', url: (f) => `/api/rules/${f.bRule.id}` },
   { route: 'POST /api/presets/:presetId/activate', url: (f) => `/api/presets/${f.preset.id}/activate` },
   { route: 'POST /api/presets/:presetId/elements', url: (f) => `/api/presets/${f.preset.id}/elements`, body: () => ({ type: 'image', name: 'pwned' }) },
+  { route: 'POST /api/presets/:presetId/elements/batch', url: (f) => `/api/presets/${f.preset.id}/elements/batch`, body: () => ({ elements: [{ type: 'model', name: 'pwned' }] }) },
   { route: 'PUT /api/elements/:elementId', url: (f) => `/api/elements/${f.element.id}`, body: () => ({ name: 'pwned' }) },
   // A's own giveaway kiosk (new, or saved) picking B's giveaway: refused, and B's giveaway isn't linked to A's scene
   { route: 'POST /api/presets/:presetId/elements', url: (f) => `/api/presets/${f.aPreset.id}/elements`, body: (f) => ({ type: 'claim_point', name: 'pwned', properties: { giveawayId: f.giveaway.id } }) },
@@ -581,6 +582,8 @@ const CASES: Case[] = [
   { route: 'GET /api/scenes/:sceneId/library', url: (f) => `/api/scenes/${f.scene.id}/library` },
   { route: 'POST /api/scenes/:sceneId/library', url: (f) => `/api/scenes/${f.scene.id}/library`, body: (f) => ({ mediaAssetId: f.media.id }) },
   { route: 'POST /api/scenes/:sceneId/library', url: (f) => `/api/scenes/${f.aScene.id}/library`, body: (f) => ({ mediaAssetId: f.media.id }) },
+  { route: 'POST /api/scenes/:sceneId/library/batch', url: (f) => `/api/scenes/${f.scene.id}/library/batch`, body: (f) => ({ assetItemIds: [f.asset.id] }) },
+  { route: 'POST /api/scenes/:sceneId/library/batch', url: (f) => `/api/scenes/${f.aScene.id}/library/batch`, body: (f) => ({ assetItemIds: [f.asset.id] }) },
   { route: 'DELETE /api/scenes/:sceneId/library/:id', url: (f) => `/api/scenes/${f.scene.id}/library/${f.libraryItem.id}` },
   { route: 'PATCH /api/scenes/:sceneId/library/:id', url: (f) => `/api/scenes/${f.scene.id}/library/${f.libraryItem.id}`, body: () => ({ name: 'renamed' }) },
   { route: 'POST /api/scenes/:sceneId/library/upload', url: (f) => `/api/scenes/${f.scene.id}/library/upload`, body: () => ({ filename: 'x.png', contentType: 'image/png', data: 'iVBORw0KGgo=' }) },
@@ -764,7 +767,9 @@ const CASES: Case[] = [
   // uploads, assets, media, hooks
   { route: 'POST /api/upload-tokens', url: () => '/api/upload-tokens', body: (f) => ({ sceneId: f.scene.id }) },
   { route: 'GET /api/assets/:id', url: (f) => `/api/assets/${f.asset.id}` },
+  { route: 'GET /api/assets/:id/file', url: (f) => `/api/assets/${f.asset.id}/file` },
   { route: 'PUT /api/assets/:id', url: (f) => `/api/assets/${f.asset.id}`, body: () => ({ isPublic: true }) },
+  { route: 'PUT /api/assets/:id/thumbnail', url: (f) => `/api/assets/${f.asset.id}/thumbnail`, body: () => ({ remove: true }) },
   { route: 'DELETE /api/assets/:id', url: (f) => `/api/assets/${f.asset.id}` },
   { route: 'POST /api/assets/:id/share', url: (f) => `/api/assets/${f.asset.id}/share`, body: () => ({ license: 'cc0-1.0', rightsConfirmed: true }) },
   { route: 'POST /api/assets/:id/unshare', url: (f) => `/api/assets/${f.asset.id}/unshare` },

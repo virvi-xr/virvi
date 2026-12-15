@@ -1,9 +1,11 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { shareLicense } from '@virvixr/shared'
-import { useApi } from '@/lib/api'
+import { fileToBase64, useApi } from '@/lib/api'
+import { renderGlbPreviewFromArrayBuffer } from '@/lib/glb-thumbnail'
+import { uploadWithRateLimitRetry } from '@/lib/upload-queue'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
 import { assetBudgetBadge, evaluateAssetBudgets } from '@/lib/asset-budgets'
@@ -66,6 +68,9 @@ export function AssetDetail({
   const [buying, setBuying] = useState(false)
   const [purchasedBanner, setPurchasedBanner] = useState(false)
   const [viewMode, setViewMode] = useState<'thumbnail' | '3d'>('thumbnail')
+  const [updatingPreview, setUpdatingPreview] = useState(false)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const previewInputRef = useRef<HTMLInputElement>(null)
 
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
@@ -154,6 +159,52 @@ export function AssetDetail({
       navigator.clipboard.writeText(asset.cdnUrl).catch(() => {})
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
+    }
+  }
+
+  const handleAutoGeneratePreview = async () => {
+    if (!asset) return
+    setUpdatingPreview(true)
+    setPreviewError(null)
+    try {
+      const buffer = await api.fetchAssetFileBuffer(asset.id)
+      const rendered = await renderGlbPreviewFromArrayBuffer(buffer)
+      if (!rendered) throw new Error('Could not render 3D preview in this browser.')
+      const { asset: updated } = await uploadWithRateLimitRetry(() =>
+        api.updateAssetThumbnail(asset.id, {
+          thumbnailData: rendered.thumbnailData,
+          thumbnailContentType: rendered.thumbnailContentType,
+        }),
+      )
+      setAsset((prev: any) => (prev ? { ...prev, ...updated } : updated))
+      setViewMode('thumbnail')
+    } catch (err: any) {
+      setPreviewError(err?.message || 'Failed to generate preview.')
+    } finally {
+      setUpdatingPreview(false)
+    }
+  }
+
+  const handleUploadCustomPreview = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !asset) return
+    setUpdatingPreview(true)
+    setPreviewError(null)
+    try {
+      const thumbnailData = await fileToBase64(file)
+      const { asset: updated } = await uploadWithRateLimitRetry(() =>
+        api.updateAssetThumbnail(asset.id, {
+          thumbnailData,
+          thumbnailContentType: file.type || 'image/png',
+        }),
+      )
+      setAsset((prev: any) => (prev ? { ...prev, ...updated } : updated))
+      setViewMode('thumbnail')
+    } catch (err: any) {
+      setPreviewError(err?.message || 'Failed to upload preview image.')
+    } finally {
+      setUpdatingPreview(false)
+      if (previewInputRef.current) previewInputRef.current.value = ''
     }
   }
 
@@ -289,6 +340,38 @@ export function AssetDetail({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {canManage(asset) && !asset.pack && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-2">
+                {isPreviewableModelUrl(asset.cdnUrl) && (
+                  <button
+                    type="button"
+                    onClick={handleAutoGeneratePreview}
+                    disabled={updatingPreview}
+                    className="flex-1 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {updatingPreview ? 'Rendering...' : asset.thumbnailUrl ? 'Regenerate Preview' : 'Generate 3D Preview'}
+                  </button>
+                )}
+                <label
+                  className={`cursor-pointer rounded-md border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-600 hover:text-white ${
+                    updatingPreview ? 'pointer-events-none opacity-50' : ''
+                  }`}
+                >
+                  Upload Image
+                  <input
+                    ref={previewInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={handleUploadCustomPreview}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              {previewError && <p className="text-xs text-red-400" role="alert">{previewError}</p>}
             </div>
           )}
         </div>

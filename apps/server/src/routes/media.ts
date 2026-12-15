@@ -5,6 +5,7 @@ import { beats, mediaAssets } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
+import { config } from '../config.js'
 import { createStorage } from '../storage/index.js'
 import { storeMedia, StoreMediaError, USE_ASSET_LIBRARY } from '../media/store.js'
 import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
@@ -208,7 +209,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
   // For simplicity in MVP, accept base64-encoded file in JSON body
   app.post<{ Body: { filename?: unknown; contentType?: unknown; data?: unknown; metadata?: unknown } }>(
     '/api/media/upload',
-    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { config: { rateLimit: { max: config.uploadRateLimitMax, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { filename, contentType, data, metadata } = request.body ?? {}
       if (typeof filename !== 'string' || !filename || typeof contentType !== 'string' || !contentType || typeof data !== 'string' || !data) {

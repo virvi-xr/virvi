@@ -250,7 +250,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(fastifyCors, {
     origin: true,
     credentials: false,
-    exposedHeaders: [REQUEST_ID_HEADER], // the web app joins its error reports to the server's by it
+    exposedHeaders: [REQUEST_ID_HEADER, 'Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'], // the web app joins its error reports & upload queue backoff to the server's headers
   })
 
   // Global HTTP security headers (CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy)
@@ -287,6 +287,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       // Per signed-in account, else per address (venue Wi-Fi puts every visitor on one address); a route's own limit
       // that names no key stays per address (globalRateKey)
       keyGenerator: (request) => globalRateKey(app, request),
+      errorResponseBuilder: (_request, context) => ({
+        statusCode: context.statusCode,
+        error: 'Too Many Requests',
+        message: `Rate limit exceeded, retry in ${context.after}`,
+        retryAfter: Math.max(1, Math.ceil(context.ttl / 1000)),
+      }),
     })
   }
 

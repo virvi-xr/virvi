@@ -1,15 +1,20 @@
 import sharp from 'sharp'
 import { createStorage } from '../storage/index.js'
+import { IMAGE_MAX_BYTES } from '../storage/upload-policy.js'
 
 /**
- * Generate a thumbnail for an uploaded asset.
+ * Generate a thumbnail for an uploaded image (or client-rendered 3D model preview).
  *
- * - For image files (png, jpg, webp, etc.) we resize to 256x256 cover crop.
- * - For GLB/GLTF 3D models server-side rendering would require headless GL
- *   (e.g. puppeteer + three.js). This is left as a future enhancement;
- *   callers receive `null` for non-image content types.
+ * - For raster image files (png, jpg, webp, gif) we resize to 512x512 cover crop WebP.
+ * - For non-image content types (e.g., raw GLB bytes without a preview image) callers receive `null`.
  */
 const MAX_THUMBNAIL_INPUT_PIXELS = 40_000_000
+const ALLOWED_THUMBNAIL_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+export function isValidThumbnailImage(contentType: string, sizeBytes: number): boolean {
+  const mime = (contentType || '').split(';')[0].trim().toLowerCase()
+  return ALLOWED_THUMBNAIL_TYPES.has(mime) && sizeBytes > 0 && sizeBytes <= IMAGE_MAX_BYTES
+}
 
 export async function generateThumbnail(
   data: Buffer,
@@ -17,10 +22,7 @@ export async function generateThumbnail(
   assetId: string,
 ): Promise<string | null> {
   // Only generate thumbnails for raster image content types (skip SVG to avoid XML/librsvg decoding hazards)
-  const mime = contentType.split(';')[0].trim().toLowerCase()
-  if (!mime.startsWith('image/') || mime === 'image/svg+xml') {
-    // TODO: For model/gltf-binary and model/gltf+json, consider a WebGL-based
-    // thumbnail renderer (e.g. headless Chromium + three.js snapshot).
+  if (!isValidThumbnailImage(contentType, data.length)) {
     return null
   }
 
@@ -28,8 +30,8 @@ export async function generateThumbnail(
 
   const thumbnail = await sharp(data, { failOn: 'error', limitInputPixels: MAX_THUMBNAIL_INPUT_PIXELS })
     .rotate()
-    .resize(256, 256, { fit: 'cover' })
-    .webp({ quality: 80 })
+    .resize(512, 512, { fit: 'cover' })
+    .webp({ quality: 84 })
     .toBuffer()
 
   const key = `thumbnails/${assetId}.webp`

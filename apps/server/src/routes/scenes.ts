@@ -832,6 +832,145 @@ export default async function sceneRoutes(app: FastifyInstance) {
     },
   )
 
+  // ── POST /api/presets/:presetId/elements/batch — create multiple elements + instances ──
+
+  app.post<{
+    Params: { presetId: string }
+    Body: { elements?: Array<Partial<CreateElementBody> & { instances?: CreateInstanceBody[] }> }
+  }>(
+    '/api/presets/:presetId/elements/batch',
+    async (request, reply) => {
+      const { presetId } = request.params
+      if (!UUID_RE.test(presetId)) return reply.status(404).send({ error: 'Preset not found' })
+      const items = request.body?.elements
+      if (!Array.isArray(items) || items.length === 0) {
+        return reply.status(400).send({ error: 'elements must be a non-empty array' })
+      }
+      if (items.length > 200) {
+        return reply.status(400).send({ error: 'Cannot add more than 200 elements at once' })
+      }
+
+      const preset = await db.query.scenePresets.findFirst({
+        where: eq(scenePresets.id, presetId),
+        with: { scene: true },
+      })
+      if (!preset) return reply.status(404).send({ error: 'Preset not found' })
+      const access = await accessFor(request, preset.sceneId)
+      if (!hasScope(access, 'scene.edit')) {
+        return reply.status(403).send({ error: 'Forbidden' })
+      }
+
+      for (const item of items) {
+        if (!item || typeof item !== 'object') {
+          return reply.status(400).send({ error: 'Each element must be an object' })
+        }
+        if (!tidyClick(item, reply)) return reply
+        if (!tidyCode(item, reply)) return reply
+        if (!item.type || !item.name || typeof item.type !== 'string' || typeof item.name !== 'string') {
+          return reply.status(400).send({ error: 'Each element requires type and name' })
+        }
+        if (!VALID_ELEMENT_TYPES.has(item.type)) {
+          return reply.status(400).send({ error: 'Invalid element type' })
+        }
+        if (item.type === 'claim_point') {
+          return reply.status(400).send({ error: 'claim_point elements cannot be created in batch' })
+        }
+        if (!tidyFrame(item.type, null, item, reply)) return reply
+        if (!tidyStereoMode(item.type, null, item, reply)) return reply
+      }
+
+      const created: Array<typeof sceneElements.$inferSelect & { instances: Array<typeof sceneElementInstances.$inferSelect>; roomSetId?: string | null }> = []
+
+      for (const item of items) {
+        let prepared: PreparedRoomSet | null = null
+        try {
+          if (item.type === 'model') {
+            prepared = await prepareRoomSetForPlacement((item.properties as { modelSrc?: unknown } | null)?.modelSrc, preset.sceneId, request.user.id)
+          }
+        } catch (err) {
+          if (err instanceof RoomSetError) return reply.status(err.status).send({ error: err.code })
+          throw err
+        }
+
+        const insertAll = async (tx: Pick<typeof db, 'insert'>, props: unknown) => {
+          const [element] = await tx
+            .insert(sceneElements)
+            .values({
+              presetId,
+              type: item.type!,
+              name: item.name!,
+              enabled: item.enabled ?? true,
+              customId: item.customId || null,
+              customRendering: item.customRendering ?? false,
+              clickEvent: item.clickEvent ?? null,
+              properties: props ?? null,
+            })
+            .returning()
+
+          const instList = Array.isArray(item.instances) ? item.instances : []
+          const insertedInstances: Array<typeof sceneElementInstances.$inferSelect> = []
+          for (const inst of instList) {
+            const [createdInst] = await tx
+              .insert(sceneElementInstances)
+              .values({
+                elementId: element.id,
+                enabled: inst.enabled ?? true,
+                customId: inst.customId || null,
+                customRendering: inst.customRendering ?? false,
+                position: inst.position ?? null,
+                rotation: inst.rotation ?? null,
+                scale: inst.scale ?? null,
+                clickEvent: inst.clickEvent ?? null,
+                parentInstanceId: inst.parentInstanceId || null,
+                withCollisions: inst.withCollisions ?? false,
+                properties: inst.properties ?? null,
+              })
+              .returning()
+            insertedInstances.push(createdInst)
+          }
+          return { element, instances: insertedInstances }
+        }
+
+        const rawProps =
+          item.properties && typeof item.properties === 'object' && !Array.isArray(item.properties)
+            ? (item.properties as Record<string, unknown>)
+            : {}
+        const normalizedProps =
+          item.type === 'ad_space'
+            ? { ...rawProps, shape: rawProps.shape || '16:9', formats: rawProps.formats || 'both' }
+            : item.properties
+
+        if (prepared) {
+          const room = prepared
+          const res = await commitRoomSet(room, async (tx) => {
+            const { element, instances } = await insertAll(tx, { ...rawProps, modelSrc: room.glbUrl })
+            const set = await insertRoomSet(room, { sceneElementId: element.id }, tx)
+            return { ...element, instances, roomSetId: set.id as string | null }
+          })
+          created.push(res)
+        } else {
+          const res = await db.transaction(async (tx) => {
+            const { element, instances } = await insertAll(tx, normalizedProps)
+            return item.type === 'model' ? { ...element, instances, roomSetId: null } : { ...element, instances }
+          })
+          created.push(res)
+        }
+      }
+
+      for (const element of created) {
+        await elementChanged({
+          sceneId: preset.sceneId,
+          presetId,
+          elementId: element.id,
+          elementType: element.type,
+          deleted: false,
+        }, { user: request.user, action: 'element.created', name: element.name })
+      }
+
+      return reply.status(201).send({ elements: created })
+    },
+  )
+
   // ── PUT /api/elements/:elementId — update element ────────────────────────
 
   app.put<{ Params: { elementId: string }; Body: Partial<CreateElementBody> }>(

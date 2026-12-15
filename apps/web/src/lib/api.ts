@@ -14,6 +14,7 @@ import { reporter } from './errors/reporter'
 import type { ErrorDetail, ErrorSettings, ErrorsOverview, ErrorThresholds } from './errors/admin'
 import { accountRequired, openSignUp, readTextRecovering, sendRecovering, type BlockedCtx } from './trial'
 import { backupPath } from './backup'
+import { parseRetryAfterHeader } from './upload-queue'
 import type {
   DclCreatorCollectionsResponse,
   DclHolderSnapshotDto,
@@ -666,7 +667,12 @@ function useRealApi() {
       dropDeadSession(res.status, err)
       return { res, err }
     }
-    const fail = (res: Response, err: any) => Object.assign(new Error(err.error || `API error ${res.status}`), { status: res.status, body: err })
+    const fail = (res: Response, err: any) =>
+      Object.assign(new Error(err.error || `API error ${res.status}`), {
+        status: res.status,
+        body: err,
+        retryAfter: parseRetryAfterHeader(res.headers.get('retry-after'), err?.retryAfter),
+      })
     let { res, err } = await send(token)
     if (!res.ok && user?.trial) {
       const blocked = accountRequired(fail(res, err))
@@ -949,6 +955,8 @@ function useRealApi() {
     // Elements
     createElement: (presetId: string, data: Record<string, any>) =>
       apiFetch<{ element: any }>(`/api/presets/${presetId}/elements`, { method: 'POST', userAction: true, body: JSON.stringify(data) }),
+    createElementsBatch: (presetId: string, elements: Array<Record<string, any>>) =>
+      apiFetch<{ elements: any[] }>(`/api/presets/${presetId}/elements/batch`, { method: 'POST', userAction: true, body: JSON.stringify({ elements }) }),
     updateElement: (id: string, data: Record<string, any>) =>
       apiFetch<{ element: any }>(`/api/elements/${id}`, { method: 'PUT', userAction: true, body: JSON.stringify(data) }),
     deleteElement: (id: string) =>
@@ -1974,6 +1982,13 @@ function useRealApi() {
     /** Links a model you uploaded, or a catalog model, into a scene's library (no storage used for catalog models). */
     addModelToSceneLibrary: (sceneId: string, assetItemId: string) =>
       apiFetch<{ id: string }>(`/api/scenes/${sceneId}/library`, { method: 'POST', body: JSON.stringify({ assetItemId }) }),
+    /** Batch-links multiple models from Library/Catalog into a scene's library in one request. */
+    addModelsToSceneLibrary: (sceneId: string, assetItemIds: string[]) =>
+      apiFetch<{ added: Array<{ assetItemId: string; id: string }> }>(`/api/scenes/${sceneId}/library/batch`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ assetItemIds }),
+      }),
     uploadAsset: (data: {
       name: string
       description?: string
@@ -1987,7 +2002,22 @@ function useRealApi() {
       materialCount?: number
       dimensions?: { width: number; height: number; depth: number }
       author?: string
+      thumbnailData?: string
+      thumbnailContentType?: string
     }) => apiFetch<{ asset: any }>('/api/assets', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
+    updateAssetThumbnail: (
+      id: string,
+      payload: { thumbnailData?: string; thumbnailContentType?: string; remove?: boolean },
+    ) =>
+      apiFetch<{ asset: any }>(`/api/assets/${encodeURIComponent(id)}/thumbnail`, {
+        method: 'PUT',
+        userAction: true,
+        body: JSON.stringify(payload),
+      }),
+    fetchAssetFileBuffer: async (id: string): Promise<ArrayBuffer> => {
+      const { blob } = await downloadBlob(`/api/assets/${encodeURIComponent(id)}/file`, `${id}.glb`)
+      return blob.arrayBuffer()
+    },
     // Sharing & Marketplace pricing (LIV-20 + LIV-21): public, license, and optional price change only here
     shareAsset: (id: string, data: { license: string; rightsConfirmed: boolean; credit?: string; priceCents?: number | null }) =>
       apiFetch<{ asset: any }>(`/api/assets/${id}/share`, { method: 'POST', userAction: true, body: JSON.stringify(data) }),

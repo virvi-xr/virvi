@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 
 /** Rejects empty, absolute, traversal, backslash, or control-char storage keys across local & S3/R2 providers. */
@@ -20,6 +20,7 @@ export interface UploadOptions {
 
 export interface StorageProvider {
   upload(key: string, data: Buffer, contentType: string, opts?: UploadOptions): Promise<string>
+  read(key: string): Promise<Buffer | null>
   delete(key: string): Promise<void>
   getPublicUrl(key: string): string
 }
@@ -97,6 +98,18 @@ export class LocalStorage implements StorageProvider {
     return this.getPublicUrl(key)
   }
 
+  async read(key: string): Promise<Buffer | null> {
+    const filePath = this.resolveKeyPath(key)
+    this.assertNoSymlinks(key)
+    if (!existsSync(filePath)) return null
+    const realBase = realpathSync(this.basePath)
+    const realFile = realpathSync(filePath)
+    if (realFile !== realBase && !realFile.startsWith(realBase + sep)) {
+      throw new Error('Storage file resolves outside base directory')
+    }
+    return readFileSync(filePath)
+  }
+
   async delete(key: string): Promise<void> {
     const filePath = this.resolveKeyPath(key)
     this.assertNoSymlinks(key)
@@ -148,6 +161,24 @@ class S3Storage implements StorageProvider {
       ...(opts.cacheControl ? { CacheControl: opts.cacheControl } : {}),
     }))
     return this.getPublicUrl(key)
+  }
+
+  async read(key: string): Promise<Buffer | null> {
+    assertSafeStorageKey(key)
+    const client = await this.getClient()
+    const { GetObjectCommand } = await import('@aws-sdk/client-s3')
+    try {
+      const res = await client.send(new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      }))
+      if (!res.Body) return null
+      const bytes = await res.Body.transformToByteArray()
+      return Buffer.from(bytes)
+    } catch (err: any) {
+      if (err?.name === 'NoSuchKey' || err?.$metadata?.httpStatusCode === 404) return null
+      throw err
+    }
   }
 
   async delete(key: string): Promise<void> {

@@ -1,7 +1,13 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { fileToBase64, isGlbAsset, mediaContentType, uploadErrorMessage, useApi } from '@/lib/api'
+import { renderGlbPreviewFromArrayBuffer, renderGlbPreviewFromFile } from '@/lib/glb-thumbnail'
+import { isModelFile } from '@/lib/libraries'
+import { uploadWithRateLimitRetry } from '@/lib/upload-queue'
+import { useUploadQueue } from '@/lib/use-upload-queue'
+import { UploadQueueBanner } from '@/components/UploadQueueBanner'
+import { AddModelsToSpaceBar } from '@/components/library/AddModelsToSpaceBar'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
 import { formatBytes, formatDuration } from '@/lib/format'
@@ -95,7 +101,6 @@ export function MyLibraryView({
   const [savedModels, setSavedModels] = useState<any[]>([])
   const [usage, setUsage] = useState<{ usedBytes: number; limitBytes: number | null } | null>(null)
   const [loading, setLoading] = useState(true)
-  const [uploading, setUploading] = useState(false)
   const [uploadStatus, setUploadStatus] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -104,6 +109,9 @@ export function MyLibraryView({
   const [showAiGenerate, setShowAiGenerate] = useState(false)
   const [editingImage, setEditingImage] = useState<any | null>(null)
   const [editingVideo, setEditingVideo] = useState<any | null>(null)
+  const [selectedModelIds, setSelectedModelIds] = useState<Set<string>>(() => new Set())
+  const [previewProgress, setPreviewProgress] = useState<{ done: number; total: number } | null>(null)
+  const cancelPreviewsRef = useRef(false)
   const [view, chooseView] = useStoredView(VIEW_KEY, ['grid', 'list'], 'grid')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -112,6 +120,50 @@ export function MyLibraryView({
       .then((d) => setUsage({ usedBytes: Number(d.usage?.storageBytes ?? 0), limitBytes: d.limits?.storageBytes ?? null }))
       .catch(() => {})
   }
+
+  const uploadQueue = useUploadQueue<{ kind: 'media' | 'model'; asset: any }>({
+    uploader: async (file) => {
+      if (isModelFile(file)) {
+        const [base64, rendered] = await Promise.all([
+          fileToBase64(file),
+          renderGlbPreviewFromFile(file),
+        ])
+        const { asset } = await api.uploadAsset({
+          name: modelNameFromFile(file.name),
+          fileData: base64,
+          contentType: 'model/gltf-binary',
+          filename: file.name,
+          triangleCount: rendered?.triangleCount,
+          textureCount: rendered?.textureCount,
+          materialCount: rendered?.materialCount,
+          dimensions: rendered?.dimensions,
+          thumbnailData: rendered?.thumbnailData,
+          thumbnailContentType: rendered?.thumbnailContentType,
+        })
+        return { kind: 'model', asset }
+      }
+      const base64 = await fileToBase64(file)
+      const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
+      return { kind: 'media', asset }
+    },
+    onItemUploaded: (_item, result) => {
+      if (result.kind === 'model') {
+        setMyModels((prev) => [result.asset, ...prev])
+      } else {
+        setMedia((prev) => [result.asset, ...prev])
+      }
+    },
+  })
+
+  const uploading = uploadQueue.snapshot.active
+  const prevUploadingRef = useRef(false)
+  useEffect(() => {
+    if (prevUploadingRef.current && !uploading && uploadQueue.snapshot.completedCount > 0) {
+      refreshUsage()
+    }
+    prevUploadingRef.current = uploading
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploading, uploadQueue.snapshot.completedCount])
 
   useEffect(() => {
     if (!token) return
@@ -148,41 +200,15 @@ export function MyLibraryView({
     return () => { alive = false }
   }, [token, savedIds, api])
 
-  const uploadFiles = async (fileList: File[]) => {
+  const uploadFiles = (fileList: File[]) => {
     if (fileList.length === 0) return
     const { media: mediaFiles, models: modelFiles } = routeUploadFiles(fileList)
+    const ordered = [...mediaFiles, ...modelFiles]
+    if (ordered.length === 0) return
     setError(null)
     setUploadStatus(null)
-    setUploading(true)
-    const uploadedParts: string[] = []
-    try {
-      for (const file of mediaFiles) {
-        const base64 = await fileToBase64(file)
-        const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
-        setMedia((prev) => [asset, ...prev])
-        uploadedParts.push(file.name)
-      }
-      for (const file of modelFiles) {
-        const base64 = await fileToBase64(file)
-        const { asset } = await api.uploadAsset({
-          name: modelNameFromFile(file.name),
-          fileData: base64,
-          contentType: 'model/gltf-binary',
-          filename: file.name,
-        })
-        setMyModels((prev) => [asset, ...prev])
-        uploadedParts.push(file.name)
-      }
-      if (uploadedParts.length > 0) {
-        setUploadStatus(uploadedParts.length === 1 ? t('library.uploadedOne') : t('library.uploadedMany', { count: uploadedParts.length }))
-        refreshUsage()
-      }
-    } catch (err: any) {
-      setError(t('library.uploadFailed', { message: uploadErrorMessage(err) }))
-    } finally {
-      setUploading(false)
-      if (fileInputRef.current) fileInputRef.current.value = ''
-    }
+    void uploadQueue.enqueue(ordered)
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
   const handleDeleteMedia = async (assetId: string) => {
@@ -204,10 +230,64 @@ export function MyLibraryView({
       await api.deleteAsset(assetId)
       setMyModels((prev) => prev.filter((a) => a.id !== assetId))
       setStudioModels((prev) => prev.filter((a) => a.id !== assetId))
+      setSelectedModelIds((prev) => {
+        const next = new Set(prev)
+        next.delete(assetId)
+        return next
+      })
       refreshUsage()
     } catch (err: any) {
       setError(t('library.deleteFailed', { message: err.message || t('library.unknownError') }))
     }
+  }
+
+  const toggleModelSelect = (assetId: string) => {
+    setSelectedModelIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(assetId)) next.delete(assetId)
+      else next.add(assetId)
+      return next
+    })
+  }
+
+  const missingPreviewModels = useMemo(
+    () =>
+      [...myModels, ...studioModels].filter(
+        (m, idx, arr) =>
+          m.mine && !m.pack && !m.thumbnailUrl && arr.findIndex((x) => x.id === m.id) === idx,
+      ),
+    [myModels, studioModels],
+  )
+
+  const handleGenerateMissingPreviews = async () => {
+    if (previewProgress || missingPreviewModels.length === 0) return
+    const targets = [...missingPreviewModels]
+    cancelPreviewsRef.current = false
+    setPreviewProgress({ done: 0, total: targets.length })
+    let done = 0
+    for (const model of targets) {
+      if (cancelPreviewsRef.current) break
+      try {
+        const buffer = await api.fetchAssetFileBuffer(model.id)
+        const rendered = await renderGlbPreviewFromArrayBuffer(buffer)
+        if (rendered) {
+          const { asset: updated } = await uploadWithRateLimitRetry(() =>
+            api.updateAssetThumbnail(model.id, {
+              thumbnailData: rendered.thumbnailData,
+              thumbnailContentType: rendered.thumbnailContentType,
+            }),
+          )
+          setMyModels((prev) => prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)))
+          setStudioModels((prev) => prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)))
+        }
+      } catch (err) {
+        console.warn('Preview generation skipped for', model.name, err)
+      } finally {
+        done++
+        setPreviewProgress({ done, total: targets.length })
+      }
+    }
+    setPreviewProgress(null)
   }
 
   const setCaptions = (assetId: string, captions: any[]) =>
@@ -252,6 +332,10 @@ export function MyLibraryView({
   const allItems = itemsForFilter()
   const q = query.trim().toLowerCase()
   const shown = q ? allItems.filter((item) => item.name.toLowerCase().includes(q)) : allItems
+  const selectableVisibleModelIds = shown
+    .filter((item): item is Extract<UnifiedItem, { kind: 'model' }> => item.kind === 'model' && item.model.canUse !== false)
+    .map((item) => item.model.id)
+  const selectedIdsList = Array.from(selectedModelIds)
   const counts: Record<MyLibraryFilter, number> = {
     all: media.length + allModelsById.size + savedModels.filter((m) => !allModelsById.has(m.id)).length,
     media: media.length,
@@ -308,8 +392,8 @@ export function MyLibraryView({
             >
               {t('library.fromRoomScan')}
             </button>
-            <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-              <PlusIcon size={16} /> {uploading ? t('library.uploading') : t('library.uploadFiles')}
+            <PrimaryButton onClick={() => fileInputRef.current?.click()}>
+              <PlusIcon size={16} /> {uploading ? 'Add to Queue' : t('library.uploadFiles')}
             </PrimaryButton>
           </div>
         </div>
@@ -394,6 +478,21 @@ export function MyLibraryView({
         />
       )}
 
+      <UploadQueueBanner
+        snapshot={uploadQueue.snapshot}
+        retryInSeconds={uploadQueue.retryInSeconds}
+        onCancel={uploadQueue.cancel}
+        onRetryFailed={uploadQueue.retryFailed}
+        onDismiss={uploadQueue.clear}
+      />
+
+      <AddModelsToSpaceBar
+        selectedIds={selectedIdsList}
+        totalSelectableCount={selectableVisibleModelIds.length}
+        onSelectAll={() => setSelectedModelIds(new Set(selectableVisibleModelIds))}
+        onClearSelection={() => setSelectedModelIds(new Set())}
+      />
+
       {uploadStatus && <p role="status" className="mb-4 text-sm text-emerald-300">{uploadStatus}</p>}
       {error && <p role="alert" className="mb-4 text-sm text-red-400">{error}</p>}
 
@@ -416,7 +515,42 @@ export function MyLibraryView({
           })}
         </div>
         <SearchField value={query} onChange={setQuery} placeholder={t('library.searchMinePlaceholder')} label={t('library.searchMineLabel')} />
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {previewProgress ? (
+            <div className="flex items-center gap-2 rounded-md border border-blue-800/60 bg-gray-900 px-2.5 py-1.5 text-xs text-blue-200">
+              <span>Generating previews ({previewProgress.done}/{previewProgress.total})...</span>
+              <button type="button" onClick={() => { cancelPreviewsRef.current = true }} className="text-gray-400 hover:text-white">
+                Stop
+              </button>
+            </div>
+          ) : (
+            missingPreviewModels.length > 0 && (
+              <button
+                type="button"
+                onClick={handleGenerateMissingPreviews}
+                className="rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:text-white"
+              >
+                Generate Previews ({missingPreviewModels.length})
+              </button>
+            )
+          )}
+          {selectableVisibleModelIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedModelIds.size === selectableVisibleModelIds.length && selectableVisibleModelIds.every((id) => selectedModelIds.has(id))) {
+                  setSelectedModelIds(new Set())
+                } else {
+                  setSelectedModelIds(new Set(selectableVisibleModelIds))
+                }
+              }}
+              className="rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:text-white"
+            >
+              {selectedModelIds.size > 0 && selectableVisibleModelIds.every((id) => selectedModelIds.has(id))
+                ? 'Deselect Models'
+                : `Select Models (${selectableVisibleModelIds.length})`}
+            </button>
+          )}
           {!loading && <span className="text-sm text-gray-400">{shown.length === 1 ? t('library.itemOne') : t('library.itemMany', { count: shown.length })}</span>}
           <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, t('library.viewGrid')], ['list', ListIcon, t('library.viewList')]]} />
         </div>
@@ -485,6 +619,9 @@ export function MyLibraryView({
                 key={item.id}
                 asset={item.model}
                 savedOnly={item.savedOnly}
+                selected={selectedModelIds.has(item.model.id)}
+                selectionMode={selectedModelIds.size > 0}
+                onToggleSelect={() => toggleModelSelect(item.model.id)}
                 onUnsave={() => onToggleSave(item.model.id)}
                 onDelete={() => handleDeleteModel(item.model.id)}
               />
@@ -515,6 +652,8 @@ export function MyLibraryView({
                 asset={item.model}
                 first={i === 0}
                 savedOnly={item.savedOnly}
+                selected={selectedModelIds.has(item.model.id)}
+                onToggleSelect={() => toggleModelSelect(item.model.id)}
                 onUnsave={() => onToggleSave(item.model.id)}
                 onDelete={() => handleDeleteModel(item.model.id)}
               />
@@ -635,14 +774,62 @@ function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; 
   )
 }
 
-function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; savedOnly?: boolean; onUnsave: () => void; onDelete: () => void }) {
+function ModelCard({
+  asset,
+  savedOnly,
+  selected,
+  selectionMode,
+  onToggleSelect,
+  onUnsave,
+  onDelete,
+}: {
+  asset: any
+  savedOnly?: boolean
+  selected: boolean
+  selectionMode: boolean
+  onToggleSelect: () => void
+  onUnsave: () => void
+  onDelete: () => void
+}) {
   const { t } = useI18n()
   const href = libraryHref({ id: asset.id, tab: savedOnly ? 'catalog' : 'mine' })
   const [armed, del] = useArmed(onDelete)
   const license = licenseLabel(asset.license)
+  const canSelect = asset.canUse !== false
   return (
-    <article className="corner-notch relative flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
-      <Link href={href} className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
+    <article
+      className={`corner-notch group relative flex flex-col overflow-hidden rounded-lg border bg-gray-900 transition-all ${
+        selected ? 'border-blue-500 ring-2 ring-blue-500/40' : 'border-gray-800 hover:border-gray-700'
+      }`}
+    >
+      {canSelect && (
+        <button
+          type="button"
+          aria-label={selected ? `Deselect ${asset.name}` : `Select ${asset.name}`}
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onToggleSelect()
+          }}
+          className={`absolute right-3 top-3 z-10 flex h-5 w-5 items-center justify-center rounded border text-xs font-bold transition-colors ${
+            selected
+              ? 'border-blue-400 bg-blue-600 text-white'
+              : 'border-gray-500 bg-gray-950/80 text-transparent opacity-80 group-hover:opacity-100 hover:border-gray-300'
+          }`}
+        >
+          &#10003;
+        </button>
+      )}
+      <Link
+        href={href}
+        onClick={(e) => {
+          if (selectionMode && canSelect) {
+            e.preventDefault()
+            onToggleSelect()
+          }
+        }}
+        className="relative flex h-44 w-full items-center justify-center bg-gray-800/60"
+      >
         {asset.thumbnailUrl ? (
           <img src={asset.thumbnailUrl} alt={asset.name} className="h-full w-full object-cover" />
         ) : (
@@ -687,11 +874,37 @@ function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; saved
   )
 }
 
-function ModelRow({ asset, first, savedOnly, onUnsave, onDelete }: { asset: any; first: boolean; savedOnly?: boolean; onUnsave: () => void; onDelete: () => void }) {
+function ModelRow({
+  asset,
+  first,
+  savedOnly,
+  selected,
+  onToggleSelect,
+  onUnsave,
+  onDelete,
+}: {
+  asset: any
+  first: boolean
+  savedOnly?: boolean
+  selected: boolean
+  onToggleSelect: () => void
+  onUnsave: () => void
+  onDelete: () => void
+}) {
   const { t } = useI18n()
   const href = libraryHref({ id: asset.id, tab: savedOnly ? 'catalog' : 'mine' })
+  const canSelect = asset.canUse !== false
   return (
-    <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'}`}>
+    <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'} ${selected ? 'bg-blue-950/20' : ''}`}>
+      {canSelect && (
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelect}
+          aria-label={selected ? `Deselect ${asset.name}` : `Select ${asset.name}`}
+          className="h-4 w-4 shrink-0 accent-blue-500"
+        />
+      )}
       <Link href={href} tabIndex={-1} aria-hidden="true" className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-800/60 text-gray-500">
         {asset.thumbnailUrl ? <img src={asset.thumbnailUrl} alt="" className="h-full w-full object-cover" /> : <CubeIcon size={20} />}
       </Link>

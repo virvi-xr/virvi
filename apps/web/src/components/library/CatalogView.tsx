@@ -13,6 +13,7 @@ import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, EmptyState, SearchField, SelectField, useStoredView, ViewToggle } from '@/components/ui'
 import { CubeIcon, GridIcon, LayersIcon, ListIcon, SparkleIcon } from '@/components/icons'
 import { AddToSpace } from './AssetDetail'
+import { AddModelsToSpaceBar } from './AddModelsToSpaceBar'
 
 const BUDGET_PRESET_KEYS: Record<string, MessageKey> = {
   mobile: 'catalog.budgetPresetMobile',
@@ -60,6 +61,7 @@ export function CatalogView({
   const [loadingMore, setLoadingMore] = useState(false)
   const [view, chooseView] = useStoredView(VIEW_KEY, ['grid', 'list'], 'grid')
   const [addingAssetId, setAddingAssetId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
 
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -129,6 +131,16 @@ export function CatalogView({
   }
 
   const savedSet = new Set(savedIds)
+  const selectableIds = assets.filter((a) => a.canUse !== false).map((a) => a.id)
+  const selectedIdsList = Array.from(selectedIds)
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   return (
     <div>
@@ -192,11 +204,32 @@ export function CatalogView({
       {/* Filters */}
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <SearchField value={searchInput} onChange={setSearchInput} placeholder={t('catalog.searchPlaceholder')} label={t('catalog.searchLabel')} />
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          {selectableIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectableIds.every((id) => selectedIds.has(id))) setSelectedIds(new Set())
+                else setSelectedIds(new Set(selectableIds))
+              }}
+              className="rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:text-white"
+            >
+              {selectedIds.size > 0 && selectableIds.every((id) => selectedIds.has(id))
+                ? 'Deselect All'
+                : `Select All (${selectableIds.length})`}
+            </button>
+          )}
           {!loading && <span className="text-sm text-gray-400">{total === 1 ? t('catalog.modelOne') : t('catalog.modelMany', { count: total })}</span>}
           <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, t('library.viewGrid')], ['list', ListIcon, t('library.viewList')]]} />
         </div>
       </div>
+
+      <AddModelsToSpaceBar
+        selectedIds={selectedIdsList}
+        totalSelectableCount={selectableIds.length}
+        onSelectAll={() => setSelectedIds(new Set(selectableIds))}
+        onClearSelection={() => setSelectedIds(new Set())}
+      />
 
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <SelectField value={categoryFilter} onChange={setCategoryFilter} label={t('catalog.category')}>
@@ -275,9 +308,43 @@ export function CatalogView({
                 const budget = assetBudgetBadge(asset)
                 const budgetKeys = budget ? BUDGET_BADGE_KEYS[budget.label] : undefined
                 const openAdd = addingAssetId === asset.id
+                const canSelect = asset.canUse !== false
+                const selected = selectedIds.has(asset.id)
                 return (
-                  <article key={asset.id} className="corner-notch flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
-                    <Link href={href} className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
+                  <article
+                    key={asset.id}
+                    className={`corner-notch group relative flex flex-col overflow-hidden rounded-lg border bg-gray-900 transition-all ${
+                      selected ? 'border-blue-500 ring-2 ring-blue-500/40' : 'border-gray-800 hover:border-gray-700'
+                    }`}
+                  >
+                    {canSelect && (
+                      <button
+                        type="button"
+                        aria-label={selected ? `Deselect ${asset.name}` : `Select ${asset.name}`}
+                        onClick={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          toggleSelect(asset.id)
+                        }}
+                        className={`absolute left-3 top-3 z-20 flex h-5 w-5 items-center justify-center rounded border text-xs font-bold transition-colors ${
+                          selected
+                            ? 'border-blue-400 bg-blue-600 text-white'
+                            : 'border-gray-500 bg-gray-950/80 text-transparent opacity-80 group-hover:opacity-100 hover:border-gray-300'
+                        }`}
+                      >
+                        &#10003;
+                      </button>
+                    )}
+                    <Link
+                      href={href}
+                      onClick={(e) => {
+                        if (selectedIds.size > 0 && canSelect) {
+                          e.preventDefault()
+                          toggleSelect(asset.id)
+                        }
+                      }}
+                      className="relative flex h-44 w-full items-center justify-center bg-gray-800/60"
+                    >
                       {typeof asset.priceCents === 'number' && asset.priceCents > 0 && (
                         <span className={`absolute right-2 top-2 z-10 rounded-full px-2 py-0.5 text-[11px] font-semibold ${asset.purchased || asset.mine ? 'bg-emerald-900/90 text-emerald-200' : 'bg-gray-950/90 text-emerald-300 border border-emerald-500/40'}`}>
                           {asset.purchased ? t('marketplace.ownedBadge') : `$${(asset.priceCents / 100).toFixed(2)}`}
@@ -353,8 +420,19 @@ export function CatalogView({
                 const href = libraryHref({ id: asset.id, tab: 'catalog' })
                 const saved = savedSet.has(asset.id)
                 const license = licenseLabel(asset.license)
+                const canSelect = asset.canUse !== false
+                const selected = selectedIds.has(asset.id)
                 return (
-                  <div key={asset.id} className={`flex flex-wrap items-center gap-4 px-4 py-3 ${i === 0 ? '' : 'border-t border-gray-800'}`}>
+                  <div key={asset.id} className={`flex flex-wrap items-center gap-4 px-4 py-3 ${i === 0 ? '' : 'border-t border-gray-800'} ${selected ? 'bg-blue-950/20' : ''}`}>
+                    {canSelect && (
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() => toggleSelect(asset.id)}
+                        aria-label={selected ? `Deselect ${asset.name}` : `Select ${asset.name}`}
+                        className="h-4 w-4 shrink-0 accent-blue-500"
+                      />
+                    )}
                     <Link href={href} tabIndex={-1} aria-hidden="true" className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-800/60">
                       {asset.thumbnailUrl ? <img src={asset.thumbnailUrl} alt="" className="h-full w-full object-cover" loading="lazy" /> : <CubeIcon size={20} className="text-gray-500" />}
                     </Link>

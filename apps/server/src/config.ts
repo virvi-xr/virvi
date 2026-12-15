@@ -880,6 +880,7 @@ export const config = {
 
   // ── Rate Limiting ──────────────────────────────────────────────────────
   rateLimitMax: parseInt(env('RATE_LIMIT_MAX') || '300'),
+  uploadRateLimitMax: ((n) => (Number.isFinite(n) && n > 0 ? n : 300))(parseInt(env('UPLOAD_RATE_LIMIT_MAX') || '')),
   // Reverse-proxy hops to trust for the client's IP: how many proxies sit in front of the server (Railway is 2). Too
   // many lets a client choose its own IP for per-IP rate limits; 0 when nothing is in front
   trustProxyHops: ((n) => (Number.isNaN(n) || n < 0 ? 1 : n))(parseInt(env('TRUST_PROXY_HOPS') || '1')),

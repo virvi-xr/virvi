@@ -5,8 +5,11 @@ import { tenantNote, type EditArea } from '@/lib/edit-areas'
 import { cleanCustomId, supportsCustomRendering } from '@/lib/custom-rendering'
 import Link from 'next/link'
 import { useApi, fileToBase64, mediaContentType, uploadErrorMessage } from '@/lib/api'
+import { renderGlbPreviewFromFile } from '@/lib/glb-thumbnail'
+import { uploadWithRateLimitRetry } from '@/lib/upload-queue'
 import { ASSET_LIBRARY, MEDIA_LIBRARY } from '@/lib/libraries'
 import { MediaPicker } from '@/components/MediaPicker'
+import { LibraryModelPicker } from '@/components/library/LibraryModelPicker'
 import { useAuth } from '@/lib/auth'
 import { AD_SHAPES, type AdFormats, type ClickEvent, DCL_STREAM_CHOICE, DCL_STREAM_SRC, isDclStream, readStereoMode, VIDEO_STEREO_HINTS, VIDEO_STEREO_LABELS, VIDEO_STEREO_MODES, type VideoStereoMode } from '@virvixr/shared'
 import { shapeLabel, offImageLabel, adModeHint, isAdsMode, adSpaceRefreshKey } from '@/lib/ads'
@@ -1114,8 +1117,24 @@ function ModelSourceField({ value, onChange, api, label }: {
     setUploadError('')
     try {
       // New models go in 3D Models, private to you (LIV-132)
-      const base64 = await fileToBase64(file)
-      const { asset } = await api.uploadAsset({ name: file.name.replace(/\.glb$/i, '') || file.name, fileData: base64, contentType: 'model/gltf-binary', filename: file.name })
+      const [base64, rendered] = await Promise.all([
+        fileToBase64(file),
+        renderGlbPreviewFromFile(file),
+      ])
+      const { asset } = await uploadWithRateLimitRetry(() =>
+        api.uploadAsset({
+          name: file.name.replace(/\.glb$/i, '') || file.name,
+          fileData: base64,
+          contentType: 'model/gltf-binary',
+          filename: file.name,
+          triangleCount: rendered?.triangleCount,
+          textureCount: rendered?.textureCount,
+          materialCount: rendered?.materialCount,
+          dimensions: rendered?.dimensions,
+          thumbnailData: rendered?.thumbnailData,
+          thumbnailContentType: rendered?.thumbnailContentType,
+        }),
+      )
       setModel(asset.cdnUrl)
     } catch (err: any) {
       console.error('Upload failed:', err)
@@ -1806,6 +1825,7 @@ export default function SceneEditorPage() {
   /** The name before this visit's last rename, while "Use the new name everywhere?" can still compare against it. */
   const [renamedFrom, setRenamedFrom] = useState<string | null>(null)
   const [namePanel, setNamePanel] = useState(false)
+  const [showModelLibraryPicker, setShowModelLibraryPicker] = useState(false)
 
   // -----------------------------------------------------------------------
   // Load scene
@@ -2096,6 +2116,44 @@ export default function SceneEditorPage() {
     }
   }, [api, activePreset, elements])
 
+  const handleAddModelsFromLibrary = useCallback(async (models: Array<{ name: string; modelSrc: string }>) => {
+    if (!activePreset || models.length === 0) return
+    const payload = models.map((m) => ({
+      type: 'model',
+      name: m.name || 'Model',
+      enabled: true,
+      properties: { modelSrc: m.modelSrc },
+      instances: [
+        {
+          position: { x: 8, y: 1, z: 8 },
+          rotation: { x: 0, y: 0, z: 0 },
+          scale: { x: 1, y: 1, z: 1 },
+          enabled: true,
+        },
+      ],
+    }))
+
+    const added: Element[] = []
+    for (let i = 0; i < payload.length; i += 200) {
+      const chunk = payload.slice(i, i + 200)
+      const { elements: created } = await uploadWithRateLimitRetry(() =>
+        api.createElementsBatch(activePreset.id, chunk),
+      )
+      added.push(...created)
+    }
+
+    setScene((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        presets: prev.presets.map((preset) => {
+          if (preset.id !== activePreset.id) return preset
+          return { ...preset, elements: [...preset.elements, ...added] }
+        }),
+      }
+    })
+  }, [api, activePreset])
+
   const handleAddWidget = useCallback(async () => {
     if (!activePreset) return
     try {
@@ -2351,11 +2409,29 @@ export default function SceneEditorPage() {
             <p className="text-sm text-gray-400">
               {t('sceneEd.core.elHeaderCount', { plural: t(ELEMENT_PLURAL_KEYS[activeTab as ElementType]), count: filteredElements.length })}
             </p>
-            <button onClick={() => handleAddElement(activeTab as ElementType)}
-              className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 transition-colors">
-              {t('sceneEd.core.addElType', { type: t(ELEMENT_TYPE_KEYS[activeTab as ElementType]) })}
-            </button>
+            <div className="flex items-center gap-2">
+              {activeTab === 'model' && !sceneTabLocked('media-library', trial) && (
+                <button
+                  type="button"
+                  onClick={() => setShowModelLibraryPicker(true)}
+                  className="rounded border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-gray-700"
+                >
+                  + Add from Library
+                </button>
+              )}
+              <button onClick={() => handleAddElement(activeTab as ElementType)}
+                className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 transition-colors">
+                {t('sceneEd.core.addElType', { type: t(ELEMENT_TYPE_KEYS[activeTab as ElementType]) })}
+              </button>
+            </div>
           </div>
+          {showModelLibraryPicker && (
+            <LibraryModelPicker
+              api={api}
+              onAddModels={handleAddModelsFromLibrary}
+              onClose={() => setShowModelLibraryPicker(false)}
+            />
+          )}
           {filteredElements.length === 0 ? (
             <p className="text-gray-500 text-sm py-8 text-center">
               {t('sceneEd.core.noElType', { type: t(ELEMENT_TYPE_KEYS[activeTab as ElementType]).toLowerCase() })}

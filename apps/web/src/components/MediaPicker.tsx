@@ -5,6 +5,9 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { CatalogPack } from '@virvixr/shared'
 import { fileToBase64, isGlbAsset, mediaContentType, uploadErrorMessage, type useApi } from '@/lib/api'
+import { renderGlbPreviewFromFile } from '@/lib/glb-thumbnail'
+import { useUploadQueue } from '@/lib/use-upload-queue'
+import { UploadQueueBanner } from '@/components/UploadQueueBanner'
 import { useAuth } from '@/lib/auth'
 import { asPickerModel, modelPickerQuery } from '@/lib/libraries'
 import { creditLine } from '@/lib/catalog'
@@ -41,10 +44,47 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
   const [assets, setAssets] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const fileRef = useRef<HTMLInputElement>(null)
-  const [uploading, setUploading] = useState(false)
-  const [uploadError, setUploadError] = useState('')
   const dialog = useDialog(true, onClose)
   const modelsOnly = !!accept && accept.split(',').every((t) => ['.glb', 'model/gltf-binary'].includes(t.trim().toLowerCase()))
+
+  const uploadQueue = useUploadQueue<any>({
+    uploader: async (file) => {
+      if (modelsOnly) {
+        const [base64, rendered] = await Promise.all([
+          fileToBase64(file),
+          renderGlbPreviewFromFile(file),
+        ])
+        const { asset } = await api.uploadAsset({
+          name: modelNameFromFile(file.name),
+          fileData: base64,
+          contentType: 'model/gltf-binary',
+          filename: file.name,
+          triangleCount: rendered?.triangleCount,
+          textureCount: rendered?.textureCount,
+          materialCount: rendered?.materialCount,
+          dimensions: rendered?.dimensions,
+          thumbnailData: rendered?.thumbnailData,
+          thumbnailContentType: rendered?.thumbnailContentType,
+        })
+        return {
+          ...asPickerModel(asset),
+          thumbnailUrl: asset.thumbnailUrl ?? null,
+          triangleCount: asset.triangleCount ?? null,
+          pack: asset.pack ?? null,
+          author: asset.author ?? null,
+        }
+      }
+      const base64 = await fileToBase64(file)
+      const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
+      return asset
+    },
+    onItemUploaded: (_item, asset) => {
+      setAssets((prev) => [asset, ...prev])
+      if (modelsOnly) setTotal((t) => t + 1)
+    },
+    formatError: uploadErrorMessage,
+  })
+  const uploading = uploadQueue.snapshot.active
 
   // Mirror the unified Library's My Library | Catalog tabs when picking 3D models
   const [tab, setTab] = useState<LibraryTab>('mine')
@@ -123,31 +163,10 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
       .finally(() => setLoadingMore(false))
   }
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setUploading(true)
-    setUploadError('')
-    try {
-      const base64 = await fileToBase64(file)
-      if (modelsOnly) {
-        const { asset } = await api.uploadAsset({
-          name: modelNameFromFile(file.name),
-          fileData: base64,
-          contentType: 'model/gltf-binary',
-          filename: file.name,
-        })
-        setAssets((prev) => [asPickerModel(asset), ...prev])
-        setTotal((t) => t + 1)
-      } else {
-        const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
-        setAssets((prev) => [asset, ...prev])
-      }
-    } catch (err: any) {
-      console.error('Upload failed:', err)
-      setUploadError(uploadErrorMessage(err))
-    }
-    setUploading(false)
+  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files?.length) return
+    void uploadQueue.enqueue(Array.from(files))
     if (fileRef.current) fileRef.current.value = ''
   }
 
@@ -158,9 +177,9 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
           <h3 id="media-picker-title" className="font-semibold">{modelsOnly ? t('mediaPicker.titleModels') : t('mediaPicker.titleMine')}</h3>
           <div className="flex items-center gap-2">
             {(!modelsOnly || tab === 'mine') && (
-              <label className={`cursor-pointer rounded bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-500 ${uploading ? 'pointer-events-none opacity-50' : ''}`}>
-                {uploading ? t('library.uploading') : modelsOnly ? t('mediaPicker.uploadGlb') : t('mediaPicker.uploadNew')}
-                <input ref={fileRef} type="file" accept={modelsOnly ? '.glb' : accept} onChange={handleUpload} className="hidden" />
+              <label className="cursor-pointer rounded bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-500">
+                {uploading ? 'Add to Queue' : modelsOnly ? t('mediaPicker.uploadGlb') : t('mediaPicker.uploadNew')}
+                <input ref={fileRef} type="file" multiple accept={modelsOnly ? '.glb' : accept} onChange={handleUpload} className="hidden" />
               </label>
             )}
             <button type="button" onClick={onClose} aria-label={t('catalog.close')} className="px-2 text-lg text-gray-400 hover:text-white">&times;</button>
@@ -204,7 +223,18 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
           </div>
         )}
 
-        {uploadError && <p className="px-4 pt-3 text-xs text-red-400">{uploadError}</p>}
+        {uploadQueue.snapshot.totalCount > 0 && (
+          <div className="px-4 pt-3">
+            <UploadQueueBanner
+              compact
+              snapshot={uploadQueue.snapshot}
+              retryInSeconds={uploadQueue.retryInSeconds}
+              onCancel={uploadQueue.cancel}
+              onRetryFailed={uploadQueue.retryFailed}
+              onDismiss={uploadQueue.clear}
+            />
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto p-4">
           {loading ? (

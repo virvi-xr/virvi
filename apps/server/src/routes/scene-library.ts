@@ -15,6 +15,7 @@ import { dclStreamState } from '../streaming/dcl-stream.js'
 import { PackDisabledError } from '../catalog/visibility.js'
 import { canUseMarketplaceAsset, getPurchasedAssetIds } from '../library/marketplace.js'
 import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
+import { config } from '../config.js'
 
 const MAX_NAME_URLS = 500
 const MAX_UPLOAD_BASE64_LEN = Math.ceil((VIDEO_MAX_BYTES * 4) / 3) + 16
@@ -122,6 +123,81 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
     }
   })
 
+  // Batch-link multiple 3D models from Library/Catalog into a scene's library in one request.
+  app.post<{ Params: { sceneId: string }; Body: { assetItemIds?: unknown } }>(
+    '/api/scenes/:sceneId/library/batch',
+    async (request, reply) => {
+      const { sceneId } = request.params
+      const rawIds = request.body?.assetItemIds
+      if (!Array.isArray(rawIds) || rawIds.length === 0) {
+        return reply.status(400).send({ error: 'assetItemIds must be a non-empty array' })
+      }
+      if (rawIds.length > 200) {
+        return reply.status(400).send({ error: 'Cannot add more than 200 models at once' })
+      }
+      const uniqueIds: string[] = []
+      const seen = new Set<string>()
+      for (const raw of rawIds) {
+        if (typeof raw !== 'string' || !isUuid(raw)) {
+          return reply.status(400).send({ error: 'Invalid asset id' })
+        }
+        if (!seen.has(raw)) {
+          seen.add(raw)
+          uniqueIds.push(raw)
+        }
+      }
+      if (!hasScope(await access(request, sceneId), 'scene.edit')) {
+        return reply.status(403).send({ error: 'forbidden' })
+      }
+
+      const purchasedSet = await getPurchasedAssetIds(request.user.id, uniqueIds)
+      const rows = await db
+        .select()
+        .from(assetLibraryItems)
+        .where(and(inArray(assetLibraryItems.id, uniqueIds), eq(assetLibraryItems.status, 'ready')))
+      const byId = new Map(rows.map((r) => [r.id, r]))
+
+      await freshSuspensions()
+      for (const assetId of uniqueIds) {
+        const asset = byId.get(assetId)
+        const allowed = Boolean(
+          asset && (
+            asset.uploadedBy === request.user.id
+            || asset.isPublic
+            || purchasedSet.has(assetId)
+          ),
+        )
+        if (!asset || !allowed) {
+          return reply.status(403).send({ error: 'forbidden' })
+        }
+        if (asset.uploadedBy && isSuspended(asset.uploadedBy)) {
+          return reply.status(403).send({ error: 'forbidden' })
+        }
+        if (asset.priceCents && asset.priceCents > 0) {
+          const permitted = await canUseMarketplaceAsset(asset, request.user.id)
+          if (!permitted) {
+            return reply.status(402).send({
+              error: 'payment_required',
+              message: 'Purchase this marketplace asset before adding it to a scene.',
+            })
+          }
+        }
+      }
+
+      const added: Array<{ assetItemId: string; id: string }> = []
+      try {
+        for (const assetItemId of uniqueIds) {
+          const id = await linkToScene(sceneId, { assetItemId }, request.user.id)
+          added.push({ assetItemId, id })
+        }
+      } catch (err) {
+        if (err instanceof PackDisabledError) return reply.status(409).send({ error: err.code, message: err.message })
+        throw err
+      }
+      return reply.status(201).send({ added })
+    },
+  )
+
   app.delete<{ Params: { sceneId: string; id: string } }>('/api/scenes/:sceneId/library/:id', { config: { scenePass: { sceneFrom: fromParam('sceneId'), ar: 'personal' } } }, async (request, reply) => {
     const { sceneId, id } = request.params
     const row = await db.query.sceneLibrary.findFirst({ where: and(eq(sceneLibrary.id, id), eq(sceneLibrary.sceneId, sceneId)) })
@@ -183,7 +259,7 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { sceneId: string }; Body: { filename?: unknown; contentType?: unknown; data?: unknown } }>(
     '/api/scenes/:sceneId/library/upload',
-    { config: { scenePass: { sceneFrom: fromParam('sceneId') }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { config: { scenePass: { sceneFrom: fromParam('sceneId') }, rateLimit: { max: config.uploadRateLimitMax, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { sceneId } = request.params
       const { filename, contentType, data } = request.body ?? {}

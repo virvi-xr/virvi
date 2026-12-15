@@ -29,9 +29,11 @@ import { assetLibraryItems, catalogPacks, users } from '../db/schema.js'
 import { browsableAsset } from '../catalog/visibility.js'
 import { authenticate } from '../middleware/auth.js'
 import { createStorage } from '../storage/index.js'
-import { classifyUpload, extensionFor, MODEL_MAX_BYTES } from '../storage/upload-policy.js'
+import { classifyUpload, extensionFor, IMAGE_MAX_BYTES, MODEL_MAX_BYTES } from '../storage/upload-policy.js'
+import { config } from '../config.js'
 
 const MAX_MODEL_BASE64_LEN = Math.ceil((MODEL_MAX_BYTES * 4) / 3) + 16
+const MAX_THUMBNAIL_BASE64_LEN = Math.ceil((IMAGE_MAX_BYTES * 4) / 3) + 16
 
 async function requireDashboardSession(request: FastifyRequest, reply: FastifyReply) {
   const u = request.user
@@ -88,7 +90,7 @@ import { StoreMediaError } from '../media/store.js'
 import { verifySessionToken } from '../auth/tokens.js'
 import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { isVirviAdmin, requireAdmin } from '../auth/admin.js'
-import { generateThumbnail } from '../services/thumbnails.js'
+import { generateThumbnail, isValidThumbnailImage } from '../services/thumbnails.js'
 import { releaseRoomSetObject } from '../room-scan/sets.js'
 import { isUuid } from '../auth/scene-from.js'
 import { appealOf, appealTakedown, decideAppeal, moderationOverview } from '../library/moderation.js'
@@ -351,7 +353,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Upload New Asset ──────────────────────────────────────────────────
   app.post(
     '/api/assets',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate], config: { rateLimit: { max: config.uploadRateLimitMax, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const body = (request.body ?? {}) as Record<string, unknown>
 
@@ -420,9 +422,25 @@ export default async function assetRoutes(app: FastifyInstance) {
         })
         .returning()
 
-      // Generate thumbnail after insert so we can use the real asset ID
+      // Generate thumbnail after insert so we can use the real asset ID.
+      // Uses client-rendered/uploaded preview image if provided; otherwise falls back to file bytes (for images).
       try {
-        const thumbnailUrl = await generateThumbnail(buffer, verdict.contentType, asset.id)
+        let thumbnailUrl: string | null = null
+        if (
+          typeof body.thumbnailData === 'string'
+          && body.thumbnailData
+          && body.thumbnailData.length <= MAX_THUMBNAIL_BASE64_LEN
+          && typeof body.thumbnailContentType === 'string'
+          && body.thumbnailContentType
+        ) {
+          const thumbBuffer = Buffer.from(body.thumbnailData, 'base64')
+          if (isValidThumbnailImage(body.thumbnailContentType, thumbBuffer.length)) {
+            thumbnailUrl = await generateThumbnail(thumbBuffer, body.thumbnailContentType, `assets-${asset.id}`)
+          }
+        }
+        if (!thumbnailUrl) {
+          thumbnailUrl = await generateThumbnail(buffer, verdict.contentType, asset.id)
+        }
         if (thumbnailUrl) {
           await db
             .update(assetLibraryItems)
@@ -502,6 +520,109 @@ export default async function assetRoutes(app: FastifyInstance) {
       const [updated] = await db
         .update(assetLibraryItems)
         .set(updates)
+        .where(eq(assetLibraryItems.id, id))
+        .returning()
+
+      return reply.send({ asset: forViewer(updated, request.user.id) })
+    },
+  )
+
+  // ── Stream Asset File (CORS-safe model bytes for browser preview rendering) ──
+  app.get('/api/assets/:id/file', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    if (!isUuid(id)) {
+      return reply.status(404).send({ error: 'Asset not found' })
+    }
+
+    const asset = await db.query.assetLibraryItems.findFirst({
+      where: eq(assetLibraryItems.id, id),
+    })
+
+    const caller = await optionalAccount(request.headers.authorization)
+    await freshSuspensions()
+    const isAdmin = Boolean(caller && caller.role === 'admin' && await isVirviAdmin(caller.id))
+    const uploaderSuspended = Boolean(asset?.uploadedBy && isSuspended(asset.uploadedBy))
+    const purchased = Boolean(asset && caller && (await getPurchasedAssetIds(caller.id, [asset.id])).has(asset.id))
+    const visible = Boolean(
+      asset && (
+        isAdmin
+        || (!uploaderSuspended && (asset.isPublic || purchased || (caller && asset.uploadedBy === caller.id)))
+      ),
+    )
+    if (!asset || !visible) {
+      return reply.status(404).send({ error: 'Asset not found' })
+    }
+
+    const data = await storage.read(asset.storageKey)
+    if (!data) {
+      return reply.status(404).send({ error: 'Asset file not found in storage' })
+    }
+
+    const contentType = asset.storageKey.toLowerCase().endsWith('.gltf')
+      ? 'model/gltf+json'
+      : 'model/gltf-binary'
+    return reply.header('Content-Type', contentType).send(data)
+  })
+
+  // ── Update Asset Preview Thumbnail ────────────────────────────────────
+  app.put(
+    '/api/assets/:id/thumbnail',
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: config.uploadRateLimitMax, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      if (!isUuid(id)) {
+        return reply.status(404).send({ error: 'Asset not found' })
+      }
+      const body = (request.body ?? {}) as {
+        thumbnailData?: unknown
+        thumbnailContentType?: unknown
+        remove?: unknown
+      }
+
+      const existing = await db.query.assetLibraryItems.findFirst({
+        where: eq(assetLibraryItems.id, id),
+      })
+
+      if (!existing) {
+        return reply.status(404).send({ error: 'Asset not found' })
+      }
+
+      const isAdmin = request.user.role === 'admin' && await isVirviAdmin(request.user.id)
+      if (existing.uploadedBy !== request.user.id && !isAdmin) {
+        return reply.status(existing.isPublic ? 403 : 404).send({ error: existing.isPublic ? 'Forbidden' : 'Asset not found' })
+      }
+      if (existing.packId) return reply.status(409).send(CATALOG_MODEL)
+
+      let thumbnailUrl: string | null = null
+      if (body.remove !== true) {
+        if (
+          typeof body.thumbnailData !== 'string'
+          || !body.thumbnailData
+          || typeof body.thumbnailContentType !== 'string'
+          || !body.thumbnailContentType
+        ) {
+          return reply.status(400).send({ error: 'thumbnailData and thumbnailContentType are required' })
+        }
+        if (body.thumbnailData.length > MAX_THUMBNAIL_BASE64_LEN) {
+          return reply.status(413).send({ error: 'too_large' })
+        }
+        const thumbBuffer = Buffer.from(body.thumbnailData, 'base64')
+        if (!isValidThumbnailImage(body.thumbnailContentType, thumbBuffer.length)) {
+          return reply.status(415).send({ error: 'unsupported_type' })
+        }
+        thumbnailUrl = await generateThumbnail(
+          thumbBuffer,
+          body.thumbnailContentType,
+          `assets-${id}-${Date.now()}`,
+        )
+      }
+
+      const [updated] = await db
+        .update(assetLibraryItems)
+        .set({ thumbnailUrl })
         .where(eq(assetLibraryItems.id, id))
         .returning()
 
