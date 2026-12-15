@@ -9,7 +9,7 @@ import Markdown from '../Markdown'
 import { ActivityList } from '../../app/(dashboard)/settings/AssistantActivity'
 import { ActionRow } from './ActionRow'
 import { ShowChecklist, loadsShows } from './ShowChecklist'
-import { activityDate, approveLabel, budgetLine, lockedCopy, planButtonLabel, tokenExpiresWithin, approveRefused, isExpiredCode, reapproveCopy, REAPPROVE, RECONFIRM } from './copy'
+import { activityDate, approveLabel, budgetLine, lockedCopy, phaseForPlan, planButtonLabel, tokenExpiresWithin, approveRefused, isExpiredCode, reapproveCopy, REAPPROVE, RECONFIRM } from './copy'
 
 describe('budgetLine', () => {
   it('shows what is left when not warning', () => {
@@ -60,6 +60,15 @@ describe('approveRefused', () => {
     expect(isExpiredCode('http_410')).toBe(true)
     expect(isExpiredCode('invalid_token')).toBe(false)
     expect(isExpiredCode(null)).toBe(false)
+  })
+})
+
+describe('phaseForPlan', () => {
+  it('resets to pending when a follow-up plan arrives after a previous plan was approved', () => {
+    const approved = { planId: 'plan-3', phase: 'approved' as const }
+    expect(phaseForPlan({ planId: 'plan-3' }, approved)).toBe('approved')
+    expect(phaseForPlan({ planId: 'plan-4' }, approved)).toBe('pending')
+    expect(phaseForPlan(null, approved)).toBe('pending')
   })
 })
 

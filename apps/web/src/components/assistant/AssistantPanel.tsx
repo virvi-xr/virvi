@@ -10,12 +10,12 @@ import { pageContext } from '@/lib/assistant/context'
 import { planSteps as stepsOfPlan, reduce, startReply, type PanelState } from '@/lib/assistant/state'
 import { streamAssistant } from '@/lib/assistant/sse'
 import { ActionRow, refusalMessage } from './ActionRow'
-import { PlanCard, type PlanPhase } from './PlanCard'
+import { PlanCard } from './PlanCard'
 import { MessageLinks } from './MessageLinks'
 import { MessageText } from './MessageText'
 import { ConfirmAction } from '@/components/ui'
 import { useI18n } from '@/lib/i18n/context'
-import { approveRefused, isExpiredCode, RECONFIRM, reapproveCopy, tokenExpiresWithin } from './copy'
+import { approveRefused, isExpiredCode, phaseForPlan, RECONFIRM, reapproveCopy, tokenExpiresWithin, type PlanStatus } from './copy'
 
 const EMPTY: PanelState = { messages: [], streaming: false, plan: null, budget: null, error: null }
 
@@ -30,7 +30,7 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [conversations, setConversations] = useState<AssistantConversationSummary[] | null>(null)
   const [showList, setShowList] = useState(false)
-  const [phase, setPhase] = useState<PlanPhase>('pending')
+  const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null)
   const [draft, setDraft] = useState('')
   const [refusedExpired, setRefusedExpired] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
@@ -70,7 +70,8 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
     abort.current?.abort()
     setShowList(false)
     setConversationId(id)
-    setPhase('pending')
+    setPlanStatus(null)
+    setRefusedExpired(false)
     setCancelError(null)
     setState((s) => ({ ...EMPTY, budget: s.budget }))
     try {
@@ -85,7 +86,8 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
     abort.current?.abort()
     setShowList(false)
     setConversationId(null)
-    setPhase('pending')
+    setPlanStatus(null)
+    setRefusedExpired(false)
     setCancelError(null)
     setState((s) => ({ ...EMPTY, budget: s.budget }))
   }
@@ -118,6 +120,10 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
     setState((s) => ({ ...s, streaming: true, error: null }))
     const onEvent = (e: AssistantStreamEvent) => {
       setState((s) => reduce(s, e))
+      if (e.type === 'plan') {
+        setRefusedExpired(false)
+        setCancelError(null)
+      }
       if (e.type === 'error') outcome.error = e.code
       if (e.type === 'action' && ['running', 'done', 'failed'].includes(e.action.status)) outcome.ran = true
       if (e.type === 'action' && (e.action.status === 'done' || e.action.status === 'undone')) announce(page.sceneId ?? null)
@@ -155,7 +161,8 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
       }
     }
     await run(`/api/assistant/conversations/${encodeURIComponent(id)}/messages`, (page) => ({ text, page }), () => {
-      setPhase('pending')
+      setPlanStatus(null)
+      setRefusedExpired(false)
       setCancelError(null)
       setState((s) => ({
         ...s,
@@ -174,12 +181,12 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
     setCancelError(null)
     // The results reply starts its own message, after the one that proposed the plan
     const r = await run(`/api/assistant/plans/${encodeURIComponent(plan.planId)}/approve`, (page) => ({ token: plan.token, page }), () => {
-      setPhase('approved')
+      setPlanStatus({ planId: plan.planId, phase: 'approved' })
       setState(startReply)
     })
     if (approveRefused(r)) {
       setRefusedExpired(isExpiredCode(r.error))
-      setPhase('refused')
+      setPlanStatus({ planId: plan.planId, phase: 'refused' })
     }
   }
 
@@ -187,7 +194,7 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
     setCancelError(null)
     try {
       await api.cancelAssistantPlan(plan.planId)
-      setPhase('cancelled')
+      setPlanStatus({ planId: plan.planId, phase: 'cancelled' })
     } catch (err) {
       // Shown on the plan card, next to the button that failed
       setCancelError(refusalMessage(err))
@@ -227,6 +234,7 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
   if (!open || access.state === 'hidden') return null
 
   const planId = state.plan?.planId ?? null
+  const phase = phaseForPlan(state.plan, planStatus)
   const planSteps = stepsOfPlan(state)
   const line = !budget
     ? null
@@ -315,7 +323,7 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
             })}
             {state.streaming && <p className="text-xs text-gray-500" role="status">{t('assistant.working')}</p>}
             {state.plan && (
-              <PlanCard plan={state.plan} steps={planSteps} phase={phase} expired={refusedExpired} busy={state.streaming} error={cancelError ?? (phase === 'refused' && !refusedExpired ? state.error : null)}
+              <PlanCard key={state.plan.planId} plan={state.plan} steps={planSteps} phase={phase} expired={refusedExpired} busy={state.streaming} error={cancelError ?? (phase === 'refused' && !refusedExpired ? state.error : null)}
                 onApprove={() => approve(state.plan!)} onCancel={() => cancelPlan(state.plan!)} onUndoStep={undoOne} onUndoAll={() => undoPlan(state.plan!)} />
             )}
             {state.error && !(phase === 'refused' && state.plan) && <p className="text-sm text-red-300" role="alert">{state.error}</p>}

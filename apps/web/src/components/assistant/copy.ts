@@ -76,3 +76,14 @@ export function approveRefused(run: { error: string | null; ran: boolean }): boo
 
 /** The error code the server uses for an expired plan (410), as streamAssistant reports it. */
 export const isExpiredCode = (code: string | null): boolean => code === 'expired' || code === 'http_410'
+
+export type PlanStatus = { planId: string; phase: 'pending' | 'approved' | 'cancelled' | 'refused' }
+
+/**
+ * The active plan's phase, scoped to its `planId`. When the assistant proposes a follow-up plan inside a previous
+ * plan's approval stream, the new plan gets a fresh `planId` and therefore starts `'pending'` with its Approve/Cancel
+ * buttons instead of inheriting `'approved'` from the completed plan.
+ */
+export function phaseForPlan(plan: Pick<AssistantPlanView, 'planId'> | null, status: PlanStatus | null): PlanStatus['phase'] {
+  return plan && status && status.planId === plan.planId ? status.phase : 'pending'
+}
