@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Offline cryptographic verifier for Virvi Proof v1 (WebAuthn) and v2 (hybrid & standalone NIST FIPS 204 ML-DSA post-quantum) artifacts (browser & Node 20+)",
   "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/virvi-xr/virvi.git",
