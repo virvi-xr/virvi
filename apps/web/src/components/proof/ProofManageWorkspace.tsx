@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
@@ -36,9 +36,21 @@ import {
   type ManagedProofIdentity,
 } from '@/lib/proof'
 import type { AllowedPqAlgorithm, ProofSecurityLevel, VirviProofArtifact } from '@virvixr/proof-verify'
-import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
+import ProfileBannerAvatar, { initialsOf } from '@/components/proof/ProfileBannerAvatar'
 import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
 import WelcomeDropCard from '@/components/proof/WelcomeDropCard'
+import {
+  applyIdentityOrder,
+  collapseAllIdentities,
+  expandAllIdentities,
+  identityCardPrefsKey,
+  moveIdentity,
+  readIdentityCardPrefs,
+  reorderIdentity,
+  setCollapsedState,
+  toggleCollapsed,
+  writeIdentityCardPrefs,
+} from '@/lib/proof-card-layout'
 
 export default function ProofManageWorkspace({ embedded = false }: { embedded?: boolean }) {
   const { t } = useI18n()
@@ -47,6 +59,110 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  // Card collapse/expand and custom ordering (persisted per user in localStorage)
+  const prefsKey = identityCardPrefsKey(user?.id)
+  const [cardOrder, setCardOrder] = useState<string[]>([])
+  const [collapsedIds, setCollapsedIds] = useState<string[]>([])
+  const [prefsLoadedKey, setPrefsLoadedKey] = useState<string | null>(null)
+  const [dragArmedId, setDragArmedId] = useState<string | null>(null)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dragOverId, setDragOverId] = useState<string | null>(null)
+
+  useEffect(() => {
+    const saved = readIdentityCardPrefs(user?.id)
+    setCardOrder(saved.order)
+    setCollapsedIds(saved.collapsed)
+    setPrefsLoadedKey(prefsKey)
+  }, [user?.id, prefsKey])
+
+  useEffect(() => {
+    if (prefsLoadedKey !== prefsKey) return
+    writeIdentityCardPrefs(user?.id, { order: cardOrder, collapsed: collapsedIds })
+  }, [user?.id, prefsKey, prefsLoadedKey, cardOrder, collapsedIds])
+
+  const orderedIdentities = useMemo(
+    () => applyIdentityOrder(identities, cardOrder),
+    [identities, cardOrder],
+  )
+  const collapsedSet = useMemo(() => new Set(collapsedIds), [collapsedIds])
+  const collapsedCount = useMemo(
+    () => orderedIdentities.reduce((acc, item) => acc + (collapsedSet.has(item.id) ? 1 : 0), 0),
+    [orderedIdentities, collapsedSet],
+  )
+  const anyCollapsed = collapsedCount > 0
+  const anyExpanded = orderedIdentities.length > 0 && collapsedCount < orderedIdentities.length
+
+  const handleToggleCollapse = useCallback((id: string) => {
+    setCollapsedIds((prev) => toggleCollapsed(prev, id))
+  }, [])
+
+  const handleExpandCard = useCallback((id: string) => {
+    setCollapsedIds((prev) => setCollapsedState(prev, id, false))
+  }, [])
+
+  const handleCollapseAll = useCallback(() => {
+    setCollapsedIds(collapseAllIdentities(orderedIdentities.map((i) => i.id)))
+  }, [orderedIdentities])
+
+  const handleExpandAll = useCallback(() => {
+    setCollapsedIds(expandAllIdentities())
+  }, [])
+
+  const handleMoveCard = useCallback(
+    (id: string, delta: -1 | 1) => {
+      setCardOrder(moveIdentity(orderedIdentities.map((i) => i.id), id, delta))
+    },
+    [orderedIdentities],
+  )
+
+  const handleCardDragStart = useCallback((e: DragEvent<HTMLElement>, id: string) => {
+    setDraggingId(id)
+    e.dataTransfer.effectAllowed = 'move'
+    try {
+      e.dataTransfer.setData('text/plain', id)
+    } catch {
+      // Ignore restricted drag dataTransfer environments
+    }
+  }, [])
+
+  const handleCardDragOver = useCallback(
+    (e: DragEvent<HTMLElement>, targetId: string) => {
+      if (!draggingId || draggingId === targetId) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      if (dragOverId !== targetId) {
+        setDragOverId(targetId)
+      }
+    },
+    [draggingId, dragOverId],
+  )
+
+  const handleCardDrop = useCallback(
+    (e: DragEvent<HTMLElement>, targetId: string) => {
+      e.preventDefault()
+      if (draggingId && draggingId !== targetId) {
+        setCardOrder(reorderIdentity(orderedIdentities.map((i) => i.id), draggingId, targetId))
+      }
+      setDraggingId(null)
+      setDragOverId(null)
+      setDragArmedId(null)
+    },
+    [draggingId, orderedIdentities],
+  )
+
+  const handleCardDragEnd = useCallback(() => {
+    setDraggingId(null)
+    setDragOverId(null)
+    setDragArmedId(null)
+  }, [])
+
+  useEffect(() => {
+    if (!dragArmedId) return
+    const clear = () => setDragArmedId(null)
+    window.addEventListener('mouseup', clear)
+    return () => window.removeEventListener('mouseup', clear)
+  }, [dragArmedId])
 
   // Create identity form
   const [handle, setHandle] = useState('')
@@ -185,6 +301,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       setBio('')
       setCredentialLabel(t('identity.pmDefaultCredLabel'))
       setNotice(t('identity.pmCreated', { handle: created.identity.handle }))
+      setCollapsedIds((prev) => setCollapsedState(prev, created.identity.id, false))
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : t('identity.pmCreateErr'))
@@ -735,10 +852,34 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
             )}
 
             {/* Existing Identities */}
-            <section className="mt-8 space-y-6">
-              <h2 className="text-lg font-semibold text-white">
-                {t('identity.pmYourIdentities')} {loading ? '…' : `(${identities.length})`}
-              </h2>
+            <section className="mt-8 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold text-white">
+                  {t('identity.pmYourIdentities')} {loading ? '…' : `(${identities.length})`}
+                </h2>
+                {orderedIdentities.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {anyCollapsed && (
+                      <button
+                        type="button"
+                        onClick={handleExpandAll}
+                        className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:bg-gray-800 hover:text-white"
+                      >
+                        {t('identity.pmExpandAll')}
+                      </button>
+                    )}
+                    {anyExpanded && (
+                      <button
+                        type="button"
+                        onClick={handleCollapseAll}
+                        className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:bg-gray-800 hover:text-white"
+                      >
+                        {t('identity.pmCollapseAll')}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {!loading && identities.length === 0 && (
                 <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-6 text-sm text-gray-400">
@@ -746,24 +887,193 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 </div>
               )}
 
-              {identities.map((ident) => {
+              {orderedIdentities.map((ident, idx) => {
                 const activeCreds = ident.credentials.filter((c) => c.status === 'active')
                 const revokedCreds = ident.credentials.filter((c) => c.status !== 'active')
                 const archivedCredCount = revokedCreds.filter((c) => Boolean(c.archivedAt)).length
+                const activeBindingCount = (ident.bindings ?? []).filter((b) => b.status === 'active').length
                 const isBusy = busyId === ident.id
+                const isCollapsed = collapsedSet.has(ident.id)
+                const canReorder = orderedIdentities.length > 1
+                const isDragging = draggingId === ident.id
+                const isDropTarget = dragOverId === ident.id && draggingId !== ident.id
+
+                const dragHandle = canReorder ? (
+                  <span
+                    onMouseDown={() => setDragArmedId(ident.id)}
+                    onMouseUp={() => setDragArmedId(null)}
+                    title={t('identity.pmDragReorderHint')}
+                    aria-hidden="true"
+                    className="inline-flex cursor-grab select-none items-center rounded px-1 py-1 text-gray-400 hover:bg-gray-800/80 hover:text-gray-200 active:cursor-grabbing"
+                  >
+                    <svg className="h-4 w-4" viewBox="0 0 16 16" fill="currentColor">
+                      <circle cx="5.5" cy="3.5" r="1.25" />
+                      <circle cx="10.5" cy="3.5" r="1.25" />
+                      <circle cx="5.5" cy="8" r="1.25" />
+                      <circle cx="10.5" cy="8" r="1.25" />
+                      <circle cx="5.5" cy="12.5" r="1.25" />
+                      <circle cx="10.5" cy="12.5" r="1.25" />
+                    </svg>
+                  </span>
+                ) : null
+
+                const reorderButtons = canReorder ? (
+                  <div className="inline-flex items-center overflow-hidden rounded-lg border border-gray-700/80 bg-gray-950/80">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => handleMoveCard(ident.id, -1)}
+                      aria-label={t('identity.pmMoveUpAria', { name: ident.displayName })}
+                      title={t('identity.pmMoveUpAria', { name: ident.displayName })}
+                      className="px-2 py-1 text-xs font-medium text-gray-300 hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === orderedIdentities.length - 1}
+                      onClick={() => handleMoveCard(ident.id, 1)}
+                      aria-label={t('identity.pmMoveDownAria', { name: ident.displayName })}
+                      title={t('identity.pmMoveDownAria', { name: ident.displayName })}
+                      className="border-l border-gray-700/80 px-2 py-1 text-xs font-medium text-gray-300 hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      ↓
+                    </button>
+                  </div>
+                ) : null
+
                 return (
                   <article
                     key={ident.id}
-                    className="overflow-hidden rounded-2xl border border-gray-800 bg-gray-900/70"
+                    draggable={dragArmedId === ident.id}
+                    onDragStart={(e) => handleCardDragStart(e, ident.id)}
+                    onDragOver={(e) => handleCardDragOver(e, ident.id)}
+                    onDragLeave={(e) => {
+                      if (dragOverId === ident.id && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOverId(null)
+                      }
+                    }}
+                    onDrop={(e) => handleCardDrop(e, ident.id)}
+                    onDragEnd={handleCardDragEnd}
+                    className={`overflow-hidden rounded-2xl border bg-gray-900/70 transition-all ${
+                      isDropTarget
+                        ? 'border-blue-500 ring-2 ring-blue-500/60'
+                        : 'border-gray-800'
+                    } ${isDragging ? 'opacity-60' : ''}`}
                   >
-                    <ProfileBannerAvatar
-                      displayName={ident.displayName}
-                      handle={ident.handle}
-                      avatarUrl={ident.avatarUrl}
-                      bannerUrl={ident.bannerUrl}
-                      compact
-                    />
-                    <div className="px-6 pb-6 pt-3">
+                    {isCollapsed ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          {dragHandle}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCollapse(ident.id)}
+                            aria-expanded={false}
+                            aria-controls={`identity-card-body-${ident.id}`}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left group"
+                          >
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gray-700 bg-gradient-to-br from-blue-600 to-indigo-700 text-xs font-bold text-white">
+                              {ident.avatarUrl ? (
+                                <img
+                                  src={ident.avatarUrl}
+                                  alt={t('identity.avatarAlt', { name: ident.displayName })}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <span aria-hidden="true">{initialsOf(ident.displayName, ident.handle)}</span>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="truncate text-base font-semibold text-white group-hover:text-blue-200">
+                                  {ident.displayName}
+                                </h3>
+                                <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 font-mono text-[11px] text-gray-300">
+                                  @{ident.handle}
+                                </span>
+                                <span className="rounded-full border border-emerald-800 bg-emerald-950 px-2 py-0.5 text-[11px] text-emerald-300">
+                                  {ident.chainIntegrity.valid ? t('identity.pmChainOk') : t('identity.pmChainWarn')}
+                                </span>
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-400">
+                                <span className="font-mono text-blue-300">{ident.shortGenesisFingerprint}</span>
+                                <span>
+                                  {activeCreds.length === 1
+                                    ? t('identity.pmSummaryKeySingle')
+                                    : t('identity.pmSummaryKeys', { count: String(activeCreds.length) })}
+                                </span>
+                                {activeBindingCount > 0 && (
+                                  <span>
+                                    {activeBindingCount === 1
+                                      ? t('identity.pmSummaryBindingSingle')
+                                      : t('identity.pmSummaryBindings', { count: String(activeBindingCount) })}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleExpandCard(ident.id)
+                              setQuickOpenId(ident.id)
+                              setQuickRecipient('')
+                              setQuickPlatform('')
+                              setQuickDescription('')
+                              setQuickCreateShortLink(false)
+                            }}
+                            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                          >
+                            {t('identity.pmGenerateQuickProof')}
+                          </button>
+                          {reorderButtons}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCollapse(ident.id)}
+                            aria-expanded={false}
+                            aria-controls={`identity-card-body-${ident.id}`}
+                            aria-label={t('identity.pmExpandCardAria', { name: ident.displayName })}
+                            className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 hover:text-white"
+                          >
+                            <span>{t('identity.pmExpandCard')}</span>
+                            <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                              <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                    <>
+                    <div className="relative">
+                      <ProfileBannerAvatar
+                        displayName={ident.displayName}
+                        handle={ident.handle}
+                        avatarUrl={ident.avatarUrl}
+                        bannerUrl={ident.bannerUrl}
+                        compact
+                      />
+                      <div className="absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-xl border border-gray-700/80 bg-gray-950/80 p-1 backdrop-blur-sm">
+                        {dragHandle}
+                        {reorderButtons}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCollapse(ident.id)}
+                          aria-expanded={true}
+                          aria-controls={`identity-card-body-${ident.id}`}
+                          aria-label={t('identity.pmCollapseCardAria', { name: ident.displayName })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-gray-700/80 bg-gray-900/90 px-2.5 py-1 text-xs font-medium text-gray-200 hover:bg-gray-800 hover:text-white"
+                        >
+                          <span>{t('identity.pmCollapseCard')}</span>
+                          <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                            <path d="M4 10l4-4 4 4" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div id={`identity-card-body-${ident.id}`} className="px-6 pb-6 pt-3">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -2236,6 +2546,8 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       </ul>
                     </div>
                     </div>
+                    </>
+                    )}
                   </article>
                 )
               })}

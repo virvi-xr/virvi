@@ -10,7 +10,7 @@ interface Props {
   compact?: boolean
 }
 
-function initialsOf(displayName: string, handle: string): string {
+export function initialsOf(displayName: string, handle: string): string {
   const src = (displayName || handle || '?').trim()
   const words = src.split(/\s+/).filter(Boolean)
   if (words.length >= 2) {
