@@ -34,6 +34,14 @@ on:
         required: false
         default: false
         type: boolean
+      auth_mode:
+        description: Authentication mode (oidc = npm Trusted Publishing, token = NPM_TOKEN secret)
+        required: false
+        default: oidc
+        type: choice
+        options:
+          - oidc
+          - token
 
 concurrency:
   group: publish-npm-${{ inputs.package }}
@@ -142,6 +150,7 @@ jobs:
       - name: Publish to npm
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          AUTH_MODE: ${{ inputs.auth_mode }}
           DIST_TAG: ${{ inputs.dist_tag }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
@@ -154,14 +163,18 @@ jobs:
           }
           trap cleanup EXIT
 
-          if [ -n "${NPM_TOKEN:-}" ]; then
+          if [ "$AUTH_MODE" = "token" ]; then
+            if [ -z "${NPM_TOKEN:-}" ]; then
+              echo "::error::auth_mode=token requested, but NPM_TOKEN secret is not set"
+              exit 1
+            fi
             echo "Authenticating with NPM_TOKEN secret"
             TMP_NPMRC="$(mktemp)"
             chmod 600 "$TMP_NPMRC"
             printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$TMP_NPMRC"
             export NPM_CONFIG_USERCONFIG="$TMP_NPMRC"
           else
-            echo "No NPM_TOKEN secret set; using npm Trusted Publishing (OIDC)"
+            echo "Authenticating with npm Trusted Publishing (OIDC)"
           fi
 
           PUBLISH_ARGS=(--access public --tag "$DIST_TAG" --ignore-scripts)
