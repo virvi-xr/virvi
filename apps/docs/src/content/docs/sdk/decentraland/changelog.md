@@ -11,6 +11,11 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.27.0 — 2026-12-16
+
+- **Duplicate models and images in-world:** duplicate any placed 3D model or image directly from the HUD's Edit bar or Layout panel, placing the new copy right in front of you.
+- **In-world sound placement:** place uploaded audio files (`.mp3`, `.ogg`, `.wav`, `.m4a`, `.aac`) directly from the HUD, alongside improved audio playback support.
+
 ## 2.26.2 — 2026-12-13
 
 - **Fix (in-world editing with `sceneId`):** rebuilt `@virvixr/adapter-dcl` into `@virvixr/dcl` so scenes that pass `sceneId` to `createVirvi` receive the 2.26.0 editing role, preview approval, and "Editing is off" panel instead of staying in viewer-only mode. The bundle script now always rebuilds all workspace packages first.
