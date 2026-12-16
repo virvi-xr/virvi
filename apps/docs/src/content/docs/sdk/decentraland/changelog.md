@@ -11,6 +11,10 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.28.0 — 2026-12-16
+
+- **In-world city zones overlay and reconfiguration:** hosts and co-hosts in Virvi City scenes get an opt-in **Zones** toggle inside Scene Layout (zero extra UI for visitors or non-city scenes) that renders local-only 3D building perimeter frames and lets admins walk corners (**Min here** / **Max here**), nudge bounds, and update zone rules live.
+
 ## 2.27.0 — 2026-12-16
 
 - **Duplicate models and images in-world:** duplicate any placed 3D model or image directly from the HUD's Edit bar or Layout panel, placing the new copy right in front of you.

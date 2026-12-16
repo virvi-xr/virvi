@@ -736,4 +736,24 @@ export class VirviHttpClient {
       body: JSON.stringify({ sceneId, panel }),
     })
   }
+
+  // ── Virvi City Zoned Buildings (admin-only in-world visual overlay & reconfigure) ──
+
+  async listSceneCityBuildings(sceneId: string): Promise<{ buildings: any[] }> {
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/city-buildings`)
+  }
+
+  async updateCityBuilding(
+    buildingId: string,
+    body: {
+      zone?: string
+      area?: { minX: number; maxX: number; minZ: number; maxZ: number }
+      zoneRules?: { allowAudio?: boolean; allowVideo?: boolean; allowModels?: boolean; allowImages?: boolean; maxItems?: number }
+    },
+  ): Promise<{ building: any }> {
+    return this._fetch(`/api/city/buildings/${encodeURIComponent(buildingId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })
+  }
 }

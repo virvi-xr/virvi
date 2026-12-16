@@ -400,7 +400,23 @@ export async function updateCityBuilding(buildingId: string, raw: Partial<Create
     patch.status = raw.status
   }
 
-  const [updated] = await db.update(cityBuildings).set(patch).where(eq(cityBuildings.id, buildingId)).returning()
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx.update(cityBuildings).set(patch).where(eq(cityBuildings.id, buildingId)).returning()
+    if (patch.area) {
+      // Keep any active tenant's scoped scene_roles.area in lockstep with the reconfigured building boundary.
+      const activeLeases = await tx
+        .select({ sceneRoleId: cityBuildingLeases.sceneRoleId })
+        .from(cityBuildingLeases)
+        .where(and(eq(cityBuildingLeases.buildingId, buildingId), eq(cityBuildingLeases.status, 'active')))
+      const roleIds = activeLeases
+        .map((l) => l.sceneRoleId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      if (roleIds.length > 0) {
+        await tx.update(sceneRoles).set({ area: patch.area }).where(inArray(sceneRoles.id, roleIds))
+      }
+    }
+    return row
+  })
   return updated
 }
 

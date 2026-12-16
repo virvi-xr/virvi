@@ -62,6 +62,21 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
     }
   }
 
+  // Allows host/co-host/admin edits from either the web dashboard or a verified in-world HUD wallet session
+  // (preview passes, guests, trials, and read-only keys remain blocked).
+  const requireBuildingEditor = async (
+    request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string; viaApiKey?: boolean; readOnlyKey?: boolean } },
+    reply: FastifyReply,
+  ) => {
+    const u = request.user
+    if (!u || u.trial || u.guest || u.via === 'preview' || u.readOnlyKey) {
+      return reply.status(403).send({
+        error: 'account_required',
+        message: 'Sign in as a scene host or co-host to reconfigure Virvi City buildings.',
+      })
+    }
+  }
+
   // Public catalog of listed Virvi City buildings
   app.get<{ Querystring: { zone?: string; sceneId?: string } }>('/api/city/buildings', async (request, reply) => {
     reply.header('Cache-Control', 'public, max-age=30')
@@ -109,10 +124,10 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
     },
   )
 
-  // Owner / co-host: update a building
+  // Owner / co-host: update a building (dashboard or verified in-world HUD host/co-host)
   app.patch<{ Params: { id: string }; Body: Partial<CreateCityBuildingInput> & { status?: unknown } }>(
     '/api/city/buildings/:id',
-    { preHandler: [authenticate, requireInteractiveAccount] },
+    { preHandler: [authenticate, requireBuildingEditor] },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store')
       const { id } = request.params

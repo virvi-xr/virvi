@@ -33,6 +33,12 @@ import type {
 import { HUDPanelType, WidgetControlType } from '@virvixr/shared'
 import type { EditArea, EntityHandle, WorldStatus } from '@virvixr/shared'
 import { tenantAreaLine } from './tenant-area.js'
+import {
+  cityZoneLabel,
+  formatHudAreaSummary,
+  type HUDCityBuilding,
+  type HUDCityZoneDraft,
+} from './city-zones.js'
 import type { OffPanel } from './editing-off.js'
 import type { VirviConnectionState, HUDMediaStatus } from '@virvixr/core'
 import type { UploadToken } from '@virvixr/client'
@@ -119,6 +125,12 @@ interface HUDState {
   layout: HUDLayoutItem[]
   layoutLoaded: boolean
   layoutFailed: boolean
+  // Admin-only opt-in Virvi City zones overlay & inline reconfigure drawer (zero bloat for visitors/non-city scenes)
+  cityBuildings: HUDCityBuilding[]
+  zonesVisible: boolean
+  zoneSelectedId: string | null
+  zoneDraft: HUDCityZoneDraft | null
+  zoneBusy: boolean
   editMessage: { text: string; error: boolean; action?: { label: string; action: string } } | null
   confirmDelete: string | null
   /** The layout row whose "remove every copy" is awaiting confirmation (LIV-12). */
@@ -221,6 +233,7 @@ const canEditAll = () => state.sceneRole === 'host' || state.sceneRole === 'coho
 const isTenant = () => !canEditAll() && !!state.editAreas && state.editAreas.length > 0
 /** May place, move and remove items: everyone who edits, tenants included. */
 const canEdit = () => canEditAll() || isTenant()
+const canManageZones = () => (state.sceneRole === 'host' || state.sceneRole === 'cohost') && !state.rolesHidden
 type RolesData = { hostWallets: string[]; roles: { wallet: string; role: string; area?: EditArea | null; displayName?: string | null }[] }
 
 const state: HUDState = {
@@ -266,6 +279,11 @@ const state: HUDState = {
   layout: [],
   layoutLoaded: false,
   layoutFailed: false,
+  cityBuildings: [],
+  zonesVisible: false,
+  zoneSelectedId: null,
+  zoneDraft: null,
+  zoneBusy: false,
   editMessage: null,
   confirmDelete: null,
   confirmClear: null,
@@ -988,11 +1006,26 @@ function SceneLayoutPanel() {
           <Label value={tenantAreaLine(state.editAreas!)} fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%', height: 28, margin: { bottom: 4 } }} />
         )}
         {editable && state.hudMode === 'scene' && (
-          <UiEntity uiTransform={{ width: '100%', margin: { bottom: 6 } }}>
-            <Button label="Edit layout" color={C.accent} height={30} fontSize={11}
-              onPress={() => { state.activePanel = null; onPanelChanged?.(null); onSceneAction?.('edit_enter') }} />
+          <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', margin: { bottom: 6 } }}>
+            <UiEntity uiTransform={{ flexGrow: 1 }}>
+              <Button label="Edit layout" color={C.accent} height={30} fontSize={11}
+                onPress={() => { state.activePanel = null; onPanelChanged?.(null); onSceneAction?.('edit_enter') }} />
+            </UiEntity>
+            {canManageZones() && state.cityBuildings.length > 0 && (
+              <UiEntity uiTransform={{ margin: { left: 6 } }}>
+                <Button
+                  label={state.zonesVisible ? 'Hide zones' : 'Zones'}
+                  color={state.zonesVisible ? C.accent : C.bgCard}
+                  width={state.zonesVisible ? 84 : 66}
+                  height={30}
+                  fontSize={11}
+                  onPress={() => onSceneAction?.('zones_toggle')}
+                />
+              </UiEntity>
+            )}
           </UiEntity>
         )}
+        {canManageZones() && state.zonesVisible && state.cityBuildings.length > 0 && <CityZonesCard />}
         {elements.length === 0 ? (
           <UiEntity uiTransform={{ width: '100%', padding: 16, flexDirection: 'column', alignItems: 'center' }}>
             <Label value={state.layoutFailed ? "Couldn't load the layout" : state.layoutLoaded ? 'No elements yet' : 'Loading…'} fontSize={12} color={C.textDim} />
@@ -1126,6 +1159,148 @@ function SceneLayoutPanel() {
         {editable && state.clicking && <ClickEditor />}
         {editable && state.framing && <FrameEditor />}
         {editable && state.hudMode === 'remote' && state.remoteEditing && <RemoteTransformEditor />}
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
+/**
+ * Compact admin-only Virvi City zones drawer (only mounted while a host/co-host has toggled "Zones" ON).
+ * Paired with the local 3D perimeter overlay so admins can walk corners and adjust bounds/zoning in-world
+ * without adding extra tabs or clutter for visitors or regular editing.
+ */
+function CityZonesCard() {
+  const list = state.cityBuildings
+  if (list.length === 0) return null
+  const idx = Math.max(0, list.findIndex((b) => b.id === state.zoneSelectedId))
+  const building = list[idx] ?? list[0]
+  const draft = state.zoneDraft && state.zoneDraft.buildingId === building.id ? state.zoneDraft : null
+  const area = draft ? draft.area : building.area
+  const zone = draft ? draft.zone : building.zone
+  const allowAudio = draft ? draft.allowAudio : building.zoneRules.allowAudio
+  const dirty =
+    !!draft &&
+    (draft.zone !== building.zone ||
+      draft.allowAudio !== building.zoneRules.allowAudio ||
+      draft.area.minX !== building.area.minX ||
+      draft.area.maxX !== building.area.maxX ||
+      draft.area.minZ !== building.area.minZ ||
+      draft.area.maxZ !== building.area.maxZ)
+  const busy = state.zoneBusy
+
+  return (
+    <UiEntity
+      uiTransform={{ width: '100%', padding: 8, margin: { bottom: 6 }, flexDirection: 'column' }}
+      uiBackground={{ color: C.bgCard }}
+    >
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 4 } }}>
+        <Label value={`Zones (${idx + 1}/${list.length})`} fontSize={10} color={C.accentText} />
+        <Label value={building.status === 'leased' ? 'Leased' : building.status === 'maintenance' ? 'Maint.' : 'Open'} fontSize={10} color={C.textDim} />
+      </UiEntity>
+
+      {/* Building selector */}
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 4 } }}>
+        {list.length > 1 && (
+          <Button label="<" width={26} height={24} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_select', { delta: -1 }) }} />
+        )}
+        <Label
+          value={building.name.length > 22 ? `${building.name.slice(0, 21)}…` : building.name}
+          fontSize={11}
+          color={C.text}
+          uiTransform={{ flexGrow: 1, height: 22 }}
+        />
+        {list.length > 1 && (
+          <Button label=">" width={26} height={24} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_select', { delta: 1 }) }} />
+        )}
+      </UiEntity>
+
+      {/* Bounds summary */}
+      <Label
+        value={formatHudAreaSummary(area)}
+        fontSize={10}
+        color={C.textDim}
+        textAlign="middle-left"
+        uiTransform={{ width: '100%', height: 18, margin: { bottom: 4 } }}
+      />
+
+      {/* Stand-and-mark corner buttons */}
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', margin: { bottom: 4 } }}>
+        <UiEntity uiTransform={{ flexGrow: 1, margin: { right: 4 } }}>
+          <Button label="Min here" height={24} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_set_corner', { buildingId: building.id, corner: 'min' }) }} />
+        </UiEntity>
+        <UiEntity uiTransform={{ flexGrow: 1 }}>
+          <Button label="Max here" height={24} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_set_corner', { buildingId: building.id, corner: 'max' }) }} />
+        </UiEntity>
+      </UiEntity>
+
+      {/* Edge nudge rows */}
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 3 } }}>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Label value="X-" fontSize={10} color={C.textDim} uiTransform={{ width: 20 }} />
+          <Button label="-" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'minX', delta: -1 }) }} />
+          <UiEntity uiTransform={{ width: 2 }} />
+          <Button label="+" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'minX', delta: 1 }) }} />
+        </UiEntity>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Label value="X+" fontSize={10} color={C.textDim} uiTransform={{ width: 20 }} />
+          <Button label="-" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxX', delta: -1 }) }} />
+          <UiEntity uiTransform={{ width: 2 }} />
+          <Button label="+" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxX', delta: 1 }) }} />
+        </UiEntity>
+      </UiEntity>
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 5 } }}>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Label value="Z-" fontSize={10} color={C.textDim} uiTransform={{ width: 20 }} />
+          <Button label="-" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'minZ', delta: -1 }) }} />
+          <UiEntity uiTransform={{ width: 2 }} />
+          <Button label="+" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'minZ', delta: 1 }) }} />
+        </UiEntity>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Label value="Z+" fontSize={10} color={C.textDim} uiTransform={{ width: 20 }} />
+          <Button label="-" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxZ', delta: -1 }) }} />
+          <UiEntity uiTransform={{ width: 2 }} />
+          <Button label="+" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxZ', delta: 1 }) }} />
+        </UiEntity>
+      </UiEntity>
+
+      {/* Zone + Audio row */}
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', margin: { bottom: 5 } }}>
+        <UiEntity uiTransform={{ flexGrow: 1, margin: { right: 4 } }}>
+          <Button label={`Zone: ${cityZoneLabel(zone)}`} height={24} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_cycle_zone', { buildingId: building.id }) }} />
+        </UiEntity>
+        <Button label={allowAudio ? 'Audio: ON' : 'Audio: OFF'} width={76} height={24} fontSize={10}
+          onPress={() => { if (!busy) onSceneAction?.('zones_toggle_audio', { buildingId: building.id }) }} />
+      </UiEntity>
+
+      {/* Save / Reset row */}
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center' }}>
+        <UiEntity uiTransform={{ flexGrow: 1, margin: { right: dirty ? 4 : 0 } }}>
+          <Button
+            label={busy ? 'Saving…' : 'Save zone'}
+            color={dirty ? C.accent : C.bgLight}
+            textColor={dirty ? C.text : C.textDim}
+            height={24}
+            fontSize={10}
+            onPress={() => { if (!busy && dirty) onSceneAction?.('zones_save', { buildingId: building.id }) }}
+          />
+        </UiEntity>
+        {dirty && (
+          <Button label="Reset" width={58} height={24} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_reset') }} />
+        )}
       </UiEntity>
     </UiEntity>
   )
@@ -2952,9 +3127,38 @@ export class DclHUDRenderer implements HUDRenderer {
     state.setupOffer = false
     if (role !== 'host') state.confirmTransfer = null
     if (role === 'viewer') state.updateNotice = null
-    if (role !== 'host' && role !== 'cohost' && state.activePanel === HUDPanelType.ROLES) state.activePanel = null
+    if (role !== 'host' && role !== 'cohost') {
+      if (state.activePanel === HUDPanelType.ROLES) state.activePanel = null
+      state.cityBuildings = []
+      state.zonesVisible = false
+      state.zoneSelectedId = null
+      state.zoneDraft = null
+    }
     if (role === 'viewer' && state.activePanel === HUDPanelType.RAFFLE) state.activePanel = null
     if (role === 'viewer' && state.activePanel === HUDPanelType.WIDGETS) state.activePanel = null
+  }
+
+  setCityBuildings(buildings: HUDCityBuilding[]): void {
+    state.cityBuildings = buildings
+    if (buildings.length === 0) {
+      state.zonesVisible = false
+      state.zoneSelectedId = null
+      state.zoneDraft = null
+    } else if (!state.zoneSelectedId || !buildings.some((b) => b.id === state.zoneSelectedId)) {
+      state.zoneSelectedId = buildings[0].id
+    }
+  }
+
+  setZoneState(patch: {
+    visible?: boolean
+    selectedId?: string | null
+    draft?: HUDCityZoneDraft | null
+    busy?: boolean
+  }): void {
+    if (patch.visible !== undefined) state.zonesVisible = patch.visible
+    if (patch.selectedId !== undefined) state.zoneSelectedId = patch.selectedId
+    if (patch.draft !== undefined) state.zoneDraft = patch.draft
+    if (patch.busy !== undefined) state.zoneBusy = patch.busy
   }
 
   setUpdateNotice(notice: string | null): void {

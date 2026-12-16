@@ -28,6 +28,16 @@ import { startVirviAnalytics, getAnalyticsSceneRef } from './analytics.js'
 import { DclHUDRenderer, setSceneActionHandler } from './DclHUDRenderer.js'
 import { widgetRows, withWidgetValue } from './widgets.js'
 import { DclEditMode } from './transform/edit-mode.js'
+import { ZoneOverlay } from './transform/zone-overlay.js'
+import {
+  HUD_ZONE_DEFAULT_AUDIO,
+  nextCityZone,
+  normalizeHudCityBuilding,
+  nudgeCityArea,
+  setCornerFromPosition,
+  type HUDCityBuilding,
+  type HUDCityZoneDraft,
+} from './city-zones.js'
 import { friendlyEditError, friendlyRenameError, editBlockedMessage, createReconnector, DISCONNECTED } from './edit-errors.js'
 import { applyPresetsChange, friendlyPresetError, nextSwitchFrom, presetsFromScene, type HUDPreset } from './presets.js'
 import { DELAY_STEP_MINUTES, showControlError, showControlNote, showingsFromApi, type ShowControl } from './showings.js'
@@ -257,6 +267,8 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
 
   // In-world transform tools: one edit mode per Virvi, only for members who can edit (HUD actions drive it)
   let editMode: DclEditMode | null = null
+  // Admin-only opt-in 3D zone boundary overlay for Virvi City scenes (0 entities unless toggled ON)
+  const zoneOverlay = new ZoneOverlay()
   // LIV-32: a tenant (an editor limited to an area) comes in as 'viewer' with the areas they may edit inside
   let editAreas: EditArea[] | null = null
   // Live library + missing-model subscriptions of the current connected handler (replaced on reinstall)
@@ -308,6 +320,42 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
     let media: SceneLibraryItem[] = []
     let layout: HUDLayoutItem[] = []
     let presets: HUDPreset[] = []
+    let cityBuildings: HUDCityBuilding[] = []
+    let zonesVisible = false
+    let zoneSelectedId: string | null = null
+    let zoneDraft: HUDCityZoneDraft | null = null
+    const syncZoneOverlay = () => {
+      if (!managesRoles() || !zonesVisible || cityBuildings.length === 0) {
+        zoneOverlay.clear()
+        return
+      }
+      zoneOverlay.update(true, cityBuildings, zoneSelectedId, zoneDraft)
+    }
+    const refreshCityBuildings = async () => {
+      if (!managesRoles()) {
+        cityBuildings = []
+        zonesVisible = false
+        zoneSelectedId = null
+        zoneDraft = null
+        zoneOverlay.clear()
+        renderer?.setCityBuildings([])
+        return
+      }
+      const res = await virvi.httpClient.listSceneCityBuildings(sceneId).catch(() => null)
+      if (!res || !Array.isArray(res.buildings)) return
+      cityBuildings = res.buildings
+        .map(normalizeHudCityBuilding)
+        .filter((b): b is HUDCityBuilding => b !== null)
+      if (cityBuildings.length === 0) {
+        zonesVisible = false
+        zoneSelectedId = null
+        zoneDraft = null
+      } else if (!zoneSelectedId || !cityBuildings.some((b) => b.id === zoneSelectedId)) {
+        zoneSelectedId = cityBuildings[0].id
+      }
+      renderer?.setCityBuildings(cityBuildings)
+      syncZoneOverlay()
+    }
     // The next scheduled switch (LIV-86). Best effort: without it the presets still work.
     const refreshNextSwitch = async () => {
       // A preview pass is refused the schedules (and sees no presets section)
@@ -462,6 +510,11 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       ((): () => void => { renderer?.setWidgets(widgetRows(virvi.listWidgets())); return () => {} })(),
       () => virvi.events.off('connection_lost', onConnectionLost),
       () => reconnector.stop(),
+      () => {
+        zonesVisible = false
+        zoneDraft = null
+        zoneOverlay.clear()
+      },
     ]
     virvi.events.on('connection_lost', onConnectionLost)
     // Upload link: minted on the press, kept only while the Upload view is open
@@ -498,6 +551,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       const preset = await activePreset()
       layout = (preset?.elements ?? []).filter((el: any) => LAYOUT_TYPES.has(el.type)).map((el: any) => toLayoutItem(el))
       renderer?.setLayout(layout)
+      if (managesRoles()) void refreshCityBuildings()
     }
     let publishUrl: string | null = null // the Publish action's target, set when a model is placed
     const place = async (assetId: string) => {
@@ -583,6 +637,112 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
         if (action === 'edit_duplicate') editMode.duplicate()
         if (action === 'edit_value' && ['x', 'y', 'z'].includes(data?.axis) && typeof data?.value === 'number') {
           editMode.setValue(data.axis, data.value)
+        }
+        return
+      }
+
+      // Admin-only opt-in Virvi City zone boundaries overlay & quick in-world reconfigure
+      if (action.startsWith('zones_')) {
+        if (!managesRoles()) return
+        const ensureDraft = (buildingId: string): HUDCityZoneDraft | null => {
+          const b = cityBuildings.find((x) => x.id === buildingId)
+          if (!b) return null
+          if (zoneDraft && zoneDraft.buildingId === b.id) return zoneDraft
+          zoneDraft = { buildingId: b.id, zone: b.zone, area: { ...b.area }, allowAudio: b.zoneRules.allowAudio }
+          return zoneDraft
+        }
+        if (action === 'zones_toggle') {
+          zonesVisible = !zonesVisible
+          if (zonesVisible && !zoneSelectedId && cityBuildings.length > 0) zoneSelectedId = cityBuildings[0].id
+          if (!zonesVisible) zoneDraft = null
+          renderer?.setZoneState({ visible: zonesVisible, selectedId: zoneSelectedId, draft: zoneDraft })
+          syncZoneOverlay()
+          return
+        }
+        if (action === 'zones_select' && cityBuildings.length > 0) {
+          const curIdx = Math.max(0, cityBuildings.findIndex((b) => b.id === zoneSelectedId))
+          const delta = data?.delta === -1 ? -1 : 1
+          const nextIdx = (curIdx + delta + cityBuildings.length) % cityBuildings.length
+          zoneSelectedId = cityBuildings[nextIdx].id
+          zoneDraft = null
+          renderer?.setZoneState({ selectedId: zoneSelectedId, draft: null })
+          syncZoneOverlay()
+          return
+        }
+        if (action === 'zones_reset') {
+          zoneDraft = null
+          renderer?.setZoneState({ draft: null })
+          syncZoneOverlay()
+          return
+        }
+        if (action === 'zones_nudge') {
+          const d = ensureDraft(String(data?.buildingId || zoneSelectedId || ''))
+          const edge = data?.edge
+          const delta = typeof data?.delta === 'number' ? data.delta : 0
+          if (!d || !['minX', 'maxX', 'minZ', 'maxZ'].includes(edge) || !delta) return
+          zoneDraft = { ...d, area: nudgeCityArea(d.area, edge, delta) }
+          renderer?.setZoneState({ draft: zoneDraft })
+          syncZoneOverlay()
+          return
+        }
+        if (action === 'zones_set_corner') {
+          const d = ensureDraft(String(data?.buildingId || zoneSelectedId || ''))
+          const corner = data?.corner === 'max' ? 'max' : 'min'
+          const pos = Transform.getOrNull(engine.PlayerEntity)?.position
+          if (!d || !pos) {
+            renderer?.setEditMessage("Couldn't read your current position", true)
+            return
+          }
+          zoneDraft = { ...d, area: setCornerFromPosition(d.area, corner, { x: pos.x, z: pos.z }) }
+          renderer?.setZoneState({ draft: zoneDraft })
+          syncZoneOverlay()
+          return
+        }
+        if (action === 'zones_cycle_zone') {
+          const d = ensureDraft(String(data?.buildingId || zoneSelectedId || ''))
+          if (!d) return
+          const nextZ = nextCityZone(d.zone)
+          zoneDraft = { ...d, zone: nextZ, allowAudio: HUD_ZONE_DEFAULT_AUDIO[nextZ] }
+          renderer?.setZoneState({ draft: zoneDraft })
+          syncZoneOverlay()
+          return
+        }
+        if (action === 'zones_toggle_audio') {
+          const d = ensureDraft(String(data?.buildingId || zoneSelectedId || ''))
+          if (!d) return
+          zoneDraft = { ...d, allowAudio: !d.allowAudio }
+          renderer?.setZoneState({ draft: zoneDraft })
+          return
+        }
+        if (action === 'zones_save') {
+          const bId = String(data?.buildingId || zoneSelectedId || '')
+          const b = cityBuildings.find((x) => x.id === bId)
+          const d = zoneDraft && zoneDraft.buildingId === bId ? zoneDraft : null
+          if (!b || !d || busy) return
+          busy = true
+          renderer?.setZoneState({ busy: true })
+          try {
+            const { building: updatedRaw } = await virvi.httpClient.updateCityBuilding(b.id, {
+              zone: d.zone,
+              area: d.area,
+              zoneRules: { ...b.zoneRules, allowAudio: d.allowAudio },
+            })
+            const normalized = normalizeHudCityBuilding(updatedRaw)
+            if (normalized) {
+              cityBuildings = cityBuildings.map((x) => (x.id === normalized.id ? normalized : x))
+            }
+            zoneDraft = null
+            renderer?.setCityBuildings(cityBuildings)
+            renderer?.setZoneState({ draft: null })
+            syncZoneOverlay()
+            renderer?.setEditMessage(`Saved ${b.name} zone`)
+          } catch (err) {
+            renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true)
+          } finally {
+            busy = false
+            renderer?.setZoneState({ busy: false })
+          }
+          return
         }
         return
       }

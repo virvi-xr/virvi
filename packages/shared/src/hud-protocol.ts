@@ -18,14 +18,14 @@ export const REDEPLOY_REQUIRED = 'redeploy_required'
  * HUD released before 2.14.0. (2.20.0 and 2.21.0 went out reporting the release before theirs: 2.19.0 and 2.20.0.)
  */
 export const HUD_VERSION_HEADER = 'x-virvi-hud-version'
-export const DCL_HUD_VERSION = '2.27.0'
+export const DCL_HUD_VERSION = '2.28.0'
 
 /**
  * The newest version a published HUD reports, which the dashboard compares scenes against. Unlike DCL_HUD_VERSION it
  * moves only once a release is on npm, so nobody is told to update to a version they can't install. 2.20.0 is what
  * the published 2.21.0 reported.
  */
-export const DCL_HUD_LATEST = '2.26.2'
+export const DCL_HUD_LATEST = '2.27.0'
 
 /** "2.13.0" → [2, 13, 0]; null for anything that isn't three whole numbers. */
 export function parseHudVersion(v: unknown): [number, number, number] | null {

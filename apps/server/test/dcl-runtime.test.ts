@@ -12,7 +12,15 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(33)
+    expect(DCL_RUNTIME_VERSION).toBe(34)
+  })
+
+  it('carries admin-only opt-in city zones 3D overlay and corner controls and zero XHR calls (v34)', async () => {
+    const src = Buffer.from((await runtimeFiles(34)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('zones_toggle')
+    expect(src).toContain('zones_set_corner')
+    expect(src).toContain('Hide zones')
+    expect(src).not.toContain('new XMLHttpRequest')
   })
 
   it('carries HUD sound upload and placement support and zero XHR calls (v33)', async () => {

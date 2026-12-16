@@ -263,4 +263,89 @@ describe('Virvi City Zoned Buildings, Boundaries, Zone Rules & Non-Destructive A
 
     await app.close()
   })
+
+  it('reconfigures a building area and zoning and immediately syncs the active tenant edit boundary', async () => {
+    const app = await testApp()
+    const owner = await createUser({ email: 'zoning-admin@virvi.io' })
+    const ownerToken = await tokenFor(owner)
+    const { scene, preset } = await createScene(owner, 'Virvi City Zoning')
+
+    const createdRes = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${scene.id}/city-buildings`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        name: 'West Arcade #1',
+        zone: 'storefront',
+        area: { minX: 0, maxX: 10, minZ: 0, maxZ: 10 },
+      },
+    })
+    expect(createdRes.statusCode).toBe(201)
+    const building = createdRes.json().building
+
+    const tenant = await createUser({ email: 'arcade-tenant@example.com' })
+    const tenantToken = await tokenFor(tenant)
+    const claimRes = await app.inject({
+      method: 'POST',
+      url: `/api/city/buildings/${building.id}/lease`,
+      headers: { authorization: `Bearer ${tenantToken}` },
+    })
+    expect(claimRes.statusCode).toBe(201)
+
+    const modelRes = await app.inject({
+      method: 'POST',
+      url: `/api/presets/${preset.id}/elements`,
+      headers: { authorization: `Bearer ${tenantToken}` },
+      payload: { type: 'model', name: 'Booth Counter', properties: { modelSrc: 'https://cdn.example/counter.glb' } },
+    })
+    expect(modelRes.statusCode).toBe(201)
+    const counterId = modelRes.json().element.id
+
+    // Outside initial 0..10 bounds is refused
+    const beforePlace = await app.inject({
+      method: 'POST',
+      url: `/api/elements/${counterId}/instances`,
+      headers: { authorization: `Bearer ${tenantToken}` },
+      payload: { position: { x: 15, y: 0, z: 15 } },
+    })
+    expect(beforePlace.statusCode).toBe(403)
+    expect(beforePlace.json().error).toBe('outside_area')
+
+    // Admin expands area to 0..20 and re-zones to studio with audio enabled
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/city/buildings/${building.id}`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        zone: 'studio',
+        area: { minX: 0, maxX: 20, minZ: 0, maxZ: 20 },
+        zoneRules: { allowAudio: true, allowVideo: true, allowModels: true, allowImages: true, maxItems: 60 },
+      },
+    })
+    expect(patchRes.statusCode).toBe(200)
+    expect(patchRes.json().building).toMatchObject({
+      zone: 'studio',
+      area: { minX: 0, maxX: 20, minZ: 0, maxZ: 20 },
+    })
+    expect(patchRes.json().building.zoneRules.allowAudio).toBe(true)
+
+    // Tenant can now place at (15, 0, 15) AND add audio immediately!
+    const afterPlace = await app.inject({
+      method: 'POST',
+      url: `/api/elements/${counterId}/instances`,
+      headers: { authorization: `Bearer ${tenantToken}` },
+      payload: { position: { x: 15, y: 0, z: 15 } },
+    })
+    expect(afterPlace.statusCode).toBe(201)
+
+    const afterAudio = await app.inject({
+      method: 'POST',
+      url: `/api/presets/${preset.id}/elements`,
+      headers: { authorization: `Bearer ${tenantToken}` },
+      payload: { type: 'sound', name: 'Studio Monitor', properties: { audioSrc: 'https://cdn.example/loop.mp3' } },
+    })
+    expect(afterAudio.statusCode).toBe(201)
+
+    await app.close()
+  })
 })
