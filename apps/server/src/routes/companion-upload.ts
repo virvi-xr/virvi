@@ -33,7 +33,7 @@ import { reserveModel, fillModel, withoutUploadCode } from '../library/model-upl
 import { moveMediaModel } from '../library/move-media-models.js'
 import { classifyUpload, isModelFile, MODEL_MAX_BYTES, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 
-const KINDS = ['image', 'model', 'video'] as const
+const KINDS = ['image', 'model', 'video', 'audio'] as const
 type UploadKind = (typeof KINDS)[number]
 const MAX_UPLOAD_BASE64_LEN = Math.ceil((Math.max(VIDEO_MAX_BYTES, MODEL_MAX_BYTES) * 4) / 3) + 16
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
@@ -41,7 +41,9 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 /** The kind of a classified (allowlisted) content type. */
 function kindOf(contentType: string): UploadKind {
   if (contentType === 'model/gltf-binary') return 'model'
-  return contentType.startsWith('video/') ? 'video' : 'image'
+  if (contentType.startsWith('video/')) return 'video'
+  if (contentType.startsWith('audio/')) return 'audio'
+  return 'image'
 }
 
 const uploadUrlFor = (code: string) => `${config.webAppUrl}/u/${code}`
@@ -111,7 +113,7 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
         kinds?: unknown
       }
       const kinds = Array.isArray(body.kinds) ? KINDS.filter((k) => (body.kinds as unknown[]).includes(k)) : null
-      if (kinds && kinds.length === 0) return reply.status(400).send({ error: 'kinds must include image, model or video' })
+      if (kinds && kinds.length === 0) return reply.status(400).send({ error: 'kinds must include image, model, video or audio' })
       let sceneId: string | null = null
       if (body.sceneId !== undefined && body.sceneId !== null && body.sceneId !== '') {
         if (typeof body.sceneId !== 'string' || !isUuid(body.sceneId)) return reply.status(403).send({ error: 'forbidden' })

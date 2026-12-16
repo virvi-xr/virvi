@@ -5,7 +5,7 @@ import { mediaAssets } from '../db/schema.js'
 import { assertStorageQuota } from './quota.js'
 import { createStorage } from '../storage/index.js'
 import { classifyUpload, extensionFor, isModelFile } from '../storage/upload-policy.js'
-import { isVideo, probeDuration } from './probe.js'
+import { isAudio, isVideo, probeDuration } from './probe.js'
 import { screenAndFlagMediaUpload } from '../moderation/content-reports.js'
 
 const storage = createStorage()
@@ -65,7 +65,7 @@ export async function fillMedia(assetId: string, buffer: Buffer): Promise<MediaR
     // Quota was checked against the declared size: never store more than that
     if (buffer.length > asset.sizeBytes) throw new StoreMediaError(413, { error: 'too_large' })
     const key = `${asset.ownerId}/${randomUUID()}.${extensionFor(verdict.contentType)}`
-    const metadata = isVideo(verdict.contentType) ? await withDuration(asset.metadata, buffer) : asset.metadata
+    const metadata = isVideo(verdict.contentType) || isAudio(verdict.contentType) ? await withDuration(asset.metadata, buffer) : asset.metadata
     const publicUrl = await storage.upload(key, buffer, verdict.contentType)
     const [stored] = await db.update(mediaAssets)
       .set({ status: 'ready', error: null, storageKey: key, publicUrl, sizeBytes: buffer.length, metadata })

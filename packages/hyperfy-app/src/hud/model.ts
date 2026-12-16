@@ -340,9 +340,10 @@ export const NO_STREAMS = 'No streams yet: set one up on the Streaming page at v
 export interface AssetEntry {
   id: string
   name: string
-  /** The model file to place. */
+  /** The model or audio file to place. */
   src: string
   source: AssetTab
+  kind?: 'model' | 'audio'
 }
 
 /** The HUD's own state (what panel is open, what was loaded or typed). */
@@ -742,7 +743,7 @@ export function hudModel(state: HudState): HudViewModel {
   const omSessionIdx = omConsole && omSessions ? omSessions.findIndex((s) => s.id === omConsole.session.id) : -1
 
   const selectedPlanItem = e.selectedKey ? state.plan.find((p) => p.key === e.selectedKey) : undefined
-  const canDuplicate = selectedPlanItem?.kind === 'model' || selectedPlanItem?.kind === 'image'
+  const canDuplicate = selectedPlanItem?.kind === 'model' || selectedPlanItem?.kind === 'image' || selectedPlanItem?.kind === 'audio'
 
   return {
     link: linkCard(state.pairing, ui.linking),
@@ -1026,11 +1027,17 @@ export interface PlaceApi {
     /** The new element's name; the URL's file name when absent. */
     name?: string,
   ): Promise<ApiResult<{ elementId: string; instanceId: string }>>
+  placeAudio?(
+    presetId: string,
+    src: string,
+    t: VirviTransform,
+    name?: string,
+  ): Promise<ApiResult<{ elementId: string; instanceId: string }>>
 }
 
 /**
- * Places a model from the asset browser in the active preset: a catalog model is added to the scene library first.
- * Alerts "Added here…" on success (Decentraland shows it after a redeploy), or the failure.
+ * Places a model or sound from the asset browser in the active preset: a catalog model is added to the scene library first.
+ * Alerts "Added here…" on success (Decentraland shows models after a redeploy), or the failure.
  */
 export async function placeAsset(opts: {
   api: PlaceApi
@@ -1044,6 +1051,12 @@ export async function placeAsset(opts: {
     const a = failureAlert(reason)
     if (a) opts.alert(a)
     return false
+  }
+  if (opts.entry.kind === 'audio' && opts.api.placeAudio) {
+    const placed = await opts.api.placeAudio(opts.presetId, opts.entry.src, opts.transform, opts.entry.name)
+    if (!placed.ok) return fail(placed.reason)
+    opts.alert({ kind: 'info', text: 'Added sound here.' })
+    return true
   }
   if (opts.entry.source === 'catalog') {
     const added = await opts.api.addFromCatalog(opts.sceneId, { id: opts.entry.id })

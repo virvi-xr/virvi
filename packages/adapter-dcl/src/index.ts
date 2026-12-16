@@ -86,14 +86,16 @@ function friendlyRoleError(err: unknown): string {
 }
 
 const PLACEABLE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const PLACEABLE_AUDIO_TYPES = new Set(['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/mp4', 'audio/aac', 'audio/webm'])
 const LAYOUT_TYPES = new Set(['image', 'video', 'model', 'sound', 'ad_space'])
 
-/** Images (rendered live) and GLBs (rendered after `npx @virvixr/dcl sync` + redeploy) can be placed from the HUD. */
-function mediaKind(a: SceneLibraryItem): 'image' | 'model' | null {
+/** Images and sounds (rendered live) and GLBs (rendered after `npx @virvixr/dcl sync` + redeploy) can be placed from the HUD. */
+function mediaKind(a: SceneLibraryItem): 'image' | 'model' | 'sound' | null {
   // In-flight and failed uploads have no url yet but still show (with their status)
   if (!a.url && a.status === 'ready') return null
   if (a.kind === 'model') return 'model'
   if (a.contentType && PLACEABLE_IMAGE_TYPES.has(a.contentType)) return 'image'
+  if ((a.contentType && PLACEABLE_AUDIO_TYPES.has(a.contentType)) || /\.(mp3|ogg|wav|m4a|aac)$/i.test(a.name)) return 'sound'
   if (a.contentType === 'model/gltf-binary' || /\.glb$/i.test(a.name)) return 'model'
   return null
 }
@@ -116,7 +118,7 @@ function toHUDMedia(items: SceneLibraryItem[], missingSrcs: string[]): HUDMediaI
  * parcel (the analytics probe relies on the same), so this is already the scene-local space that
  * Virvi instance positions use (the adapter's setTransform applies them as-is).
  */
-function placementInFrontOfPlayer(kind: 'image' | 'model') {
+function placementInFrontOfPlayer(kind: 'image' | 'model' | 'sound') {
   const t = Transform.getOrNull(engine.PlayerEntity)
   const p = t?.position ?? { x: 8, y: 0.9, z: 8 }
   const q = t?.rotation ?? { x: 0, y: 0, z: 0, w: 1 }
@@ -129,7 +131,7 @@ function placementInFrontOfPlayer(kind: 'image' | 'model') {
   return {
     position: {
       x: round(p.x + Math.sin(yaw) * 2),
-      y: round(kind === 'image' ? feet + 1.2 : feet),
+      y: round(kind === 'image' ? feet + 1.2 : kind === 'sound' ? feet + 1 : feet),
       z: round(p.z + Math.cos(yaw) * 2),
     },
     rotation: { x: 0, y: round((((yawDeg + 180) % 360) + 360) % 360), z: 0 },
@@ -468,7 +470,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       uploadUrl = null
       renderer?.setUploadView({ open: true, loading: true, error: null, token: null })
       try {
-        const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ['image', 'model'] })
+        const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ['image', 'model', 'audio'] })
         uploadUrl = token.uploadUrl
         renderer?.setUploadView({ loading: false, token })
       } catch {
@@ -523,7 +525,12 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
         type: kind,
         name: asset.name,
         enabled: true,
-        properties: kind === 'image' ? { textureSrc: asset.url } : { modelSrc: asset.url },
+        properties:
+          kind === 'image'
+            ? { textureSrc: asset.url }
+            : kind === 'sound'
+              ? { audioSrc: asset.url, volume: 1, loop: true, sourceType: 1 }
+              : { modelSrc: asset.url },
       })
       try {
         await virvi.httpClient.createInstance(element.id, { ...where, enabled: true })
@@ -534,7 +541,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       }
       layout = [...layout.filter((el) => el.id !== element.id), { ...toLayoutItem(element), copies: 1 }]
       renderer?.setLayout(layout)
-      if (kind === 'image') {
+      if (kind === 'image' || kind === 'sound') {
         renderer?.setEditMessage(`Placed ${asset.name}`)
         return
       }
@@ -1034,7 +1041,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
         if (action === 'layout_duplicate') {
           const id = String(data?.elementId)
           const item = layout.find((el) => el.id === id)
-          const kind: 'image' | 'model' = item?.type === 'image' ? 'image' : 'model'
+          const kind: 'image' | 'model' | 'sound' = item?.type === 'image' ? 'image' : item?.type === 'sound' ? 'sound' : 'model'
           const where = placementInFrontOfPlayer(kind)
           await virvi.httpClient.duplicateElement(id, {
             mode: 'instance',

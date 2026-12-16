@@ -1329,41 +1329,133 @@ function KioskElementEditor({ element, sceneId, onUpdateElement, onUpdateInstanc
 // Sound Element Editor
 // ---------------------------------------------------------------------------
 
-function SoundElementEditor({ element, onUpdateElement, onUpdateInstance, onDeleteInstance, onAddInstance, onDeleteAllInstances, onDeleteElement }: {
+const AUDIO_ACCEPT = 'audio/*,.mp3,.ogg,.wav,.m4a'
+
+function AudioSourceField({ label, value, onChange, api, sceneId }: {
+  label: string
+  value: string | undefined
+  onChange: (url: string) => void
+  api: ReturnType<typeof import('@/lib/api').useApi>
+  sceneId: string
+}) {
+  const { t } = useI18n()
+  const trial = useTrial()
+  const names = useMediaNames(api, sceneId, value && !sceneTabLocked('media-names', trial) ? [value] : [])
+  const row = imageSourceRow(value, names)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const [showPicker, setShowPicker] = useState(false)
+  const [urlInput, setUrlInput] = useState('')
+  const [uploadError, setUploadError] = useState('')
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploading(true)
+    setUploadError('')
+    try {
+      const base64 = await fileToBase64(file)
+      const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
+      onChange(asset.publicUrl)
+    } catch (err: any) {
+      console.error('Upload failed:', err)
+      setUploadError(uploadErrorMessage(err))
+    }
+    setUploading(false)
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
+  const handlePaste = () => {
+    const url = pastedSource(urlInput)
+    if (!url) return
+    onChange(url)
+    setUrlInput('')
+  }
+
+  return (
+    <div className="space-y-2">
+      <span className="text-xs text-gray-500">{label}</span>
+      {row && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-gray-700 bg-gray-800/50 p-2">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-gray-950 text-lg text-accent/80" aria-hidden="true">♪</span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className={`truncate text-sm ${row.missing ? 'italic text-amber-300' : 'text-gray-300'}`} title={row.title}>{row.label}</p>
+            {value && <audio controls preload="none" src={value} className="h-8 w-full max-w-sm" />}
+          </div>
+          <button type="button" onClick={() => onChange('')} className="shrink-0 text-xs text-red-400 hover:text-red-300">{t('sceneEd.raffleClear')}</button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {sceneTabLocked('uploads', trial) ? (
+          <LockedButton tab="uploads" className="shrink-0 rounded bg-gray-700 px-3 py-1.5 text-sm text-white transition-colors hover:bg-gray-600">{t('sceneEd.core.upload')}</LockedButton>
+        ) : (
+          <label className={`shrink-0 cursor-pointer rounded bg-gray-700 px-3 py-1.5 text-sm text-white transition-colors hover:bg-gray-600 ${uploading ? 'pointer-events-none opacity-50' : ''}`}>
+            {uploading ? t('sceneEd.core.uploading') : t('sceneEd.core.upload')}
+            <input ref={fileRef} type="file" accept={AUDIO_ACCEPT} onChange={handleUpload} className="hidden" />
+          </label>
+        )}
+        {sceneTabLocked('media-library', trial) ? (
+          <LockedButton tab="media-library" className="shrink-0 rounded bg-gray-700 px-3 py-1.5 text-sm text-white transition-colors hover:bg-gray-600">{t('sceneEd.core.mediaLibName')}</LockedButton>
+        ) : (
+          <button type="button" onClick={() => setShowPicker(true)}
+            className="shrink-0 rounded bg-gray-700 px-3 py-1.5 text-sm text-white transition-colors hover:bg-gray-600">
+            {t('sceneEd.core.mediaLibName')}
+          </button>
+        )}
+        <input type="text" value={urlInput} onChange={e => setUrlInput(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') handlePaste() }} onBlur={handlePaste}
+          placeholder="Or paste an audio URL (MP3, OGG, WAV)" aria-label={label}
+          className="min-w-40 flex-1 rounded border border-gray-800 bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400" />
+      </div>
+      {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
+      {showPicker && (
+        <MediaPicker api={api} accept={AUDIO_ACCEPT} onSelect={url => { onChange(url); setShowPicker(false) }} onClose={() => setShowPicker(false)} />
+      )}
+    </div>
+  )
+}
+
+function SoundElementEditor({ element, sceneId, api, onUpdateElement, onUpdateInstance, onDeleteInstance, onAddInstance, onDuplicateInstance, onDeleteAllInstances, onDeleteElement, onDuplicateElement }: {
   element: Element
+  sceneId: string
+  api: ReturnType<typeof import('@/lib/api').useApi>
   onUpdateElement: (id: string, data: Record<string, any>, opts?: SaveOpts) => void | Promise<void>
   onUpdateInstance: (id: string, data: Partial<Instance>, opts?: SaveOpts) => void | Promise<void>
   onDeleteInstance: (id: string) => void
   onAddInstance: (elementId: string) => void
+  onDuplicateInstance: (elementId: string, instanceId: string) => void
   onDeleteAllInstances: (elementId: string) => void
   onDeleteElement: (elementId: string) => void
+  onDuplicateElement: (elementId: string) => void
 }) {
   const { t } = useI18n()
   const props = element.properties || {}
 
-  const updateProp = (key: string, value: any) => {
-    onUpdateElement(element.id, { properties: { ...props, [key]: value } })
+  const updateProps = (patch: Record<string, any>) => {
+    onUpdateElement(element.id, { properties: { ...props, ...patch } })
   }
+
+  const isLoop = props.loop ?? props.sourceType === 1
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-4">
-      <ElementHeader element={element} onUpdateElement={onUpdateElement} onDelete={onDeleteElement} />
+      <ElementHeader element={element} onUpdateElement={onUpdateElement} onDelete={onDeleteElement} onDuplicate={onDuplicateElement} />
 
-      <TextInput label={t('sceneEd.core.audioUrl')} value={props.audioSrc || ''} onChange={v => updateProp('audioSrc', v)} />
+      <AudioSourceField label={t('sceneEd.core.audioUrl')} value={props.audioSrc || ''} onChange={v => updateProps({ audioSrc: v })} api={api} sceneId={sceneId} />
 
       <div className="flex flex-col gap-1">
         <span className="text-xs text-gray-500">{t('sceneEd.core.volume')}</span>
         <div className="flex items-center gap-3">
           <input aria-label={t('sceneEd.core.volume')} type="range" min={0} max={1} step={0.01} value={props.volume ?? 1}
-            onChange={e => updateProp('volume', parseFloat(e.target.value))}
+            onChange={e => updateProps({ volume: parseFloat(e.target.value) })}
             className="flex-1 accent-blue-500" />
           <span className="text-sm text-gray-400 w-10 text-right">{Math.round((props.volume ?? 1) * 100)}%</span>
         </div>
       </div>
 
       <label className="flex items-center gap-2 text-sm text-gray-400">
-        <input type="checkbox" checked={props.loop ?? false}
-          onChange={e => updateProp('loop', e.target.checked)}
+        <input type="checkbox" checked={isLoop}
+          onChange={e => updateProps({ loop: e.target.checked, sourceType: e.target.checked ? 1 : 0 })}
           className="accent-blue-500" />
         {t('sceneEd.core.loop')}
       </label>
@@ -1373,6 +1465,7 @@ function SoundElementEditor({ element, onUpdateElement, onUpdateInstance, onDele
         {element.instances.map(inst => (
           <InstanceEditor key={inst.id} instance={inst} item={element}
             onUpdate={data => onUpdateInstance(inst.id, data)}
+            onDuplicate={() => onDuplicateInstance(element.id, inst.id)}
             onDelete={() => onDeleteInstance(inst.id)} />
         ))}
       </div>
@@ -2142,7 +2235,7 @@ export default function SceneEditorPage() {
       video: { liveSrc: '', offType: 0, volume: 1, isLive: false },
       image: { textureSrc: '' },
       model: { modelSrc: '' },
-      sound: { audioSrc: '', volume: 1, loop: false },
+      sound: { audioSrc: '', volume: 1, loop: false, sourceType: 0 },
       widget: { controlType: 1, value: false, order: 0 },
       ad_space: { shape: '16:9', formats: 'both' },
       claim_point: NEW_KIOSK_PROPERTIES,
@@ -2511,7 +2604,7 @@ export default function SceneEditorPage() {
                 case 'video': return <VideoElementEditor key={el.id} {...editorProps} sceneId={sceneId} screens={filteredElements} api={api} />
                 case 'image': return <ImageElementEditor key={el.id} {...editorProps} onDuplicateInstance={handleDuplicateInstance} onDuplicateElement={handleDuplicateElement} sceneId={sceneId} api={api} />
                 case 'model': return <ModelElementEditor key={el.id} {...editorProps} onDuplicateInstance={handleDuplicateInstance} onDuplicateElement={handleDuplicateElement} onRoomSetSaved={handleRoomSetSaved} api={api} />
-                case 'sound': return <SoundElementEditor key={el.id} {...editorProps} />
+                case 'sound': return <SoundElementEditor key={el.id} {...editorProps} onDuplicateInstance={handleDuplicateInstance} onDuplicateElement={handleDuplicateElement} sceneId={sceneId} api={api} />
                 case 'ad_space': return <AdSpaceElementEditor key={el.id} {...editorProps} sceneId={sceneId} api={api} />
                 case 'claim_point': return <KioskElementEditor key={el.id} {...editorProps} sceneId={sceneId} api={api} />
                 default: return null

@@ -212,7 +212,7 @@ interface HUDState {
 }
 
 type SceneRole = 'host' | 'cohost' | 'editor' | 'viewer'
-export type HUDMediaItem = { id: string; name: string; kind: 'image' | 'model'; status: HUDMediaStatus; error?: string }
+export type HUDMediaItem = { id: string; name: string; kind: 'image' | 'model' | 'sound'; status: HUDMediaStatus; error?: string }
 export type UploadViewState = { open: boolean; loading: boolean; error: string | null; token: UploadToken | null }
 export type { HUDLayoutItem } from './layout.js'
 /** Host, co-hosts and editors: the whole scene (presets, streams, raffles). */
@@ -1389,8 +1389,8 @@ function MediaRow({ asset }: { asset: HUDMediaItem; key?: string }) {
     >
       <UiEntity uiTransform={{ flexDirection: 'column', width: 190 }}>
         <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', width: 190 }}>
-          <Label value={asset.kind === 'model' ? 'GLB' : 'IMG'} fontSize={10}
-            color={asset.kind === 'model' ? C.warning : C.textMuted} uiTransform={{ margin: { right: 6 } }} />
+          <Label value={asset.kind === 'model' ? 'GLB' : asset.kind === 'sound' ? 'SND' : 'IMG'} fontSize={10}
+            color={asset.kind === 'model' ? C.warning : asset.kind === 'sound' ? C.accentText : C.textMuted} uiTransform={{ margin: { right: 6 } }} />
           <Label value={asset.name} fontSize={11} color={C.text} textAlign="middle-left" uiTransform={{ maxWidth: 100 }} />
           <Label value={badge.text} fontSize={10} color={badge.color} textAlign="middle-left" uiTransform={{ margin: { left: 6 } }} />
         </UiEntity>
@@ -1428,7 +1428,7 @@ function UploadView() {
   const hhmm = expires ? `${String(expires.getHours()).padStart(2, '0')}:${String(expires.getMinutes()).padStart(2, '0')}` : ''
   return (
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center', padding: 8 }}>
-      <Label value="Upload models or images" fontSize={13} color={C.text} uiTransform={{ height: 22 }} />
+      <Label value="Upload models, images or sounds" fontSize={13} color={C.text} uiTransform={{ height: 22 }} />
       {loading && <Label value="Making a link…" fontSize={11} color={C.textDim} uiTransform={{ height: 24 }} />}
       {error && <Label value={error} fontSize={11} color={C.dangerText} uiTransform={{ height: 24 }} />}
       {token && (
@@ -1467,12 +1467,12 @@ function AssetBrowserPanel() {
   const editable = canEdit()
   return (
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
-      <PanelHeader title="Scene Library" subtitle="This scene's models and images"
+      <PanelHeader title="Scene Library" subtitle="This scene's models, images and sounds"
         onClose={() => { if (state.upload.open) closeUploadView(); state.activePanel = null }} />
       <UiEntity uiTransform={{ width: '100%', padding: 8, flexDirection: 'column' }}>
         {!editable ? (
           <UiEntity uiTransform={{ width: '100%', padding: 16, flexDirection: 'column', alignItems: 'center' }}>
-            <Label value="Only the host, co-hosts and editors can place models and images" fontSize={11} color={C.textDim} />
+            <Label value="Only the host, co-hosts and editors can place models, images and sounds" fontSize={11} color={C.textDim} />
           </UiEntity>
         ) : state.upload.open ? (
           <UploadView />
@@ -1486,7 +1486,7 @@ function AssetBrowserPanel() {
             )}
             {state.media.length === 0 ? (
               <UiEntity uiTransform={{ width: '100%', padding: 16, flexDirection: 'column', alignItems: 'center' }}>
-                <Label value={state.mediaFailed ? "Couldn't load this scene's models" : state.mediaLoaded ? 'No images or models yet' : 'Loading…'} fontSize={12} color={C.textDim} />
+                <Label value={state.mediaFailed ? "Couldn't load this scene's library" : state.mediaLoaded ? 'No images, models or sounds yet' : 'Loading…'} fontSize={12} color={C.textDim} />
                 {state.mediaLoaded && !state.mediaFailed && (
                   <UiEntity uiTransform={{ margin: { top: 8 } }}>
                     <UploadButton />

@@ -328,7 +328,7 @@ export class HudView {
                 () => a.toggleEnabled(i.elementId, !i.enabled),
                 i.enabled,
               ),
-              ...((i.kind === 'model' || i.kind === 'image') && !i.clearPrompt
+              ...((i.kind === 'model' || i.kind === 'image' || i.kind === 'audio') && !i.clearPrompt
                 ? [this.button('Copy', () => a.duplicateElement(i.elementId))]
                 : []),
               ...(i.copies > 0 && !i.clearPrompt ? [this.button('Clear', () => a.askClear(i.elementId))] : []),

@@ -13091,7 +13091,7 @@ var require_SoundManager = __commonJS({
           audioSrc: data.audioSrc,
           volume: (0, shared_1.normalizeVolume)(data.volume),
           // 0 to 1, as the dashboard stores it
-          sourceType: data.sourceType ?? 0
+          sourceType: data.sourceType ?? (data.loop ? 1 : 0)
         };
         this.configs.set(config.sk, config);
         const key = config.customId || config.sk;
@@ -13149,9 +13149,11 @@ var require_SoundManager = __commonJS({
         if (elementData.audioSrc !== void 0)
           config.audioSrc = elementData.audioSrc;
         if (elementData.volume !== void 0)
-          config.volume = elementData.volume / 100;
+          config.volume = (0, shared_1.normalizeVolume)(elementData.volume);
         if (elementData.sourceType !== void 0)
           config.sourceType = elementData.sourceType;
+        else if (elementData.loop !== void 0)
+          config.sourceType = elementData.loop ? 1 : 0;
         if (elementData.enabled !== void 0)
           config.enabled = elementData.enabled;
         if (elementData.name !== void 0)
@@ -19870,7 +19872,7 @@ function clearCopiesPrompt(item) {
   const what = item.copies === 1 ? "the only copy" : `all ${item.copies} copies`;
   return `Remove ${what} of ${nameOf(item.name)}? The element stays. This can't be undone.`;
 }
-var DUPLICABLE_TYPES = /* @__PURE__ */ new Set(["model", "image"]);
+var DUPLICABLE_TYPES = /* @__PURE__ */ new Set(["model", "image", "sound"]);
 function clearedMessage(name, deleted) {
   if (deleted === 0)
     return `${nameOf(name)} had no copies left`;
@@ -21649,7 +21651,7 @@ function MediaRow({ asset }) {
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center", width: 190 } },
-        ReactEcs4.createElement(Label3, { value: asset.kind === "model" ? "GLB" : "IMG", fontSize: 10, color: asset.kind === "model" ? C2.warning : C2.textMuted, uiTransform: { margin: { right: 6 } } }),
+        ReactEcs4.createElement(Label3, { value: asset.kind === "model" ? "GLB" : asset.kind === "sound" ? "SND" : "IMG", fontSize: 10, color: asset.kind === "model" ? C2.warning : asset.kind === "sound" ? C2.accentText : C2.textMuted, uiTransform: { margin: { right: 6 } } }),
         ReactEcs4.createElement(Label3, { value: asset.name, fontSize: 11, color: C2.text, textAlign: "middle-left", uiTransform: { maxWidth: 100 } }),
         ReactEcs4.createElement(Label3, { value: badge.text, fontSize: 10, color: badge.color, textAlign: "middle-left", uiTransform: { margin: { left: 6 } } })
       ),
@@ -21674,7 +21676,7 @@ function UploadView() {
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column", alignItems: "center", padding: 8 } },
-    ReactEcs4.createElement(Label3, { value: "Upload models or images", fontSize: 13, color: C2.text, uiTransform: { height: 22 } }),
+    ReactEcs4.createElement(Label3, { value: "Upload models, images or sounds", fontSize: 13, color: C2.text, uiTransform: { height: 22 } }),
     loading && ReactEcs4.createElement(Label3, { value: "Making a link\u2026", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }),
     error && ReactEcs4.createElement(Label3, { value: error, fontSize: 11, color: C2.dangerText, uiTransform: { height: 24 } }),
     token && ReactEcs4.createElement(
@@ -21706,7 +21708,7 @@ function AssetBrowserPanel2() {
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
-    ReactEcs4.createElement(PanelHeader, { title: "Scene Library", subtitle: "This scene's models and images", onClose: () => {
+    ReactEcs4.createElement(PanelHeader, { title: "Scene Library", subtitle: "This scene's models, images and sounds", onClose: () => {
       if (state2.upload.open)
         closeUploadView();
       state2.activePanel = null;
@@ -21717,7 +21719,7 @@ function AssetBrowserPanel2() {
       !editable ? ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", padding: 16, flexDirection: "column", alignItems: "center" } },
-        ReactEcs4.createElement(Label3, { value: "Only the host, co-hosts and editors can place models and images", fontSize: 11, color: C2.textDim })
+        ReactEcs4.createElement(Label3, { value: "Only the host, co-hosts and editors can place models, images and sounds", fontSize: 11, color: C2.textDim })
       ) : state2.upload.open ? ReactEcs4.createElement(UploadView, null) : ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", flexDirection: "column" } },
@@ -21730,7 +21732,7 @@ function AssetBrowserPanel2() {
         state2.media.length === 0 ? ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { width: "100%", padding: 16, flexDirection: "column", alignItems: "center" } },
-          ReactEcs4.createElement(Label3, { value: state2.mediaFailed ? "Couldn't load this scene's models" : state2.mediaLoaded ? "No images or models yet" : "Loading\u2026", fontSize: 12, color: C2.textDim }),
+          ReactEcs4.createElement(Label3, { value: state2.mediaFailed ? "Couldn't load this scene's library" : state2.mediaLoaded ? "No images, models or sounds yet" : "Loading\u2026", fontSize: 12, color: C2.textDim }),
           state2.mediaLoaded && !state2.mediaFailed && ReactEcs4.createElement(
             UiEntity4,
             { uiTransform: { margin: { top: 8 } } },
@@ -23799,7 +23801,7 @@ var DclEditMode = class {
       mode: this.session.mode,
       lock: this.session.lock,
       selectedName: sel ? sel.name || sel.element : null,
-      canDuplicate: Boolean(sel && (sel.element === "model" || sel.element === "image")),
+      canDuplicate: Boolean(sel && (sel.element === "model" || sel.element === "image" || sel.element === "sound")),
       dirty: this.session.dirty,
       message: this.message,
       prompt: this.prompt,
@@ -23934,7 +23936,7 @@ var DclEditMode = class {
       return;
     this.scan();
     const sel = this.session.selected;
-    if (!sel || sel.element !== "model" && sel.element !== "image")
+    if (!sel || sel.element !== "model" && sel.element !== "image" && sel.element !== "sound")
       return;
     const t = this.session.draft ?? sel.transform;
     const label = sel.name || sel.element;
@@ -27025,6 +27027,7 @@ function friendlyRoleError(err) {
   return "Something went wrong \u2014 try again";
 }
 var PLACEABLE_IMAGE_TYPES = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+var PLACEABLE_AUDIO_TYPES = /* @__PURE__ */ new Set(["audio/mpeg", "audio/ogg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/aac", "audio/webm"]);
 var LAYOUT_TYPES = /* @__PURE__ */ new Set(["image", "video", "model", "sound", "ad_space"]);
 function mediaKind(a) {
   if (!a.url && a.status === "ready")
@@ -27033,6 +27036,8 @@ function mediaKind(a) {
     return "model";
   if (a.contentType && PLACEABLE_IMAGE_TYPES.has(a.contentType))
     return "image";
+  if (a.contentType && PLACEABLE_AUDIO_TYPES.has(a.contentType) || /\.(mp3|ogg|wav|m4a|aac)$/i.test(a.name))
+    return "sound";
   if (a.contentType === "model/gltf-binary" || /\.glb$/i.test(a.name))
     return "model";
   return null;
@@ -27058,7 +27063,7 @@ function placementInFrontOfPlayer(kind) {
   return {
     position: {
       x: round4(p.x + Math.sin(yaw) * 2),
-      y: round4(kind === "image" ? feet + 1.2 : feet),
+      y: round4(kind === "image" ? feet + 1.2 : kind === "sound" ? feet + 1 : feet),
       z: round4(p.z + Math.cos(yaw) * 2)
     },
     rotation: { x: 0, y: round4(((yawDeg + 180) % 360 + 360) % 360), z: 0 },
@@ -27363,7 +27368,7 @@ async function startVirvi(config) {
       uploadUrl = null;
       renderer?.setUploadView({ open: true, loading: true, error: null, token: null });
       try {
-        const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ["image", "model"] });
+        const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ["image", "model", "audio"] });
         uploadUrl = token.uploadUrl;
         renderer?.setUploadView({ loading: false, token });
       } catch {
@@ -27417,7 +27422,7 @@ async function startVirvi(config) {
         type: kind,
         name: asset.name,
         enabled: true,
-        properties: kind === "image" ? { textureSrc: asset.url } : { modelSrc: asset.url }
+        properties: kind === "image" ? { textureSrc: asset.url } : kind === "sound" ? { audioSrc: asset.url, volume: 1, loop: true, sourceType: 1 } : { modelSrc: asset.url }
       });
       try {
         await virvi.httpClient.createInstance(element.id, { ...where, enabled: true });
@@ -27428,7 +27433,7 @@ async function startVirvi(config) {
       }
       layout = [...layout.filter((el) => el.id !== element.id), { ...toLayoutItem(element), copies: 1 }];
       renderer?.setLayout(layout);
-      if (kind === "image") {
+      if (kind === "image" || kind === "sound") {
         renderer?.setEditMessage(`Placed ${asset.name}`);
         return;
       }
@@ -27976,7 +27981,7 @@ async function startVirvi(config) {
         if (action === "layout_duplicate") {
           const id = String(data?.elementId);
           const item = layout.find((el) => el.id === id);
-          const kind = item?.type === "image" ? "image" : "model";
+          const kind = item?.type === "image" ? "image" : item?.type === "sound" ? "sound" : "model";
           const where = placementInFrontOfPlayer(kind);
           await virvi.httpClient.duplicateElement(id, {
             mode: "instance",

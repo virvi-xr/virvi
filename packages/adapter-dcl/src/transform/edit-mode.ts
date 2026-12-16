@@ -109,7 +109,7 @@ export class DclEditMode implements EditHost {
       mode: this.session.mode,
       lock: this.session.lock,
       selectedName: sel ? sel.name || sel.element : null,
-      canDuplicate: Boolean(sel && (sel.element === 'model' || sel.element === 'image')),
+      canDuplicate: Boolean(sel && (sel.element === 'model' || sel.element === 'image' || sel.element === 'sound')),
       dirty: this.session.dirty,
       message: this.message,
       prompt: this.prompt,
@@ -244,7 +244,7 @@ export class DclEditMode implements EditHost {
     if (this.savingSk !== null || this.duplicating) return
     this.scan()
     const sel = this.session.selected
-    if (!sel || (sel.element !== 'model' && sel.element !== 'image')) return
+    if (!sel || (sel.element !== 'model' && sel.element !== 'image' && sel.element !== 'sound')) return
     const t = this.session.draft ?? sel.transform
     const label = sel.name || sel.element
     this.duplicating = true

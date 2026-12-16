@@ -33,11 +33,12 @@ describe('messages', () => {
     expect(clearedMessage('Poster', 0)).toBe('Poster had no copies left')
   })
 
-  it('report duplication and mark models & images as duplicable', () => {
+  it('report duplication and mark models, images & sounds as duplicable', () => {
     expect(duplicatedMessage('Poster')).toBe('Placed a copy of Poster in front of you')
     expect(duplicatedMessage('')).toBe('Placed a copy of Unnamed in front of you')
     expect(DUPLICABLE_TYPES.has('model')).toBe(true)
     expect(DUPLICABLE_TYPES.has('image')).toBe(true)
+    expect(DUPLICABLE_TYPES.has('sound')).toBe(true)
     expect(DUPLICABLE_TYPES.has('video')).toBe(false)
   })
 })

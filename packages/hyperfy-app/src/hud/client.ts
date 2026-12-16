@@ -453,11 +453,11 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
     else pushAlert(failureAlert(r.reason))
   }
 
-  /** Duplicates the currently selected model or image instance (+1m X offset on the server). */
+  /** Duplicates the currently selected model, image or sound instance (+1m X offset on the server). */
   async function duplicateSelected(): Promise<void> {
     const key = controller.state.selectedKey
     const item = key ? hooks.items().get(key) : undefined
-    if (!key || !item || (item.kind !== 'model' && item.kind !== 'image')) return
+    if (!key || !item || (item.kind !== 'model' && item.kind !== 'image' && item.kind !== 'audio')) return
     const t = session.draft ?? item.transform
     const r = await api.duplicateInstance(instanceIdOf(key), {
       position: t.position,
@@ -468,16 +468,17 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
     else pushAlert(r.message ? { kind: 'error', text: r.message } : failureAlert(r.reason))
   }
 
-  /** Adds a duplicated copy to a model or image element right in front of the player. */
+  /** Adds a duplicated copy to a model, image or sound element right in front of the player. */
   async function duplicateElement(elementId: string): Promise<void> {
     const item = hudModel({ pairing: link, edit: controller.state, plan, scene, alerts: [], ui }).layout.items.find((i) => i.elementId === elementId)
-    if (item && item.kind !== 'model' && item.kind !== 'image') return
+    if (item && item.kind !== 'model' && item.kind !== 'image' && item.kind !== 'audio') return
     const me = world.getPlayer()
     const where = me && control ? inFrontOf(control.camera, me.position.y, rootInverse()) : null
+    const lift = item?.kind === 'image' ? 1.2 : item?.kind === 'audio' ? 1 : 0
     const position = where
       ? {
           x: where.position.x,
-          y: item?.kind === 'image' ? Math.round((where.position.y + 1.2) * 100) / 100 : where.position.y,
+          y: lift ? Math.round((where.position.y + lift) * 100) / 100 : where.position.y,
           z: where.position.z,
         }
       : undefined
@@ -724,10 +725,16 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
       setUi({ library: null })
       const r = await api.listLibrary(id)
       if (!r.ok) pushAlert(loadFailureAlert(r.reason))
+      const isAudioEntry = (e: { kind: string; contentType?: unknown; name?: string }) =>
+        e.kind === 'media' && ((typeof e.contentType === 'string' && e.contentType.startsWith('audio/')) || /\.(mp3|ogg|wav|m4a|aac)$/i.test(e.name ?? ''))
       const entries: AssetEntry[] = r.ok
         ? r.value
-            .filter((e) => e.kind === 'model' && e.url)
-            .map((e) => ({ id: e.id, name: e.name || 'Model', src: e.url, source: 'library' }))
+            .filter((e) => e.url && (e.kind === 'model' || isAudioEntry(e)))
+            .map((e) =>
+              isAudioEntry(e)
+                ? { id: e.id, name: `♪ ${e.name || 'Sound'}`, src: e.url, source: 'library', kind: 'audio' }
+                : { id: e.id, name: e.name || 'Model', src: e.url, source: 'library', kind: 'model' },
+            )
         : []
       setUi({ library: entries })
     } else {

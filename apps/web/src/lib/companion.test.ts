@@ -23,6 +23,12 @@ describe('acceptFor', () => {
   it('allows everything for an unrestricted code', () => {
     expect(acceptFor(null)).toContain('.mp4')
     expect(acceptFor(null)).toContain('.glb')
+    expect(acceptFor(null)).toContain('.mp3')
+  })
+  it('supports audio kind for in-world sound uploads', () => {
+    expect(acceptFor(['image', 'model', 'audio'])).toContain('.mp3')
+    expect(acceptFor(['image', 'model', 'audio'])).toContain('.ogg')
+    expect(acceptFor(['image', 'model', 'audio'])).toContain('.wav')
   })
 })
 

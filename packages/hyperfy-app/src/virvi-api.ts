@@ -331,6 +331,30 @@ export class VirviApi {
     return { ok: true, value: { elementId, instanceId } }
   }
 
+  /** Places an audio file as a looping sound element in the active preset, with cleanup if instance creation fails. */
+  async placeAudio(presetId: string, src: string, t: VirviTransform, name?: string): Promise<ApiResult<{ elementId: string; instanceId: string }>> {
+    const cleanName = (name?.trim() || src.split('?')[0].split('/').pop() || 'Sound').replace(/\.(mp3|ogg|wav|m4a|aac)$/i, '').trim().slice(0, 100) || 'Sound'
+    const el = await this.call<{ element?: { id?: string } }>('POST', `/api/presets/${encodeURIComponent(presetId)}/elements`, {
+      type: 'sound',
+      name: cleanName,
+      properties: { audioSrc: src, volume: 1, loop: true, sourceType: 1 },
+    })
+    if (!el.ok) return el
+    const elementId = el.value.element?.id
+    if (!elementId) return { ok: false, reason: 'server' }
+    const inst = await this.call<{ instance?: { id?: string } }>('POST', `/api/elements/${encodeURIComponent(elementId)}/instances`, {
+      position: t.position,
+      rotation: t.rotation,
+      scale: t.scale,
+    })
+    const instanceId = inst.ok ? inst.value.instance?.id : undefined
+    if (!inst.ok || !instanceId) {
+      await this.call('DELETE', `/api/elements/${encodeURIComponent(elementId)}`)
+      return inst.ok ? { ok: false, reason: 'server' } : inst
+    }
+    return { ok: true, value: { elementId, instanceId } }
+  }
+
   private async call<T = unknown>(method: string, path: string, body?: object): Promise<ApiResult<T>> {
     let renewed = false
     for (;;) {

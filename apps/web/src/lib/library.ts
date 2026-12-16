@@ -13,8 +13,8 @@ export type CatalogSource = 'packs' | 'community'
 
 const MY_FILTERS: MyLibraryFilter[] = ['all', 'media', 'models', 'studio', 'saved']
 
-export const UNIVERSAL_UPLOAD_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.glb'
-export const UNIVERSAL_UPLOAD_RULES = 'PNG, JPG, WebP, GIF (≤ 10 MB), MP4/WebM video (≤ 70 MB), or GLB 3D models (≤ 50 MB)'
+export const UNIVERSAL_UPLOAD_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/mpeg,audio/ogg,audio/wav,audio/mp4,.mp3,.ogg,.wav,.m4a,.glb'
+export const UNIVERSAL_UPLOAD_RULES = 'PNG, JPG, WebP, GIF (≤ 10 MB), MP4/WebM video (≤ 70 MB), MP3/OGG/WAV/M4A audio (≤ 25 MB), or GLB 3D models (≤ 50 MB)'
 
 /** Reads `/library` query params, including legacy `/assets?view=…&kind=…` links forwarded by redirects. */
 export function readLibraryRoute(params: Pick<URLSearchParams, 'get'>): {

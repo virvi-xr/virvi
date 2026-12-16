@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, tokenFor } from './helpers/factories.js'
-import { classifyUpload, extensionFor, IMAGE_MAX_BYTES, MODEL_MAX_BYTES, VIDEO_MAX_BYTES } from '../src/storage/upload-policy.js'
+import { AUDIO_MAX_BYTES, classifyUpload, extensionFor, IMAGE_MAX_BYTES, MODEL_MAX_BYTES, VIDEO_MAX_BYTES } from '../src/storage/upload-policy.js'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { eq } from 'drizzle-orm'
@@ -29,6 +29,19 @@ describe('classifyUpload', () => {
   it('maps video types to mp4/webm extensions', () => {
     expect(extensionFor('video/mp4')).toBe('mp4')
     expect(extensionFor('video/webm')).toBe('webm')
+  })
+  it('accepts MP3, OGG, WAV, and M4A audio up to 25 MB and normalizes aliases', () => {
+    expect(AUDIO_MAX_BYTES).toBe(25 * 1024 * 1024)
+    expect(classifyUpload('loop.mp3', 'audio/mpeg', AUDIO_MAX_BYTES)).toEqual({ ok: true, contentType: 'audio/mpeg' })
+    expect(classifyUpload('loop.mp3', 'audio/mp3', 100)).toEqual({ ok: true, contentType: 'audio/mpeg' })
+    expect(classifyUpload('sfx.wav', 'audio/x-wav', 100)).toEqual({ ok: true, contentType: 'audio/wav' })
+    expect(classifyUpload('ambient.ogg', 'audio/ogg', 100)).toEqual({ ok: true, contentType: 'audio/ogg' })
+    expect(classifyUpload('voice.m4a', 'application/octet-stream', 100)).toEqual({ ok: true, contentType: 'audio/mp4' })
+    expect(classifyUpload('loop.mp3', 'audio/mpeg', AUDIO_MAX_BYTES + 1)).toEqual({ ok: false, status: 413, error: 'too_large' })
+    expect(extensionFor('audio/mpeg')).toBe('mp3')
+    expect(extensionFor('audio/ogg')).toBe('ogg')
+    expect(extensionFor('audio/wav')).toBe('wav')
+    expect(extensionFor('audio/mp4')).toBe('m4a')
   })
   it('a max-size video fits the request body limit as base64 JSON', () => {
     const base64Len = Math.ceil(VIDEO_MAX_BYTES / 3) * 4

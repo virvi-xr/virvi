@@ -37,7 +37,7 @@ export function clearCopiesPrompt(item: { name: string; copies: number }): strin
   return `Remove ${what} of ${nameOf(item.name)}? The element stays. This can't be undone.`
 }
 
-export const DUPLICABLE_TYPES = new Set(['model', 'image'])
+export const DUPLICABLE_TYPES = new Set(['model', 'image', 'sound'])
 
 export function clearedMessage(name: string, deleted: number): string {
   if (deleted === 0) return `${nameOf(name)} had no copies left`

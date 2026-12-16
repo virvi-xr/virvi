@@ -531,10 +531,17 @@ export function fileToBase64(file: File): Promise<string> {
   })
 }
 
-/** Content type to send for a media upload; browsers often leave `type` empty for .glb files. */
+/** Content type to send for a media upload; browsers often leave `type` empty for .glb or some audio files. */
 export function mediaContentType(file: File): string {
   if (file.type) return file.type
-  return file.name.toLowerCase().endsWith('.glb') ? 'model/gltf-binary' : 'application/octet-stream'
+  const name = file.name.toLowerCase()
+  if (name.endsWith('.glb')) return 'model/gltf-binary'
+  if (name.endsWith('.mp3')) return 'audio/mpeg'
+  if (name.endsWith('.ogg') || name.endsWith('.oga')) return 'audio/ogg'
+  if (name.endsWith('.wav')) return 'audio/wav'
+  if (name.endsWith('.m4a')) return 'audio/mp4'
+  if (name.endsWith('.aac')) return 'audio/aac'
+  return 'application/octet-stream'
 }
 
 export type { AdminAdSpace } from '@virvixr/shared'

@@ -17,7 +17,7 @@ export type ProbeResult =
  * can't make ffprobe open other files or URLs. Bytes are read from a local file only; URLs (the backfill reads stored
  * videos by their public URL) over HTTP(S) only.
  */
-const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm'
+const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,ogg,wav,aac'
 const LOCAL_PROTOCOLS = 'file'
 const HTTP_PROTOCOLS = 'http,https,tcp,tls'
 
@@ -72,4 +72,8 @@ export async function probeDuration(input: Buffer | string, timeoutMs = PROBE_TI
 
 export function isVideo(contentType: string): boolean {
   return contentType.toLowerCase().startsWith('video/')
+}
+
+export function isAudio(contentType: string): boolean {
+  return contentType.toLowerCase().startsWith('audio/')
 }

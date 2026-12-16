@@ -501,7 +501,7 @@ export class VirviHttpClient {
   /** Companion upload token; the server requires `sceneId` (and scene.edit) for scene passes. */
   async createUploadToken(
     sceneId: string,
-    opts: { maxUploads?: number; expiresInMinutes?: number; kinds?: ('image' | 'model' | 'video')[] } = {},
+    opts: { maxUploads?: number; expiresInMinutes?: number; kinds?: ('image' | 'model' | 'video' | 'audio')[] } = {},
   ): Promise<{ token: UploadToken }> {
     return this._fetch('/api/upload-tokens', {
       method: 'POST',

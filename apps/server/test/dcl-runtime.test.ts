@@ -12,7 +12,14 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(32)
+    expect(DCL_RUNTIME_VERSION).toBe(33)
+  })
+
+  it('carries HUD sound upload and placement support and zero XHR calls (v33)', async () => {
+    const src = Buffer.from((await runtimeFiles(33)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('Upload models, images or sounds')
+    expect(src).toContain('audioSrc')
+    expect(src).not.toContain('new XMLHttpRequest')
   })
 
   it('carries HUD duplicate actions for models and images and zero XHR calls (v32)', async () => {

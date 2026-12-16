@@ -32,10 +32,11 @@ import { RoomAssetDialog } from '@/app/(dashboard)/assets/RoomAssetDialog'
 
 const VIEW_KEY = 'virvi.library.mine.view'
 
-type MediaKind = 'image' | 'video' | 'other'
+type MediaKind = 'image' | 'video' | 'audio' | 'other'
 function mediaKind(asset: { contentType: string }): MediaKind {
   if (asset.contentType?.startsWith('image/')) return 'image'
   if (asset.contentType?.startsWith('video/')) return 'video'
+  if (asset.contentType?.startsWith('audio/')) return 'audio'
   return 'other'
 }
 
@@ -682,6 +683,11 @@ function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDele
       <div className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
         {kind === 'image' && asset.publicUrl ? (
           <img src={asset.publicUrl} alt={asset.metadata?.altText || ''} className="h-full w-full object-cover" />
+        ) : kind === 'audio' && asset.publicUrl ? (
+          <div className="flex w-full flex-col items-center gap-3 px-4 text-gray-400">
+            <span className="text-3xl leading-none text-accent/80" aria-hidden="true">♪</span>
+            <audio controls preload="none" src={asset.publicUrl} className="h-8 w-full" />
+          </div>
         ) : (
           <div className="flex flex-col items-center text-gray-500">
             {isGlbAsset(asset) ? <CubeIcon size={40} strokeWidth={1.2} /> : <MediaIcon size={40} strokeWidth={1.2} />}
@@ -746,7 +752,13 @@ function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; 
     <div className={first ? '' : 'border-t border-gray-800'}>
       <div className="flex items-center gap-4 px-4 py-3">
         <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-800/60 text-gray-500">
-          {kind === 'image' && asset.publicUrl ? <img src={asset.publicUrl} alt={asset.metadata?.altText || ''} className="h-full w-full object-cover" /> : <MediaIcon size={20} />}
+          {kind === 'image' && asset.publicUrl ? (
+            <img src={asset.publicUrl} alt={asset.metadata?.altText || ''} className="h-full w-full object-cover" />
+          ) : kind === 'audio' ? (
+            <span className="text-lg text-accent/80" aria-hidden="true">♪</span>
+          ) : (
+            <MediaIcon size={20} />
+          )}
         </div>
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2">
@@ -761,6 +773,9 @@ function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; 
             {[formatBytes(asset.sizeBytes), asset.contentType, length, isAi && aiModel ? t('aiMedia.provenanceLine', { model: aiModel }) : null].filter(Boolean).join(' · ')}
           </p>
         </div>
+        {kind === 'audio' && asset.publicUrl && (
+          <audio controls preload="none" src={asset.publicUrl} className="hidden h-8 w-44 shrink-0 md:block" />
+        )}
         <span className="hidden rounded border border-gray-700 px-2 py-0.5 font-mono text-xs text-gray-300 sm:inline">{typeBadge(asset)}</span>
         <RowMenu label={t('library.actionsFor', { name: asset.filename })} items={[
           { label: copied ? t('library.copied') : t('library.copyUrl'), onSelect: copy },

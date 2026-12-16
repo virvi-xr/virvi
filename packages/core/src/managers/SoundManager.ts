@@ -57,7 +57,7 @@ export class SoundManager {
       customId: data.customId,
       audioSrc: data.audioSrc,
       volume: normalizeVolume(data.volume), // 0 to 1, as the dashboard stores it
-      sourceType: data.sourceType ?? 0,
+      sourceType: data.sourceType ?? (data.loop ? 1 : 0),
     }
     this.configs.set(config.sk, config)
 
@@ -122,8 +122,9 @@ export class SoundManager {
     if (!config) return
 
     if (elementData.audioSrc !== undefined) config.audioSrc = elementData.audioSrc
-    if (elementData.volume !== undefined) config.volume = elementData.volume / 100
+    if (elementData.volume !== undefined) config.volume = normalizeVolume(elementData.volume)
     if (elementData.sourceType !== undefined) config.sourceType = elementData.sourceType
+    else if (elementData.loop !== undefined) config.sourceType = elementData.loop ? 1 : 0
     if (elementData.enabled !== undefined) config.enabled = elementData.enabled
     if (elementData.name !== undefined) config.name = elementData.name
     // A file-name label follows the file

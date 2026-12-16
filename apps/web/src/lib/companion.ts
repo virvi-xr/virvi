@@ -13,14 +13,16 @@ export function codeFromPath(pathname: string, paramCode: string | undefined): s
 }
 
 const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif'
+const AUDIO_ACCEPT = '.mp3,.ogg,.wav,.m4a,audio/mpeg,audio/ogg,audio/wav,audio/mp4'
 
 /** The file picker's accept list for a code's allowed kinds (null = any). */
 export function acceptFor(kinds: string[] | null): string {
-  if (!kinds) return `${IMAGE_ACCEPT},.glb,.mp4,.webm`
+  if (!kinds) return `${IMAGE_ACCEPT},${AUDIO_ACCEPT},.glb,.mp4,.webm`
   const parts: string[] = []
   if (kinds.includes('image')) parts.push(IMAGE_ACCEPT)
   if (kinds.includes('model')) parts.push('.glb')
   if (kinds.includes('video')) parts.push('.mp4,.webm')
+  if (kinds.includes('audio')) parts.push(AUDIO_ACCEPT)
   return parts.join(',')
 }
 
