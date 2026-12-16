@@ -43,6 +43,7 @@ export const HUD_ZONE_DEFAULT_AUDIO: Record<HUDCityZone, boolean> = {
   office: false,
 }
 
+const DEFAULT_HUD_ZONE_HEIGHT = 8
 const roundHalf = (n: number) => Math.round(n * 2) / 2
 const round2 = (n: number) => Math.round(n * 100) / 100
 
@@ -67,6 +68,7 @@ export function normalizeHudCityBuilding(raw: any): HUDCityBuilding | null {
   ) {
     return null
   }
+  const hasY = typeof a.minY === 'number' && typeof a.maxY === 'number' && a.maxY > a.minY
   const zone: HUDCityZone = HUD_CITY_ZONES.includes(raw.zone) ? raw.zone : 'storefront'
   const r = raw.zoneRules && typeof raw.zoneRules === 'object' ? raw.zoneRules : {}
   return {
@@ -74,7 +76,9 @@ export function normalizeHudCityBuilding(raw: any): HUDCityBuilding | null {
     name: raw.name,
     zone,
     status: typeof raw.status === 'string' ? raw.status : 'available',
-    area: { minX: a.minX, maxX: a.maxX, minZ: a.minZ, maxZ: a.maxZ },
+    area: hasY
+      ? { minX: a.minX, maxX: a.maxX, minZ: a.minZ, maxZ: a.maxZ, minY: a.minY, maxY: a.maxY }
+      : { minX: a.minX, maxX: a.maxX, minZ: a.minZ, maxZ: a.maxZ },
     zoneRules: {
       allowAudio: typeof r.allowAudio === 'boolean' ? r.allowAudio : HUD_ZONE_DEFAULT_AUDIO[zone],
       allowVideo: typeof r.allowVideo === 'boolean' ? r.allowVideo : true,
@@ -87,11 +91,19 @@ export function normalizeHudCityBuilding(raw: any): HUDCityBuilding | null {
 
 export function nudgeCityArea(
   area: EditArea,
-  edge: 'minX' | 'maxX' | 'minZ' | 'maxZ',
+  edge: 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'minY' | 'maxY',
   delta: number,
   minSpan = 1,
 ): EditArea {
-  const next = { ...area }
+  const next: EditArea = { ...area }
+  if (edge === 'minY' || edge === 'maxY') {
+    next.minY = typeof next.minY === 'number' ? next.minY : 0
+    next.maxY = typeof next.maxY === 'number' ? next.maxY : DEFAULT_HUD_ZONE_HEIGHT
+    next[edge] = round2(next[edge]! + delta)
+    if (edge === 'minY' && next.minY > next.maxY - minSpan) next.minY = round2(next.maxY - minSpan)
+    if (edge === 'maxY' && next.maxY < next.minY + minSpan) next.maxY = round2(next.minY + minSpan)
+    return next
+  }
   next[edge] = round2(next[edge] + delta)
   if (edge === 'minX' && next.minX > next.maxX - minSpan) next.minX = round2(next.maxX - minSpan)
   if (edge === 'maxX' && next.maxX < next.minX + minSpan) next.maxX = round2(next.minX + minSpan)
@@ -102,7 +114,7 @@ export function nudgeCityArea(
 
 /**
  * Updates either the SW (`min`) or NE (`max`) corner of an area from an admin's in-world position,
- * rounded to 0.5m and preserving at least 1m of span on both axes.
+ * rounded to 0.5m and preserving at least 1m of span on both axes (and keeping any vertical bounds).
  */
 export function setCornerFromPosition(
   area: EditArea,
@@ -112,19 +124,26 @@ export function setCornerFromPosition(
 ): EditArea {
   const px = roundHalf(pos.x)
   const pz = roundHalf(pos.z)
+  const yPart =
+    typeof area.minY === 'number' && typeof area.maxY === 'number'
+      ? { minY: area.minY, maxY: area.maxY }
+      : {}
   if (corner === 'min') {
     const maxX = px >= area.maxX - minSpan ? round2(px + minSpan) : area.maxX
     const maxZ = pz >= area.maxZ - minSpan ? round2(pz + minSpan) : area.maxZ
-    return { minX: px, maxX, minZ: pz, maxZ }
+    return { minX: px, maxX, minZ: pz, maxZ, ...yPart }
   }
   const minX = px <= area.minX + minSpan ? round2(px - minSpan) : area.minX
   const minZ = pz <= area.minZ + minSpan ? round2(pz - minSpan) : area.minZ
-  return { minX, maxX: px, minZ, maxZ: pz }
+  return { minX, maxX: px, minZ, maxZ: pz, ...yPart }
 }
 
 export function formatHudAreaSummary(area: EditArea): string {
   const w = round2(area.maxX - area.minX)
   const d = round2(area.maxZ - area.minZ)
+  if (typeof area.minY === 'number' && typeof area.maxY === 'number') {
+    return `X ${area.minX}..${area.maxX} · Z ${area.minZ}..${area.maxZ} · Y ${area.minY}..${area.maxY}m`
+  }
   return `X ${area.minX}..${area.maxX} · Z ${area.minZ}..${area.maxZ} (${w}×${d}m)`
 }
 
@@ -134,17 +153,19 @@ export interface ZoneBarSpec {
 }
 
 /**
- * Computes the 12 thin wireframe bars (floor perimeter, corner posts, top perimeter)
+ * Computes the 12 thin wireframe bars (floor perimeter, corner posts, ceiling perimeter)
  * plus floating label anchor for a 3D building zone boundary overlay.
+ * When area.minY / area.maxY are set, renders the exact configured vertical volume.
  */
 export function zonePerimeterGeometry(
   area: EditArea,
   opts?: { baseY?: number; height?: number; thickness?: number },
 ): { bars: ZoneBarSpec[]; labelPosition: { x: number; y: number; z: number } } {
-  const baseY = opts?.baseY ?? 0.08
-  const height = opts?.height ?? 4
+  const hasY = typeof area.minY === 'number' && typeof area.maxY === 'number' && area.maxY > area.minY
+  const baseY = hasY ? (area.minY === 0 ? 0.08 : area.minY!) : (opts?.baseY ?? 0.08)
+  const topY = hasY ? area.maxY! : baseY + (opts?.height ?? 4)
+  const height = Math.max(0.2, topY - baseY)
   const t = opts?.thickness ?? 0.06
-  const topY = baseY + height
   const midY = baseY + height / 2
   const cx = (area.minX + area.maxX) / 2
   const cz = (area.minZ + area.maxZ) / 2

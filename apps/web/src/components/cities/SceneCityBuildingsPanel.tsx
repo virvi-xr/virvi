@@ -1,18 +1,23 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useApi, type CityZone, type SceneCityBuildingRecord } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import {
   CITY_ZONE_DEFAULTS,
   CITY_ZONE_VISUALS,
   computeCityMapProjection,
+  extractScene3DPreviews,
   findOverlappingBuildings,
   formatAreaDimensions,
   parseDraftArea,
   shiftArea,
+  type Scene3DElementPreview,
 } from '@/lib/city-zoning'
 import { Badge, ConfirmAction, Skeleton } from '@/components/ui'
+
+const CityZoning3DView = dynamic(() => import('./CityZoning3DView'), { ssr: false })
 
 const ZONES: CityZone[] = ['storefront', 'music_venue', 'club', 'gallery', 'studio', 'office']
 
@@ -29,6 +34,8 @@ interface BuildingDraft {
   maxX: string
   minZ: string
   maxZ: string
+  minY: string
+  maxY: string
   allowAudio: boolean
   allowVideo: boolean
   allowModels: boolean
@@ -50,6 +57,8 @@ function emptyDraft(): BuildingDraft {
     maxX: '12',
     minZ: '0',
     maxZ: '12',
+    minY: '0',
+    maxY: '8',
     allowAudio: defaults.allowAudio,
     allowVideo: defaults.allowVideo,
     allowModels: defaults.allowModels,
@@ -71,6 +80,8 @@ function draftFromBuilding(b: SceneCityBuildingRecord): BuildingDraft {
     maxX: String(b.area.maxX),
     minZ: String(b.area.minZ),
     maxZ: String(b.area.maxZ),
+    minY: typeof b.area.minY === 'number' ? String(b.area.minY) : '',
+    maxY: typeof b.area.maxY === 'number' ? String(b.area.maxY) : '',
     allowAudio: b.zoneRules.allowAudio,
     allowVideo: b.zoneRules.allowVideo,
     allowModels: b.zoneRules.allowModels,
@@ -89,18 +100,26 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
   const api = useApi()
 
   const [buildings, setBuildings] = useState<SceneCityBuildingRecord[] | null>(null)
+  const [sceneItems, setSceneItems] = useState<Scene3DElementPreview[]>([])
   const [mode, setMode] = useState<'idle' | 'create' | 'edit'>('idle')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<BuildingDraft>(emptyDraft)
   const [showMap, setShowMap] = useState(true)
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const res = await api.listSceneCityBuildings(sceneId)
+      const [res, sceneRes] = await Promise.all([
+        api.listSceneCityBuildings(sceneId),
+        api.getScene(sceneId).catch(() => null),
+      ])
       setBuildings(res.buildings)
+      if (sceneRes?.scene) {
+        setSceneItems(extractScene3DPreviews(sceneRes.scene as any))
+      }
     } catch {
       setBuildings([])
     }
@@ -188,16 +207,19 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
     }
   }
 
-  const handleShiftDraft = (dx: number, dz: number) => {
+  const handleShiftDraft = (dx: number, dz: number, dy = 0) => {
     const cur = parseDraftArea(draft)
     if (!cur) return
-    const shifted = shiftArea(cur, dx, dz)
+    const shifted = shiftArea(cur, dx, dz, dy)
     setDraft((prev) => ({
       ...prev,
       minX: String(shifted.minX),
       maxX: String(shifted.maxX),
       minZ: String(shifted.minZ),
       maxZ: String(shifted.maxZ),
+      ...(typeof shifted.minY === 'number' && typeof shifted.maxY === 'number'
+        ? { minY: String(shifted.minY), maxY: String(shifted.maxY) }
+        : {}),
     }))
   }
 
@@ -206,7 +228,7 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
     setError(null)
     const area = parseDraftArea(draft)
     if (!area) {
-      setError(t('virviCities.ownerInvalidBounds'))
+      setError(t('virviCities.ownerInvalidBounds3d'))
       return
     }
     setSubmitting(true)
@@ -311,28 +333,9 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
         </p>
       )}
 
-      {/* Interactive 2D Top-Down Zoning Map */}
-      {showMap && (hasBuildings || mode !== 'idle') && (
-        <div className="rounded-lg border border-gray-800 bg-gray-950/80 p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-semibold text-white">{t('virviCities.ownerMapTitle')}</p>
-              <p className="text-[11px] text-gray-400">{t('virviCities.ownerMapHint')}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-gray-300">
-              {ZONES.map((z) => (
-                <span key={z} className="inline-flex items-center gap-1">
-                  <span
-                    className="inline-block h-2 w-2 rounded-full"
-                    style={{ backgroundColor: CITY_ZONE_VISUALS[z].dot }}
-                    aria-hidden="true"
-                  />
-                  <span>{t(`virviCities.zone.${z}`)}</span>
-                </span>
-              ))}
-            </div>
-          </div>
-
+      {/* Interactive 3D Building & Rental Volume Viewer / 2D Top-Down Zoning Map */}
+      {showMap && (hasBuildings || mode !== 'idle') && (() => {
+        const floorplan2D = (
           <div className="w-full">
             <svg
               viewBox={`0 0 ${MAP_W} ${MAP_H}`}
@@ -406,6 +409,7 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
                 const isEditingThis = mode === 'edit' && editingId === b.id
                 const w = Math.round((b.area.maxX - b.area.minX) * 10) / 10
                 const d = Math.round((b.area.maxZ - b.area.minZ) * 10) / 10
+                const yTag = typeof b.area.minY === 'number' && typeof b.area.maxY === 'number' ? ` · y ${b.area.minY}..${b.area.maxY}m` : ''
                 return (
                   <g
                     key={b.id}
@@ -413,7 +417,7 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
                     className="cursor-pointer"
                     opacity={isEditingThis ? 0.4 : 1}
                   >
-                    <title>{`${b.name} (${t(`virviCities.zone.${b.zone}`)}) — x ${b.area.minX}..${b.area.maxX}, z ${b.area.minZ}..${b.area.maxZ}`}</title>
+                    <title>{`${b.name} (${t(`virviCities.zone.${b.zone}`)}) — x ${b.area.minX}..${b.area.maxX}, z ${b.area.minZ}..${b.area.maxZ}${yTag}`}</title>
                     <rect
                       x={rect.x}
                       y={rect.y}
@@ -489,9 +493,69 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
               })()}
             </svg>
           </div>
-          <p className="text-[11px] text-gray-400">{t('virviCities.ownerHudTip')}</p>
-        </div>
-      )}
+        )
+
+        return (
+          <div className="rounded-lg border border-gray-800 bg-gray-950/80 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-md border border-gray-800 bg-gray-900 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('3d')}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                      viewMode === '3d' ? 'bg-blue-600 text-white' : 'text-gray-300 hover:text-white'
+                    }`}
+                  >
+                    {t('virviCities.ownerView3d')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('2d')}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                      viewMode === '2d' ? 'bg-blue-600 text-white' : 'text-gray-300 hover:text-white'
+                    }`}
+                  >
+                    {t('virviCities.ownerView2d')}
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-gray-300">
+                {ZONES.map((z) => (
+                  <span key={z} className="inline-flex items-center gap-1">
+                    <span
+                      className="inline-block h-2 w-2 rounded-full"
+                      style={{ backgroundColor: CITY_ZONE_VISUALS[z].dot }}
+                      aria-hidden="true"
+                    />
+                    <span>{t(`virviCities.zone.${z}`)}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {viewMode === '3d' ? (
+              <CityZoning3DView
+                buildings={buildings ?? []}
+                sceneItems={sceneItems}
+                editingId={mode === 'edit' ? editingId : null}
+                draftArea={parsedDraftArea}
+                draftZone={draft.zone}
+                draftHasOverlap={overlaps.length > 0}
+                onSelectBuilding={startEdit}
+                fallback2D={floorplan2D}
+              />
+            ) : (
+              <>
+                <p className="text-[11px] text-gray-400">{t('virviCities.ownerMapHint')}</p>
+                {floorplan2D}
+              </>
+            )}
+
+            <p className="text-[11px] text-gray-400">{t('virviCities.ownerHudTip')}</p>
+          </div>
+        )
+      })()}
 
       {/* Create / Reconfigure Form */}
       {mode !== 'idle' && (
@@ -687,8 +751,42 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div>
+                <label htmlFor="cb-miny" className="mb-1 block text-[11px] text-gray-400">
+                  {t('virviCities.ownerMinY')}
+                </label>
+                <input
+                  id="cb-miny"
+                  type="number"
+                  step="0.5"
+                  placeholder="0"
+                  value={draft.minY}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, minY: e.target.value }))}
+                  className={INPUT}
+                />
+              </div>
+              <div>
+                <label htmlFor="cb-maxy" className="mb-1 block text-[11px] text-gray-400">
+                  {t('virviCities.ownerMaxY')}
+                </label>
+                <input
+                  id="cb-maxy"
+                  type="number"
+                  step="0.5"
+                  placeholder="∞"
+                  value={draft.maxY}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, maxY: e.target.value }))}
+                  className={INPUT}
+                />
+              </div>
+              <div className="col-span-2 flex items-end pb-1">
+                <p className="text-[11px] text-gray-400">{t('virviCities.ownerHeightHint')}</p>
+              </div>
+            </div>
+
             {!parsedDraftArea && (
-              <p className="text-xs text-red-300">{t('virviCities.ownerInvalidBounds')}</p>
+              <p className="text-xs text-red-300">{t('virviCities.ownerInvalidBounds3d')}</p>
             )}
             {overlaps.length > 0 && (
               <p className="text-xs text-amber-300">
@@ -865,7 +963,11 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
                     {!b.isListed && <Badge tone="neutral">{t('virviCities.ownerUnlistedBadge')}</Badge>}
                   </div>
                   <p className="text-xs text-gray-400">
-                    x {b.area.minX}..{b.area.maxX}, z {b.area.minZ}..{b.area.maxZ} ({formatAreaDimensions(b.area)}) ·{' '}
+                    x {b.area.minX}..{b.area.maxX}
+                    {typeof b.area.minY === 'number' && typeof b.area.maxY === 'number'
+                      ? `, y ${b.area.minY}..${b.area.maxY}`
+                      : ''}
+                    , z {b.area.minZ}..{b.area.maxZ} ({formatAreaDimensions(b.area)}) ·{' '}
                     {b.zoneRules.allowAudio ? t('virviCities.ruleAudioAllowed') : t('virviCities.ruleNoAudio')} ·{' '}
                     {b.monthlyPriceCents
                       ? `$${(b.monthlyPriceCents / 100).toFixed(0)}/${b.leaseTermDays}d`

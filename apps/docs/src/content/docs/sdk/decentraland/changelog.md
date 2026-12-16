@@ -11,6 +11,10 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.29.0 — 2026-12-16
+
+- **Vertical height bounds for city zones:** hosts and co-hosts can now view and adjust floor and ceiling height (`Y-` / `Y+`) on Virvi City building volumes right in the in-world **Zones** overlay, with live 3D ceiling rendering and server-enforced vertical tenant boundaries.
+
 ## 2.28.0 — 2026-12-16
 
 - **In-world city zones overlay and reconfiguration:** hosts and co-hosts in Virvi City scenes get an opt-in **Zones** toggle inside Scene Layout (zero extra UI for visitors or non-city scenes) that renders local-only 3D building perimeter frames and lets admins walk corners (**Min here** / **Max here**), nudge bounds, and update zone rules live.

@@ -99,7 +99,14 @@ function slugifyBuilding(name: string): string {
 }
 
 function areasMatch(a: EditArea, b: EditArea): boolean {
-  return a.minX === b.minX && a.maxX === b.maxX && a.minZ === b.minZ && a.maxZ === b.maxZ
+  return (
+    a.minX === b.minX &&
+    a.maxX === b.maxX &&
+    a.minZ === b.minZ &&
+    a.maxZ === b.maxZ &&
+    (a.minY ?? null) === (b.minY ?? null) &&
+    (a.maxY ?? null) === (b.maxY ?? null)
+  )
 }
 
 function zoneLabel(zone: CityZone): string {
@@ -1118,11 +1125,17 @@ function clampPositionToArea(
 
   const rawX = pos ? pos.x - srcCx + dstCx : dstCx
   const rawZ = pos ? pos.z - srcCz + dstCz : dstCz
-  const y = pos && Number.isFinite(pos.y) ? pos.y : 0
+  const srcFloor = typeof sourceArea.minY === 'number' ? sourceArea.minY : 0
+  const dstFloor = typeof targetArea.minY === 'number' ? targetArea.minY : 0
+  const rawY = pos && Number.isFinite(pos.y) ? pos.y - srcFloor + dstFloor : dstFloor
+  const clampedY =
+    typeof targetArea.minY === 'number' && typeof targetArea.maxY === 'number'
+      ? Math.min(targetArea.maxY, Math.max(targetArea.minY, rawY))
+      : rawY
 
   return {
     x: Math.round(Math.min(targetArea.maxX, Math.max(targetArea.minX, rawX)) * 100) / 100,
-    y: Math.round(y * 100) / 100,
+    y: Math.round(clampedY * 100) / 100,
     z: Math.round(Math.min(targetArea.maxZ, Math.max(targetArea.minZ, rawZ)) * 100) / 100,
   }
 }

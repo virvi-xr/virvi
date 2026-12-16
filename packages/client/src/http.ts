@@ -747,7 +747,7 @@ export class VirviHttpClient {
     buildingId: string,
     body: {
       zone?: string
-      area?: { minX: number; maxX: number; minZ: number; maxZ: number }
+      area?: { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }
       zoneRules?: { allowAudio?: boolean; allowVideo?: boolean; allowModels?: boolean; allowImages?: boolean; maxItems?: number }
     },
   ): Promise<{ building: any }> {

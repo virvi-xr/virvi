@@ -43,7 +43,7 @@ export class ZoneOverlay {
         const active = draft && draft.buildingId === b.id
         const a = active ? draft.area : b.area
         const z = active ? draft.zone : b.zone
-        return `${b.id}:${b.id === selectedId ? 1 : 0}:${z}:${a.minX},${a.maxX},${a.minZ},${a.maxZ}`
+        return `${b.id}:${b.id === selectedId ? 1 : 0}:${z}:${a.minX},${a.maxX},${a.minZ},${a.maxZ},${a.minY ?? ''},${a.maxY ?? ''}`
       })
       .join('|')
 
@@ -74,13 +74,15 @@ export class ZoneOverlay {
 
       const w = Math.round((area.maxX - area.minX) * 10) / 10
       const d = Math.round((area.maxZ - area.minZ) * 10) / 10
+      const hasY = typeof area.minY === 'number' && typeof area.maxY === 'number' && area.maxY > area.minY
+      const dims = hasY ? `${w}×${d}×${Math.round((area.maxY! - area.minY!) * 10) / 10}m` : `${w}×${d}m`
       const label = engine.addEntity()
       Transform.create(label, {
         position: Vector3.create(labelPosition.x, labelPosition.y, labelPosition.z),
       })
       Billboard.create(label, { billboardMode: BillboardMode.BM_Y })
       TextShape.create(label, {
-        text: `${b.name}\n${cityZoneLabel(zone)} · ${w}×${d}m`,
+        text: `${b.name}\n${cityZoneLabel(zone)} · ${dims}`,
         fontSize: isSelected ? 3.2 : 2.6,
         textColor: color,
         outlineWidth: 0.15,

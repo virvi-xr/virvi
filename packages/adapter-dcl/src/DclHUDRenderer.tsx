@@ -1185,7 +1185,9 @@ function CityZonesCard() {
       draft.area.minX !== building.area.minX ||
       draft.area.maxX !== building.area.maxX ||
       draft.area.minZ !== building.area.minZ ||
-      draft.area.maxZ !== building.area.maxZ)
+      draft.area.maxZ !== building.area.maxZ ||
+      (draft.area.minY ?? null) !== (building.area.minY ?? null) ||
+      (draft.area.maxY ?? null) !== (building.area.maxY ?? null))
   const busy = state.zoneBusy
 
   return (
@@ -1256,7 +1258,7 @@ function CityZonesCard() {
             onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxX', delta: 1 }) }} />
         </UiEntity>
       </UiEntity>
-      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 5 } }}>
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 3 } }}>
         <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
           <Label value="Z-" fontSize={10} color={C.textDim} uiTransform={{ width: 20 }} />
           <Button label="-" width={22} height={22} fontSize={10}
@@ -1272,6 +1274,24 @@ function CityZonesCard() {
           <UiEntity uiTransform={{ width: 2 }} />
           <Button label="+" width={22} height={22} fontSize={10}
             onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxZ', delta: 1 }) }} />
+        </UiEntity>
+      </UiEntity>
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 5 } }}>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Label value="Y-" fontSize={10} color={C.textDim} uiTransform={{ width: 20 }} />
+          <Button label="-" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'minY', delta: -1 }) }} />
+          <UiEntity uiTransform={{ width: 2 }} />
+          <Button label="+" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'minY', delta: 1 }) }} />
+        </UiEntity>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Label value="Y+" fontSize={10} color={C.textDim} uiTransform={{ width: 20 }} />
+          <Button label="-" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxY', delta: -1 }) }} />
+          <UiEntity uiTransform={{ width: 2 }} />
+          <Button label="+" width={22} height={22} fontSize={10}
+            onPress={() => { if (!busy) onSceneAction?.('zones_nudge', { buildingId: building.id, edge: 'maxY', delta: 1 }) }} />
         </UiEntity>
       </UiEntity>
 

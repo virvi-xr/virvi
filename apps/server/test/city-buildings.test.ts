@@ -311,30 +311,40 @@ describe('Virvi City Zoned Buildings, Boundaries, Zone Rules & Non-Destructive A
     expect(beforePlace.statusCode).toBe(403)
     expect(beforePlace.json().error).toBe('outside_area')
 
-    // Admin expands area to 0..20 and re-zones to studio with audio enabled
+    // Admin expands area to 0..20 and re-zones to studio with vertical bounds y 2..8 and audio enabled
     const patchRes = await app.inject({
       method: 'PATCH',
       url: `/api/city/buildings/${building.id}`,
       headers: { authorization: `Bearer ${ownerToken}` },
       payload: {
         zone: 'studio',
-        area: { minX: 0, maxX: 20, minZ: 0, maxZ: 20 },
+        area: { minX: 0, maxX: 20, minZ: 0, maxZ: 20, minY: 2, maxY: 8 },
         zoneRules: { allowAudio: true, allowVideo: true, allowModels: true, allowImages: true, maxItems: 60 },
       },
     })
     expect(patchRes.statusCode).toBe(200)
     expect(patchRes.json().building).toMatchObject({
       zone: 'studio',
-      area: { minX: 0, maxX: 20, minZ: 0, maxZ: 20 },
+      area: { minX: 0, maxX: 20, minZ: 0, maxZ: 20, minY: 2, maxY: 8 },
     })
     expect(patchRes.json().building.zoneRules.allowAudio).toBe(true)
 
-    // Tenant can now place at (15, 0, 15) AND add audio immediately!
+    // Above ceiling (y=12) or below floor (y=0.5) is refused (403 outside_area)
+    const tooHigh = await app.inject({
+      method: 'POST',
+      url: `/api/elements/${counterId}/instances`,
+      headers: { authorization: `Bearer ${tenantToken}` },
+      payload: { position: { x: 15, y: 12, z: 15 } },
+    })
+    expect(tooHigh.statusCode).toBe(403)
+    expect(tooHigh.json().error).toBe('outside_area')
+
+    // Tenant can now place at (15, 4, 15) inside vertical bounds AND add audio immediately!
     const afterPlace = await app.inject({
       method: 'POST',
       url: `/api/elements/${counterId}/instances`,
       headers: { authorization: `Bearer ${tenantToken}` },
-      payload: { position: { x: 15, y: 0, z: 15 } },
+      payload: { position: { x: 15, y: 4, z: 15 } },
     })
     expect(afterPlace.statusCode).toBe(201)
 

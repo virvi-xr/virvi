@@ -679,7 +679,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
           const d = ensureDraft(String(data?.buildingId || zoneSelectedId || ''))
           const edge = data?.edge
           const delta = typeof data?.delta === 'number' ? data.delta : 0
-          if (!d || !['minX', 'maxX', 'minZ', 'maxZ'].includes(edge) || !delta) return
+          if (!d || !['minX', 'maxX', 'minZ', 'maxZ', 'minY', 'maxY'].includes(edge) || !delta) return
           zoneDraft = { ...d, area: nudgeCityArea(d.area, edge, delta) }
           renderer?.setZoneState({ draft: zoneDraft })
           syncZoneOverlay()

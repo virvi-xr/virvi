@@ -4,6 +4,7 @@
  * that's behind is missing.
  */
 export const DCL_CHANGELOG: readonly { version: string; highlights: readonly string[] }[] = [
+  { version: '2.29.0', highlights: ['Vertical height bounds for city zones'] },
   { version: '2.28.0', highlights: ['In-world city zones overlay and reconfiguration'] },
   { version: '2.27.0', highlights: ['Duplicate models and images in-world', 'In-world sound placement'] },
   { version: '2.26.2', highlights: ['Fix (in-world editing with `sceneId`)'] },

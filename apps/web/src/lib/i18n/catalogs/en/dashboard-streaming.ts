@@ -301,6 +301,19 @@ export const DASHBOARD_STREAMING_EN_MESSAGES = {
   'virviCities.ownerShiftNorth': 'Shift North (+1m Z)',
   'virviCities.ownerShiftSouth': 'Shift South (-1m Z)',
   'virviCities.ownerHudTip': 'Tip: In Decentraland, open Scene Layout → Zones to preview 3D building perimeters in-world (visible only to hosts & co-hosts).',
+  'virviCities.ownerMinY': 'Min Y (floor, optional)',
+  'virviCities.ownerMaxY': 'Max Y (ceiling, optional)',
+  'virviCities.ownerHeightHint': 'Leave Y blank for unlimited height, or set floor & ceiling metres (e.g. 0 to 8) for multi-story or height-capped rentals.',
+  'virviCities.ownerHeightUnlimited': 'Unlimited height',
+  'virviCities.ownerView3d': '3D Building View',
+  'virviCities.ownerView2d': '2D Floorplan',
+  'virviCities.owner3dFocus': 'Focus selected',
+  'virviCities.owner3dFitAll': 'Fit all',
+  'virviCities.owner3dTopView': 'Top view',
+  'virviCities.owner3dShowModels': 'Show buildings',
+  'virviCities.owner3dHideModels': 'Hide buildings',
+  'virviCities.owner3dHint': 'Drag to orbit, scroll to zoom, right-drag to pan. Click any 3D rental volume to reconfigure it.',
+  'virviCities.ownerInvalidBounds3d': 'Min must be smaller than Max on X, Z, and (if set) Y. Setting Min Y also requires Max Y.',
 } as const
 
 export type DashboardStreamingMessageKey = keyof typeof DASHBOARD_STREAMING_EN_MESSAGES

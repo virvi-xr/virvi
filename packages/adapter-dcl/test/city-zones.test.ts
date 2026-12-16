@@ -47,9 +47,17 @@ describe('in-world city zone helpers', () => {
     expect(formatHudAreaSummary(base)).toBe('X 0..12 · Z 0..12 (12×12m)')
   })
 
-  it('computes 12 wireframe perimeter bars and centered overhead label position', () => {
+  it('computes 12 wireframe perimeter bars using exact vertical bounds when minY/maxY are set', () => {
     const geom = zonePerimeterGeometry({ minX: 0, maxX: 16, minZ: 10, maxZ: 26 }, { baseY: 0.1, height: 4, thickness: 0.08 })
     expect(geom.bars).toHaveLength(12)
     expect(geom.labelPosition).toEqual({ x: 8, y: 4.75, z: 18 })
+
+    const tall = zonePerimeterGeometry({ minX: 0, maxX: 16, minZ: 10, maxZ: 26, minY: 4, maxY: 12 })
+    expect(tall.bars).toHaveLength(12)
+    expect(tall.labelPosition).toEqual({ x: 8, y: 12.65, z: 18 })
+
+    const nudged = nudgeCityArea({ minX: 0, maxX: 10, minZ: 0, maxZ: 10 }, 'maxY', 2)
+    expect(nudged).toEqual({ minX: 0, maxX: 10, minZ: 0, maxZ: 10, minY: 0, maxY: 10 })
+    expect(formatHudAreaSummary(nudged)).toBe('X 0..10 · Z 0..10 · Y 0..10m')
   })
 })
