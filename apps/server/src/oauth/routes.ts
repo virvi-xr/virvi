@@ -9,6 +9,11 @@ import { actorFromClaims } from '../auth/actor.js'
 import { config } from '../config.js'
 import { issueApiKey } from './keys.js'
 import {
+  buildAuthorizationServerMetadata,
+  buildAuthorizationSuccessRedirect,
+  normalizeIssuer,
+} from './metadata.js'
+import {
   OIDC_CLIENT_SECRET_PREFIX,
   OIDC_CODE_TTL_SECONDS,
   OIDC_SCOPES,
@@ -85,22 +90,13 @@ function constantTimeEqualStr(a: string, b: string): boolean {
   return ab.length === bb.length && timingSafeEqual(ab, bb)
 }
 
-const api = () => config.publicUrl.replace(/\/+$/, '')
-const web = () => config.webAppUrl.replace(/\/+$/, '')
+const api = () => normalizeIssuer(config.publicUrl)
+const web = () => normalizeIssuer(config.webAppUrl)
+
+export { buildAuthorizationServerMetadata, buildAuthorizationSuccessRedirect }
 
 export function authorizationServerMetadata() {
-  return {
-    issuer: api(),
-    authorization_endpoint: `${web()}/oauth/authorize/`,
-    token_endpoint: `${api()}/oauth/token`,
-    registration_endpoint: `${api()}/oauth/register`,
-    response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code'],
-    code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: ['read', 'full'],
-    service_documentation: `${web()}/docs/agents/use-virvi-with-your-agent/`,
-  }
+  return buildAuthorizationServerMetadata(api(), web())
 }
 
 const oauthError = (reply: FastifyReply, status: number, error: string, description: string) =>
@@ -326,11 +322,13 @@ export default async function oauthRoutes(app: FastifyInstance) {
         })
       }
 
-      const to = new URL(b.redirectUri)
-      to.searchParams.set('code', code)
-      if (typeof b.state === 'string' && b.state) to.searchParams.set('state', b.state.slice(0, 500))
-      to.searchParams.set('iss', api())
-      return reply.header('cache-control', 'no-store').header('pragma', 'no-cache').send({ redirect: to.toString() })
+      const redirect = buildAuthorizationSuccessRedirect({
+        redirectUri: b.redirectUri,
+        code,
+        state: b.state,
+        issuer: api(),
+      })
+      return reply.header('cache-control', 'no-store').header('pragma', 'no-cache').send({ redirect })
     },
   )
 

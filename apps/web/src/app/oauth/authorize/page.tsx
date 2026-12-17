@@ -6,7 +6,7 @@ import { useApi } from '@/lib/api'
 import { API_URL } from '@/lib/config'
 import { useI18n } from '@/lib/i18n/context'
 import { signinPath } from '@/lib/landing-route'
-import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost, type OidcScope } from '@/lib/oauth'
+import { canonicalOAuthIssuer, deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost, type OidcScope } from '@/lib/oauth'
 import type { MessageKey } from '@/lib/i18n/messages'
 
 type Client = {
@@ -158,7 +158,7 @@ export default function OAuthAuthorizePage() {
             <p className="mb-4 text-xs text-gray-400">{t('oauth.oidcReadOnlyNote')}</p>
             <div className="flex gap-3">
               <button type="button" disabled={busy} onClick={allow} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t('oauth.oidcContinue')}</button>
-              <button type="button" disabled={busy} onClick={() => { window.location.href = deniedRedirect(req.value) }} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('oauth.deny')}</button>
+              <button type="button" disabled={busy} onClick={() => { window.location.href = deniedRedirect(req.value, canonicalOAuthIssuer(API_URL)) }} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('oauth.deny')}</button>
             </div>
           </>
         )}
@@ -201,7 +201,7 @@ export default function OAuthAuthorizePage() {
             <p className="mb-4 text-xs text-gray-400">{t('oauth.durationNote')}</p>
             <div className="flex gap-3">
               <button type="button" disabled={busy} onClick={allow} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t('oauth.allow')}</button>
-              <button type="button" disabled={busy} onClick={() => { window.location.href = deniedRedirect(req.value) }} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('oauth.deny')}</button>
+              <button type="button" disabled={busy} onClick={() => { window.location.href = deniedRedirect(req.value, canonicalOAuthIssuer(API_URL)) }} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('oauth.deny')}</button>
             </div>
           </>
         )}

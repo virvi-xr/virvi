@@ -1,3 +1,5 @@
+import { API_URL } from './config'
+
 /**
  * The OAuth / OIDC approval page (LIV-170 MCP OAuth & LIV-307 "Sign in with Virvi" OIDC):
  * parses and validates /oauth/authorize query params before anything is shown.
@@ -90,12 +92,23 @@ export function parseAuthorize(search: string): { ok: true; value: AuthorizeRequ
   }
 }
 
-/** Where Deny sends the person: the app's own redirect with access_denied (only one the app registered). */
-export function deniedRedirect(r: Pick<AuthorizeRequest, 'redirectUri' | 'state'>): string {
+/** Canonical RFC 9207 OAuth issuer identifier: matches the API server's `issuer` with trailing slashes stripped. */
+export function canonicalOAuthIssuer(apiUrl: string = API_URL): string {
+  return apiUrl.replace(/\/+$/, '')
+}
+
+/** Where Deny sends the person: the app's own redirect with access_denied and RFC 9207 `iss` (only one the app registered). */
+export function deniedRedirect(
+  r: Pick<AuthorizeRequest, 'redirectUri' | 'state'>,
+  issuer: string = canonicalOAuthIssuer(),
+): string {
   if (!isSafeOAuthRedirectUri(r.redirectUri)) throw new Error('Invalid redirect URI')
+  const canonicalIss = canonicalOAuthIssuer(issuer)
+  if (!canonicalIss) throw new Error('Invalid OAuth issuer')
   const u = new URL(r.redirectUri)
   u.searchParams.set('error', 'access_denied')
   if (r.state) u.searchParams.set('state', r.state)
+  u.searchParams.set('iss', canonicalIss)
   return u.toString()
 }
 

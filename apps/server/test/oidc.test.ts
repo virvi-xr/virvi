@@ -50,6 +50,7 @@ describe('"Sign in with Virvi" OIDC Identity Provider (LIV-307)', () => {
       grant_types_supported: ['authorization_code'],
       id_token_signing_alg_values_supported: ['ES256'],
       code_challenge_methods_supported: ['S256'],
+      authorization_response_iss_parameter_supported: true,
     })
     expect(meta.scopes_supported).toEqual(expect.arrayContaining(['openid', 'profile', 'email', 'proof', 'wallets']))
     expect(meta.userinfo_endpoint).toMatch(/\/oauth\/userinfo$/)
@@ -158,9 +159,11 @@ describe('"Sign in with Virvi" OIDC Identity Provider (LIV-307)', () => {
       },
     })
     expect(authRes.statusCode).toBe(200)
+    const oidcMeta = (await app.inject({ method: 'GET', url: '/.well-known/openid-configuration' })).json()
     const redirect = new URL(authRes.json().redirect)
     expect(redirect.origin + redirect.pathname).toBe(CALLBACK)
     expect(redirect.searchParams.get('state')).toBe('state_xyz')
+    expect(redirect.searchParams.getAll('iss')).toEqual([oidcMeta.issuer])
     const code = redirect.searchParams.get('code')!
 
     // Wrong client_secret rejected with 401 BEFORE burning the code

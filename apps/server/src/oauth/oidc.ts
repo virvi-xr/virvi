@@ -25,6 +25,7 @@ import { identities, identityBindings, oidcSigningKeys, trustProfiles, users } f
 import { config } from '../config.js'
 import { verifiedWalletsOf } from '../analytics/claims.js'
 import { computeTrustTier } from '../trust/math.js'
+import { buildOpenidConfiguration } from './metadata.js'
 
 export const OIDC_SCOPES = ['openid', 'profile', 'email', 'proof', 'wallets'] as const
 export type OidcScope = (typeof OIDC_SCOPES)[number]
@@ -313,37 +314,5 @@ export async function buildOidcClaims(
 }
 
 export function openidConfiguration(apiBase: string, webBase: string) {
-  return {
-    issuer: apiBase,
-    authorization_endpoint: `${webBase}/oauth/authorize/`,
-    token_endpoint: `${apiBase}/oauth/token`,
-    userinfo_endpoint: `${apiBase}/oauth/userinfo`,
-    revocation_endpoint: `${apiBase}/oauth/revoke`,
-    jwks_uri: `${apiBase}/.well-known/jwks.json`,
-    registration_endpoint: `${apiBase}/oauth/register`,
-    response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code'],
-    subject_types_supported: ['public'],
-    id_token_signing_alg_values_supported: ['ES256'],
-    scopes_supported: ['openid', 'profile', 'email', 'proof', 'wallets', 'read', 'full'],
-    token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
-    code_challenge_methods_supported: ['S256'],
-    claims_supported: [
-      'sub',
-      'iss',
-      'aud',
-      'exp',
-      'iat',
-      'auth_time',
-      'nonce',
-      'name',
-      'preferred_username',
-      'picture',
-      'email',
-      'email_verified',
-      'virvi_proof',
-      'virvi_wallets',
-    ],
-    service_documentation: `${webBase}/docs/api/sign-in-with-virvi/`,
-  }
+  return buildOpenidConfiguration(apiBase, webBase)
 }

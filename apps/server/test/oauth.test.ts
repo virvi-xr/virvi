@@ -28,8 +28,14 @@ describe('OAuth for MCP clients', () => {
 
   it('publishes its metadata, and /mcp says where to sign in', async () => {
     const meta = (await app.inject({ method: 'GET', url: '/.well-known/oauth-authorization-server' })).json()
-    expect(meta).toMatchObject({ code_challenge_methods_supported: ['S256'], grant_types_supported: ['authorization_code'], token_endpoint_auth_methods_supported: ['none'] })
+    expect(meta).toMatchObject({
+      code_challenge_methods_supported: ['S256'],
+      grant_types_supported: ['authorization_code'],
+      token_endpoint_auth_methods_supported: ['none'],
+      authorization_response_iss_parameter_supported: true,
+    })
     expect(meta.authorization_endpoint).toMatch(/\/oauth\/authorize\/$/)
+    expect(meta.issuer).not.toMatch(/\/$/)
     expect((await app.inject({ method: 'GET', url: '/.well-known/oauth-protected-resource' })).json().resource).toMatch(/\/mcp$/)
     const unauth = await app.inject({ method: 'POST', url: '/mcp', payload: { jsonrpc: '2.0', id: 1, method: 'ping' } })
     expect(unauth.statusCode).toBe(401)
@@ -50,9 +56,11 @@ describe('OAuth for MCP clients', () => {
     expect(ok.statusCode).toBe(200)
     expect(ok.headers['cache-control']).toBe('no-store')
     expect(ok.headers['pragma']).toBe('no-cache')
+    const meta = (await app.inject({ method: 'GET', url: '/.well-known/oauth-authorization-server' })).json()
     const to = new URL(ok.json().redirect)
     expect(to.origin + to.pathname).toBe(REDIRECT)
     expect(to.searchParams.get('state')).toBe('xyz')
+    expect(to.searchParams.getAll('iss')).toEqual([meta.issuer])
     const code = to.searchParams.get('code')!
 
     // Malformed / short RFC 7636 verifier rejected with invalid_request before consuming the code
@@ -155,5 +163,37 @@ describe('OAuth for MCP clients', () => {
     })
     expect(tok.statusCode).toBe(400)
     expect(tok.json().error).toBe('invalid_grant')
+  })
+
+  it('binds cross-origin authorization callbacks to the canonical issuer and prevents caller-controlled iss substitution (RFC 9207)', async () => {
+    const meta = (await app.inject({ method: 'GET', url: '/.well-known/oauth-authorization-server' })).json()
+    expect(meta.authorization_response_iss_parameter_supported).toBe(true)
+
+    const spoofedCallback = 'http://127.0.0.1:1455/auth/callback?iss=https%3A%2F%2Fevil.example&keep=1'
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/oauth/register',
+      payload: { client_name: 'Codex CLI', redirect_uris: [spoofedCallback] },
+    })
+    expect(reg.statusCode).toBe(201)
+    const owner = await createUser()
+    const { challenge } = pkce()
+    const ok = await approve(owner, {
+      clientId: reg.json().client_id,
+      redirectUri: spoofedCallback,
+      codeChallenge: challenge,
+      codeChallengeMethod: 'S256',
+      state: 'codex-state',
+      access: 'read',
+      // Attacker-supplied issuer in body must be ignored
+      iss: 'https://attacker.example',
+      issuer: 'https://attacker.example',
+    })
+    expect(ok.statusCode).toBe(200)
+    const to = new URL(ok.json().redirect)
+    expect(to.origin + to.pathname).toBe('http://127.0.0.1:1455/auth/callback')
+    expect(to.searchParams.get('keep')).toBe('1')
+    expect(to.searchParams.get('state')).toBe('codex-state')
+    expect(to.searchParams.getAll('iss')).toEqual([meta.issuer])
   })
 })

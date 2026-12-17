@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost } from './oauth'
+import { canonicalOAuthIssuer, deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost } from './oauth'
 
-describe('OAuth approval page (LIV-170 & LIV-307)', () => {
+describe('OAuth approval page (LIV-170, LIV-307 & RFC 9207)', () => {
   const ok = '?response_type=code&client_id=vc_1&redirect_uri=https%3A%2F%2Fclaude.ai%2Fcb&code_challenge=abc&code_challenge_method=S256&state=s1&scope=read'
   it('reads a well-formed MCP request', () => {
     expect(parseAuthorize(ok)).toEqual({
@@ -58,8 +58,56 @@ describe('OAuth approval page (LIV-170 & LIV-307)', () => {
       expect(() => deniedRedirect({ redirectUri: bad, state: 's1' }), bad).toThrow()
     }
   })
-  it("Deny goes back to the app's own redirect with access_denied and its state", () => {
-    expect(deniedRedirect({ redirectUri: 'https://claude.ai/cb?x=1', state: 's1' })).toBe('https://claude.ai/cb?x=1&error=access_denied&state=s1')
+  it("Deny goes back to the app's own redirect with access_denied, state, and canonical RFC 9207 iss", () => {
+    const out = new URL(deniedRedirect({ redirectUri: 'https://claude.ai/cb?x=1', state: 's1' }))
+    expect(out.origin + out.pathname).toBe('https://claude.ai/cb')
+    expect(out.searchParams.get('x')).toBe('1')
+    expect(out.searchParams.get('error')).toBe('access_denied')
+    expect(out.searchParams.get('state')).toBe('s1')
+    expect(out.searchParams.getAll('iss')).toEqual([canonicalOAuthIssuer()])
     expect(redirectHost('https://claude.ai/cb')).toBe('claude.ai')
+  })
+  it('supports cross-origin dashboard authorization with canonical API issuer and strips trailing slashes', () => {
+    const out = new URL(
+      deniedRedirect(
+        { redirectUri: 'http://127.0.0.1:1455/auth/callback', state: 'codex-1' },
+        'https://api.virvi.io/',
+      ),
+    )
+    expect(out.origin + out.pathname).toBe('http://127.0.0.1:1455/auth/callback')
+    expect(out.searchParams.get('error')).toBe('access_denied')
+    expect(out.searchParams.get('state')).toBe('codex-1')
+    expect(out.searchParams.getAll('iss')).toEqual(['https://api.virvi.io'])
+
+    // Also works without state
+    const noState = new URL(
+      deniedRedirect({ redirectUri: 'http://localhost:8787/cb', state: null }, 'https://api.virvi.io'),
+    )
+    expect(noState.searchParams.get('error')).toBe('access_denied')
+    expect(noState.searchParams.has('state')).toBe(false)
+    expect(noState.searchParams.getAll('iss')).toEqual(['https://api.virvi.io'])
+  })
+  it('prevents caller-controlled issuer substitution on authorize parsing and denied redirects', () => {
+    // Caller-supplied `iss` query param on /oauth/authorize is ignored
+    const parsed = parseAuthorize(`${ok}&iss=https%3A%2F%2Fevil.example`)
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect('iss' in parsed.value).toBe(false)
+    }
+
+    // Any pre-existing `iss` parameter embedded in redirect_uri is overwritten with the canonical issuer
+    const out = new URL(
+      deniedRedirect(
+        {
+          redirectUri: 'https://claude.ai/cb?iss=https%3A%2F%2Fevil.example&x=1&iss=https%3A%2F%2Fother.example',
+          state: 's1',
+        },
+        'https://api.virvi.io',
+      ),
+    )
+    expect(out.searchParams.get('x')).toBe('1')
+    expect(out.searchParams.get('error')).toBe('access_denied')
+    expect(out.searchParams.getAll('iss')).toEqual(['https://api.virvi.io'])
+    expect(() => deniedRedirect({ redirectUri: 'https://claude.ai/cb', state: 's1' }, '')).toThrow()
   })
 })
