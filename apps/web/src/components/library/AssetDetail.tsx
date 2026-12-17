@@ -4,7 +4,12 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { shareLicense } from '@virvixr/shared'
 import { fileToBase64, useApi } from '@/lib/api'
-import { renderGlbPreviewFromArrayBuffer } from '@/lib/glb-thumbnail'
+import {
+  DEFAULT_THUMBNAIL_YAW_DEG,
+  normalizePreviewYawDeg,
+  renderGlbPreviewFromArrayBuffer,
+  renderGlbPreviewFromFile,
+} from '@/lib/glb-thumbnail'
 import { uploadWithRateLimitRetry } from '@/lib/upload-queue'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
@@ -70,7 +75,11 @@ export function AssetDetail({
   const [viewMode, setViewMode] = useState<'thumbnail' | '3d'>('thumbnail')
   const [updatingPreview, setUpdatingPreview] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const [previewAngle, setPreviewAngle] = useState<number>(DEFAULT_THUMBNAIL_YAW_DEG)
+  const [replacingGlb, setReplacingGlb] = useState(false)
+  const [replaceNotice, setReplaceNotice] = useState<string | null>(null)
   const previewInputRef = useRef<HTMLInputElement>(null)
+  const replaceGlbInputRef = useRef<HTMLInputElement>(null)
 
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
@@ -162,13 +171,14 @@ export function AssetDetail({
     }
   }
 
-  const handleAutoGeneratePreview = async () => {
+  const handleAutoGeneratePreview = async (angleOverride?: number) => {
     if (!asset) return
+    const yawDeg = normalizePreviewYawDeg(angleOverride ?? previewAngle)
     setUpdatingPreview(true)
     setPreviewError(null)
     try {
       const buffer = await api.fetchAssetFileBuffer(asset.id)
-      const rendered = await renderGlbPreviewFromArrayBuffer(buffer)
+      const rendered = await renderGlbPreviewFromArrayBuffer(buffer, { yawDeg })
       if (!rendered) throw new Error('Could not render 3D preview in this browser.')
       const { asset: updated } = await uploadWithRateLimitRetry(() =>
         api.updateAssetThumbnail(asset.id, {
@@ -182,6 +192,64 @@ export function AssetDetail({
       setPreviewError(err?.message || 'Failed to generate preview.')
     } finally {
       setUpdatingPreview(false)
+    }
+  }
+
+  const handleCapture3DPreview = async (img: { thumbnailData: string; thumbnailContentType: string }) => {
+    if (!asset) return
+    setUpdatingPreview(true)
+    setPreviewError(null)
+    try {
+      const { asset: updated } = await uploadWithRateLimitRetry(() =>
+        api.updateAssetThumbnail(asset.id, img),
+      )
+      setAsset((prev: any) => (prev ? { ...prev, ...updated } : updated))
+      setViewMode('thumbnail')
+    } catch (err: any) {
+      setPreviewError(err?.message || 'Failed to save preview.')
+    } finally {
+      setUpdatingPreview(false)
+    }
+  }
+
+  const handleReplaceGlb = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !asset) return
+    setReplacingGlb(true)
+    setError(null)
+    setReplaceNotice(null)
+    try {
+      const [fileData, rendered] = await Promise.all([
+        fileToBase64(file),
+        renderGlbPreviewFromFile(file, { yawDeg: previewAngle }),
+      ])
+      const res = await uploadWithRateLimitRetry(() =>
+        api.replaceAssetFile(asset.id, {
+          fileData,
+          contentType: 'model/gltf-binary',
+          filename: file.name,
+          triangleCount: rendered?.triangleCount,
+          textureCount: rendered?.textureCount,
+          materialCount: rendered?.materialCount,
+          dimensions: rendered?.dimensions,
+          thumbnailData: rendered?.thumbnailData,
+          thumbnailContentType: rendered?.thumbnailContentType,
+        }),
+      )
+      setAsset((prev: any) => (prev ? { ...prev, ...res.asset } : res.asset))
+      setReplaceNotice(
+        res.updatedElements > 0
+          ? t('assetDetail.replaceGlbSuccessPropagated', {
+              elements: String(res.updatedElements),
+              scenes: String(res.updatedScenes),
+            })
+          : t('assetDetail.replaceGlbSuccess'),
+      )
+    } catch (err: any) {
+      setError(t('assetDetail.replaceGlbFailed', { message: err?.message || t('library.unknownError') }))
+    } finally {
+      setReplacingGlb(false)
+      if (replaceGlbInputRef.current) replaceGlbInputRef.current.value = ''
     }
   }
 
@@ -252,6 +320,23 @@ export function AssetDetail({
             ) : null}
             {canManage(asset) ? (
               <>
+                {!asset.pack && (
+                  <label
+                    className={`cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-100 hover:bg-gray-700 ${
+                      replacingGlb ? 'pointer-events-none opacity-50' : ''
+                    }`}
+                  >
+                    {replacingGlb ? t('assetDetail.replacingGlb') : t('assetDetail.replaceGlb')}
+                    <input
+                      ref={replaceGlbInputRef}
+                      type="file"
+                      accept=".glb,model/gltf-binary"
+                      aria-label={t('assetDetail.replaceGlbInputAria')}
+                      onChange={handleReplaceGlb}
+                      className="hidden"
+                    />
+                  </label>
+                )}
                 <button type="button" onClick={startEditing} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">{t('assetDetail.edit')}</button>
                 {asset.isPublic ? (
                   <>
@@ -280,6 +365,11 @@ export function AssetDetail({
       {purchasedBanner && (
         <p className="mb-4 rounded-md border border-emerald-700/60 bg-emerald-950/40 px-4 py-2.5 text-sm text-emerald-200" role="status">
           {t('marketplace.purchasedNotice')}
+        </p>
+      )}
+      {replaceNotice && (
+        <p className="mb-4 rounded-md border border-emerald-700/60 bg-emerald-950/40 px-4 py-2.5 text-sm text-emerald-200" role="status">
+          {replaceNotice}
         </p>
       )}
 
@@ -318,6 +408,8 @@ export function AssetDetail({
               url={asset.cdnUrl}
               name={asset.name}
               onClose={() => setViewMode('thumbnail')}
+              onCapturePreview={canManage(asset) && !asset.pack ? handleCapture3DPreview : undefined}
+              capturingPreview={updatingPreview}
             />
           ) : (
             <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-gray-800 bg-gray-900">
@@ -344,16 +436,68 @@ export function AssetDetail({
           )}
 
           {canManage(asset) && !asset.pack && (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
+              {isPreviewableModelUrl(asset.cdnUrl) && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                    <span>{t('assetDetail.previewAngleLabel')}</span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        max={359}
+                        step={15}
+                        aria-label={t('assetDetail.customAngleAria')}
+                        value={previewAngle}
+                        onChange={(e) => {
+                          const v = Number(e.target.value)
+                          if (Number.isFinite(v)) setPreviewAngle(normalizePreviewYawDeg(v))
+                        }}
+                        className="w-16 rounded border border-gray-800 bg-gray-950 px-1.5 py-0.5 text-right text-[11px] text-gray-200 outline-none focus:border-blue-500"
+                      />
+                      <span>°</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {([
+                      { deg: 180, key: 'assetDetail.angleFront' },
+                      { deg: 270, key: 'assetDetail.angleRight' },
+                      { deg: 0, key: 'assetDetail.angleBack' },
+                      { deg: 90, key: 'assetDetail.angleLeft' },
+                    ] as const).map((preset) => (
+                      <button
+                        key={preset.deg}
+                        type="button"
+                        disabled={updatingPreview}
+                        onClick={() => {
+                          setPreviewAngle(preset.deg)
+                          void handleAutoGeneratePreview(preset.deg)
+                        }}
+                        className={`rounded border px-1.5 py-1 text-[11px] transition-colors disabled:opacity-50 ${
+                          previewAngle === preset.deg
+                            ? 'border-blue-500/70 bg-blue-600/20 text-blue-200'
+                            : 'border-gray-800 bg-gray-900 text-gray-400 hover:border-gray-700 hover:text-gray-200'
+                        }`}
+                      >
+                        {t(preset.key)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 {isPreviewableModelUrl(asset.cdnUrl) && (
                   <button
                     type="button"
-                    onClick={handleAutoGeneratePreview}
+                    onClick={() => void handleAutoGeneratePreview()}
                     disabled={updatingPreview}
                     className="flex-1 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                   >
-                    {updatingPreview ? 'Rendering...' : asset.thumbnailUrl ? 'Regenerate Preview' : 'Generate 3D Preview'}
+                    {updatingPreview
+                      ? t('assetDetail.renderingPreview')
+                      : asset.thumbnailUrl
+                        ? t('assetDetail.regeneratePreview')
+                        : t('assetDetail.generatePreview')}
                   </button>
                 )}
                 <label
@@ -361,11 +505,12 @@ export function AssetDetail({
                     updatingPreview ? 'pointer-events-none opacity-50' : ''
                   }`}
                 >
-                  Upload Image
+                  {t('assetDetail.uploadPreviewImage')}
                   <input
                     ref={previewInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/gif"
+                    aria-label={t('assetDetail.uploadPreviewImage')}
                     onChange={handleUploadCustomPreview}
                     className="hidden"
                   />

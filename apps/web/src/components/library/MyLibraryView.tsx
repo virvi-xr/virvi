@@ -260,9 +260,17 @@ export function MyLibraryView({
     [myModels, studioModels],
   )
 
-  const handleGenerateMissingPreviews = async () => {
-    if (previewProgress || missingPreviewModels.length === 0) return
-    const targets = [...missingPreviewModels]
+  const selectedOwnedModels = useMemo(
+    () =>
+      [...myModels, ...studioModels].filter(
+        (m, idx, arr) =>
+          m.mine && !m.pack && selectedModelIds.has(m.id) && arr.findIndex((x) => x.id === m.id) === idx,
+      ),
+    [myModels, studioModels, selectedModelIds],
+  )
+
+  const handleGeneratePreviewsFor = async (targets: any[]) => {
+    if (previewProgress || targets.length === 0) return
     cancelPreviewsRef.current = false
     setPreviewProgress({ done: 0, total: targets.length })
     let done = 0
@@ -524,11 +532,19 @@ export function MyLibraryView({
                 Stop
               </button>
             </div>
+          ) : selectedOwnedModels.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => void handleGeneratePreviewsFor(selectedOwnedModels)}
+              className="rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:text-white"
+            >
+              Regenerate Previews ({selectedOwnedModels.length})
+            </button>
           ) : (
             missingPreviewModels.length > 0 && (
               <button
                 type="button"
-                onClick={handleGenerateMissingPreviews}
+                onClick={() => void handleGeneratePreviewsFor(missingPreviewModels)}
                 className="rounded-md border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:text-white"
               >
                 Generate Previews ({missingPreviewModels.length})

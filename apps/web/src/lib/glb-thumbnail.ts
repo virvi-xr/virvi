@@ -12,6 +12,20 @@ export interface GlbPreviewResult {
   dimensions: { width: number; height: number; depth: number }
 }
 
+export interface GlbPreviewOptions {
+  /** Y-axis rotation applied to the model before framing, in degrees (default 180° to match Decentraland's front). */
+  yawDeg?: number
+}
+
+/** Default Y rotation (180°) so Decentraland-oriented GLBs face the preview camera from the front. */
+export const DEFAULT_THUMBNAIL_YAW_DEG = 180
+
+export function normalizePreviewYawDeg(deg: number | undefined): number {
+  if (typeof deg !== 'number' || !Number.isFinite(deg)) return DEFAULT_THUMBNAIL_YAW_DEG
+  const wrapped = ((Math.round(deg) % 360) + 360) % 360
+  return wrapped
+}
+
 interface SharedRendererContext {
   THREE: typeof ThreeTypes
   renderer: ThreeTypes.WebGLRenderer
@@ -138,7 +152,7 @@ function extractModelStats(THREE: typeof ThreeTypes, root: ThreeTypes.Object3D, 
   }
 }
 
-async function renderOnce(arrayBuffer: ArrayBuffer): Promise<GlbPreviewResult | null> {
+async function renderOnce(arrayBuffer: ArrayBuffer, options?: GlbPreviewOptions): Promise<GlbPreviewResult | null> {
   const ctx = await getSharedContext()
   if (!ctx) return null
 
@@ -149,6 +163,16 @@ async function renderOnce(arrayBuffer: ArrayBuffer): Promise<GlbPreviewResult | 
 
   const root: ThreeTypes.Object3D = gltf.scene || gltf.scenes?.[0]
   if (!root) return null
+
+  root.traverse((child: any) => {
+    if (typeof child.name === 'string' && child.name.toLowerCase().includes('_collider')) {
+      child.visible = false
+    }
+  })
+
+  // Rotate around Y before measuring/framing so Decentraland-oriented GLBs face the camera & key light cleanly.
+  const yawDeg = normalizePreviewYawDeg(options?.yawDeg)
+  root.rotation.y = (yawDeg * Math.PI) / 180
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(0x182030)
@@ -168,7 +192,11 @@ async function renderOnce(arrayBuffer: ArrayBuffer): Promise<GlbPreviewResult | 
   scene.add(root)
   root.updateMatrixWorld(true)
 
-  const box = new THREE.Box3().setFromObject(root)
+  const box = new THREE.Box3()
+  root.traverse((child: any) => {
+    if (child.isMesh && child.visible) box.expandByObject(child)
+  })
+  if (box.isEmpty()) box.setFromObject(root)
   const stats = extractModelStats(THREE, root, box)
   const framing = box.isEmpty()
     ? computeModelFraming({ min: [-1, 0, -1], max: [1, 1, 1] }, 36)
@@ -218,12 +246,16 @@ async function renderOnce(arrayBuffer: ArrayBuffer): Promise<GlbPreviewResult | 
 
 /**
  * Renders a 512x512 WebP preview image + model stats from a GLB/GLTF ArrayBuffer using a shared WebGL context.
+ * Defaults to 180° Y-rotation so Decentraland-oriented GLBs face the camera; pass `options.yawDeg` to override.
  * Returns null if WebGL is unavailable or the file cannot be parsed (non-fatal).
  */
-export function renderGlbPreviewFromArrayBuffer(buffer: ArrayBuffer): Promise<GlbPreviewResult | null> {
+export function renderGlbPreviewFromArrayBuffer(
+  buffer: ArrayBuffer,
+  options?: GlbPreviewOptions,
+): Promise<GlbPreviewResult | null> {
   const run = async (): Promise<GlbPreviewResult | null> => {
     try {
-      return await renderOnce(buffer)
+      return await renderOnce(buffer, options)
     } catch {
       return null
     }
@@ -239,13 +271,16 @@ export function renderGlbPreviewFromArrayBuffer(buffer: ArrayBuffer): Promise<Gl
 /**
  * Renders a 512x512 WebP preview image + model stats from a browser File (.glb or .gltf).
  */
-export async function renderGlbPreviewFromFile(file: File): Promise<GlbPreviewResult | null> {
+export async function renderGlbPreviewFromFile(
+  file: File,
+  options?: GlbPreviewOptions,
+): Promise<GlbPreviewResult | null> {
   if (!/\.(glb|gltf)$/i.test(file.name) && file.type !== 'model/gltf-binary' && file.type !== 'model/gltf+json') {
     return null
   }
   try {
     const buffer = await file.arrayBuffer()
-    return await renderGlbPreviewFromArrayBuffer(buffer)
+    return await renderGlbPreviewFromArrayBuffer(buffer, options)
   } catch {
     return null
   }

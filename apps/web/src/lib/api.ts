@@ -2041,6 +2041,28 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify(payload),
       }),
+    replaceAssetFile: (
+      id: string,
+      data: {
+        fileData: string
+        contentType: string
+        filename: string
+        triangleCount?: number
+        textureCount?: number
+        materialCount?: number
+        dimensions?: { width: number; height: number; depth: number }
+        thumbnailData?: string
+        thumbnailContentType?: string
+      },
+    ) =>
+      apiFetch<{ asset: any; updatedElements: number; updatedScenes: number }>(
+        `/api/assets/${encodeURIComponent(id)}/file`,
+        {
+          method: 'PUT',
+          userAction: true,
+          body: JSON.stringify(data),
+        },
+      ),
     fetchAssetFileBuffer: async (id: string): Promise<ArrayBuffer> => {
       const { blob } = await downloadBlob(`/api/assets/${encodeURIComponent(id)}/file`, `${id}.glb`)
       return blob.arrayBuffer()

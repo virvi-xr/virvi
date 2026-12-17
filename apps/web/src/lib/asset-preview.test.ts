@@ -5,6 +5,7 @@ import {
   isPreviewableModelUrl,
   LARGE_PREVIEW_MODEL_BYTES,
 } from './asset-preview'
+import { DEFAULT_THUMBNAIL_YAW_DEG, normalizePreviewYawDeg } from './glb-thumbnail'
 
 describe('isPreviewableModelUrl', () => {
   it('accepts https, http, and root-relative glb/gltf URLs including query params', () => {
@@ -64,5 +65,18 @@ describe('computeModelFraming', () => {
     })
     expect(fallback.offset).toEqual([0, 0, 0])
     expect(fallback.radius).toBe(1)
+  })
+})
+
+describe('preview yaw angle defaults', () => {
+  it('defaults 3D preview thumbnails to 180 degrees and wraps custom angles to 0..359', () => {
+    expect(DEFAULT_THUMBNAIL_YAW_DEG).toBe(180)
+    expect(normalizePreviewYawDeg(undefined)).toBe(180)
+    expect(normalizePreviewYawDeg(Number.NaN)).toBe(180)
+    expect(normalizePreviewYawDeg(0)).toBe(0)
+    expect(normalizePreviewYawDeg(270)).toBe(270)
+    expect(normalizePreviewYawDeg(360)).toBe(0)
+    expect(normalizePreviewYawDeg(-90)).toBe(270)
+    expect(normalizePreviewYawDeg(450)).toBe(90)
   })
 })

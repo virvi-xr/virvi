@@ -25,7 +25,10 @@ const ASSET_SHORT_MAX = 120
 const ASSET_MAX_TAGS = 30
 const ASSET_TAG_MAX = 60
 import { db } from '../db/connection.js'
-import { assetLibraryItems, catalogPacks, users } from '../db/schema.js'
+import { assetLibraryItems, catalogPacks, modelStats, sceneElements, scenePresets, scenes, users } from '../db/schema.js'
+import { actorFromClaims } from '../auth/actor.js'
+import { getSceneAccess, hasScope } from '../auth/permissions.js'
+import { elementChanged } from './scenes.js'
 import { browsableAsset } from '../catalog/visibility.js'
 import { authenticate } from '../middleware/auth.js'
 import { createStorage } from '../storage/index.js'
@@ -563,6 +566,177 @@ export default async function assetRoutes(app: FastifyInstance) {
       : 'model/gltf-binary'
     return reply.header('Content-Type', contentType).send(data)
   })
+
+  // ── Replace Asset GLB File (propagates to all editable scenes using it) ──
+  app.put(
+    '/api/assets/:id/file',
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: config.uploadRateLimitMax, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      if (!isUuid(id)) {
+        return reply.status(404).send({ error: 'Asset not found' })
+      }
+      const body = (request.body ?? {}) as Record<string, unknown>
+
+      if (typeof body.fileData !== 'string' || !body.fileData || typeof body.contentType !== 'string' || !body.contentType) {
+        return reply.status(400).send({ error: 'Missing required fields: fileData, contentType' })
+      }
+      if (body.fileData.length > MAX_MODEL_BASE64_LEN) {
+        return reply.status(413).send({ error: 'too_large' })
+      }
+
+      const existing = await db.query.assetLibraryItems.findFirst({
+        where: eq(assetLibraryItems.id, id),
+      })
+      if (!existing) {
+        return reply.status(404).send({ error: 'Asset not found' })
+      }
+
+      const isAdmin = request.user.role === 'admin' && await isVirviAdmin(request.user.id)
+      if (existing.uploadedBy !== request.user.id && !isAdmin) {
+        return reply.status(existing.isPublic ? 403 : 404).send({ error: existing.isPublic ? 'Forbidden' : 'Asset not found' })
+      }
+      if (existing.packId) return reply.status(409).send(CATALOG_MODEL)
+
+      const triangleCount = parseOptionalNonNegInt(body.triangleCount, 'triangleCount')
+      if (!triangleCount.ok) return reply.status(400).send({ error: triangleCount.error })
+      const textureCount = parseOptionalNonNegInt(body.textureCount, 'textureCount')
+      if (!textureCount.ok) return reply.status(400).send({ error: textureCount.error })
+      const materialCount = parseOptionalNonNegInt(body.materialCount, 'materialCount')
+      if (!materialCount.ok) return reply.status(400).send({ error: materialCount.error })
+      const dimensions = parseOptionalDimensions(body.dimensions)
+      if (!dimensions.ok) return reply.status(400).send({ error: dimensions.error })
+
+      const buffer = Buffer.from(body.fileData, 'base64')
+      const verdict = classifyUpload(
+        typeof body.filename === 'string' && body.filename ? body.filename : `${existing.name || 'asset'}.glb`,
+        body.contentType,
+        buffer.length,
+      )
+      if (!verdict.ok) return reply.status(verdict.status).send({ error: verdict.error })
+      if (verdict.contentType !== 'model/gltf-binary') return reply.status(415).send({ error: 'unsupported_type' })
+
+      const deltaBytes = Math.max(0, buffer.length - (existing.fileSizeBytes ?? 0))
+      if (deltaBytes > 0) {
+        try {
+          await assertStorageQuota(request.user.id, deltaBytes)
+        } catch (err) {
+          if (err instanceof StoreMediaError) return reply.status(err.status).send(err.body)
+          throw err
+        }
+      }
+
+      const ownerSegment = existing.uploadedBy ?? request.user.id
+      const newKey = `assets/${ownerSegment}/${randomUUID()}.${extensionFor(verdict.contentType)}`
+      const newUrl = await storage.upload(newKey, buffer, verdict.contentType)
+
+      let nextThumbnailUrl = existing.thumbnailUrl
+      try {
+        if (
+          typeof body.thumbnailData === 'string'
+          && body.thumbnailData
+          && body.thumbnailData.length <= MAX_THUMBNAIL_BASE64_LEN
+          && typeof body.thumbnailContentType === 'string'
+          && body.thumbnailContentType
+        ) {
+          const thumbBuffer = Buffer.from(body.thumbnailData, 'base64')
+          if (isValidThumbnailImage(body.thumbnailContentType, thumbBuffer.length)) {
+            const generated = await generateThumbnail(thumbBuffer, body.thumbnailContentType, `assets-${id}-${Date.now()}`)
+            if (generated) nextThumbnailUrl = generated
+          }
+        }
+      } catch (err) {
+        request.log.warn({ err }, 'Failed to regenerate thumbnail during model replacement')
+      }
+
+      const [updated] = await db
+        .update(assetLibraryItems)
+        .set({
+          storageKey: newKey,
+          cdnUrl: newUrl,
+          fileSizeBytes: buffer.length,
+          ...(body.triangleCount !== undefined ? { triangleCount: triangleCount.value } : {}),
+          ...(body.textureCount !== undefined ? { textureCount: textureCount.value } : {}),
+          ...(body.materialCount !== undefined ? { materialCount: materialCount.value } : {}),
+          ...(body.dimensions !== undefined ? { dimensions: dimensions.value } : {}),
+          thumbnailUrl: nextThumbnailUrl,
+        })
+        .where(eq(assetLibraryItems.id, id))
+        .returning()
+
+      // Swap modelSrc across every scene/preset element referencing the replaced model that the caller can edit.
+      let updatedElements = 0
+      const updatedSceneIds = new Set<string>()
+      const oldUrl = existing.cdnUrl
+      let keptOldRefs = 0
+
+      if (oldUrl && oldUrl !== newUrl) {
+        const refs = await db
+          .select({
+            elementId: sceneElements.id,
+            elementName: sceneElements.name,
+            presetId: sceneElements.presetId,
+            properties: sceneElements.properties,
+            sceneId: scenePresets.sceneId,
+            ownerId: scenes.ownerId,
+          })
+          .from(sceneElements)
+          .innerJoin(scenePresets, eq(scenePresets.id, sceneElements.presetId))
+          .innerJoin(scenes, eq(scenes.id, scenePresets.sceneId))
+          .where(and(eq(sceneElements.type, 'model'), sql`${sceneElements.properties}->>'modelSrc' = ${oldUrl}`))
+
+        const actor = actorFromClaims(request.user)
+        const sceneEditCache = new Map<string, boolean>()
+        const canEditScene = async (sceneId: string, ownerId: string): Promise<boolean> => {
+          const cached = sceneEditCache.get(sceneId)
+          if (cached !== undefined) return cached
+          let allowed = isAdmin || ownerId === request.user.id || !existing.isPublic
+          if (!allowed) {
+            const access = await getSceneAccess(actor, sceneId)
+            allowed = hasScope(access, 'scene.edit')
+          }
+          sceneEditCache.set(sceneId, allowed)
+          return allowed
+        }
+
+        for (const ref of refs) {
+          if (!(await canEditScene(ref.sceneId, ref.ownerId))) {
+            keptOldRefs++
+            continue
+          }
+          const prevProps = (ref.properties && typeof ref.properties === 'object' ? ref.properties : {}) as Record<string, unknown>
+          const nextProps = { ...prevProps, modelSrc: newUrl }
+          await db
+            .update(sceneElements)
+            .set({ properties: nextProps, updatedAt: new Date() })
+            .where(eq(sceneElements.id, ref.elementId))
+          updatedElements++
+          updatedSceneIds.add(ref.sceneId)
+          await elementChanged(
+            { sceneId: ref.sceneId, presetId: ref.presetId, elementId: ref.elementId, elementType: 'model', deleted: false },
+            { user: request.user, action: 'element.updated', name: ref.elementName, detail: { replacedAssetId: id } },
+          ).catch((err) => request.log.warn({ err, elementId: ref.elementId }, 'Failed to broadcast replaced model element'))
+        }
+      }
+
+      // Clean up the old stored GLB only when no scene still points to it (preserves other users' public placements).
+      if (existing.storageKey && existing.storageKey !== newKey && keptOldRefs === 0) {
+        await storage.delete(existing.storageKey).catch((err) => request.log.warn({ err, key: existing.storageKey }, 'Failed to delete superseded model file'))
+        if (oldUrl) {
+          await db.delete(modelStats).where(eq(modelStats.url, oldUrl)).catch(() => {})
+        }
+      }
+
+      return reply.send({
+        asset: forViewer(updated, request.user.id),
+        updatedElements,
+        updatedScenes: updatedSceneIds.size,
+      })
+    },
+  )
 
   // ── Update Asset Preview Thumbnail ────────────────────────────────────
   app.put(

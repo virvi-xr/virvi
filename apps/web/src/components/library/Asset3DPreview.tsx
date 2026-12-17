@@ -92,6 +92,44 @@ function AnimatedModel({
   return <primitive object={object} />
 }
 
+type SnapshotCaptureFn = () => { thumbnailData: string; thumbnailContentType: string } | null
+
+function CaptureBridge({
+  captureRef,
+  gridRef,
+}: {
+  captureRef: React.MutableRefObject<SnapshotCaptureFn | null>
+  gridRef: React.MutableRefObject<THREE.GridHelper | null>
+}) {
+  const { gl, scene, camera } = useThree()
+  useEffect(() => {
+    captureRef.current = () => {
+      const grid = gridRef.current
+      const prevVisible = grid ? grid.visible : false
+      if (grid) grid.visible = false
+      gl.render(scene, camera)
+      let dataUrl = gl.domElement.toDataURL('image/webp', 0.88)
+      if (!dataUrl.startsWith('data:image/webp')) {
+        dataUrl = gl.domElement.toDataURL('image/png')
+      }
+      if (grid) {
+        grid.visible = prevVisible
+        gl.render(scene, camera)
+      }
+      const comma = dataUrl.indexOf(',')
+      if (comma < 0) return null
+      const header = dataUrl.slice(5, comma)
+      const thumbnailContentType = header.split(';')[0] || 'image/png'
+      const thumbnailData = dataUrl.slice(comma + 1)
+      return { thumbnailData, thumbnailContentType }
+    }
+    return () => {
+      captureRef.current = null
+    }
+  }, [gl, scene, camera, captureRef, gridRef])
+  return null
+}
+
 /**
  * Interactive Three.js 3D turntable viewer for GLB/GLTF assets on AssetDetail (LIV-21 Phase 2).
  * Loaded dynamically (`ssr: false`) on demand so browsing thumbnails incurs zero Three.js overhead.
@@ -100,10 +138,14 @@ export default function Asset3DPreview({
   url,
   name,
   onClose,
+  onCapturePreview,
+  capturingPreview = false,
 }: {
   url: string
   name: string
   onClose?: () => void
+  onCapturePreview?: (img: { thumbnailData: string; thumbnailContentType: string }) => void | Promise<void>
+  capturingPreview?: boolean
 }) {
   const { t } = useI18n()
   const [sceneObj, setSceneObj] = useState<THREE.Object3D | null>(null)
@@ -117,6 +159,8 @@ export default function Asset3DPreview({
   const [resetTick, setResetTick] = useState(0)
   const [autoRotate, setAutoRotate] = useState(true)
   const [wireframe, setWireframe] = useState(false)
+  const captureRef = useRef<SnapshotCaptureFn | null>(null)
+  const gridRef = useRef<THREE.GridHelper | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -142,6 +186,8 @@ export default function Asset3DPreview({
             child.visible = false
           }
         })
+        // Rotate 180° around Y so Decentraland-oriented GLBs open facing the viewer.
+        root.rotation.y = Math.PI
         root.updateMatrixWorld(true)
 
         const box = new THREE.Box3()
@@ -208,17 +254,19 @@ export default function Asset3DPreview({
           <Canvas
             dpr={[1, 2]}
             camera={{ fov: CAMERA_FOV, position: framing.cameraPosition, near: 0.05, far: framing.far }}
-            gl={{ antialias: true, alpha: true, powerPreference: 'default' }}
+            gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'default' }}
           >
             <color attach="background" args={['#090d16']} />
             <hemisphereLight args={['#dce7ff', '#1f2937', 1.1]} />
             <directionalLight position={[6, 10, 6]} intensity={1.3} />
             <directionalLight position={[-6, 4, -6]} intensity={0.5} color="#a5b4fc" />
             <gridHelper
+              ref={gridRef}
               args={[framing.gridSize, Math.min(24, Math.max(6, Math.round(framing.gridSize))), '#334155', '#1e293b']}
               position={[0, 0, 0]}
             />
             {sceneObj && <AnimatedModel object={sceneObj} animations={animations} />}
+            <CaptureBridge captureRef={captureRef} gridRef={gridRef} />
             <SceneCameraSync
               framing={framing}
               resetTick={resetTick}
@@ -285,6 +333,19 @@ export default function Asset3DPreview({
           >
             {t('assetDetail.preview3dReset')}
           </button>
+          {onCapturePreview && !loading && !error && (
+            <button
+              type="button"
+              disabled={capturingPreview}
+              onClick={() => {
+                const snap = captureRef.current?.()
+                if (snap) void onCapturePreview(snap)
+              }}
+              className="rounded bg-blue-600 px-2 py-1 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {capturingPreview ? t('assetDetail.savingPreview') : t('assetDetail.useCurrentAngle')}
+            </button>
+          )}
         </div>
         <span className="text-gray-500">{t('assetDetail.preview3dHint')}</span>
       </div>
