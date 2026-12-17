@@ -1746,8 +1746,8 @@ const MEDIA_BADGE: Record<HUDMediaStatus, { text: string; color: ReturnType<type
   uploading: { text: '• Uploading', color: C.textMuted },
   processing: { text: '• Processing', color: C.textMuted },
   available: { text: '✓ Available', color: C.success },
-  needs_sync: { text: '⟳ Needs sync', color: C.warning },
-  failed: { text: '✕ Failed', color: C.dangerText },
+  needs_sync: { text: '! Needs sync', color: C.warning },
+  failed: { text: '× Failed', color: C.dangerText },
 }
 
 const closeUploadView = () => onSceneAction?.('media_upload_back')

@@ -72,4 +72,10 @@ describe('HUD contrast (LIV-42)', () => {
     expect(failures(K, ['WHITE', 'DIM', 'WARN'], ['BG', 'BTN', 'BTN_OFF'])).toEqual([])
     expect(failures(K, ['WHITE'], ['ACCENT', 'DANGER'])).toEqual([])
   })
+
+  it('uses only DCL-font-safe status glyphs (no missing-glyph tofu boxes like ⟳)', () => {
+    const hud = src('DclHUDRenderer.tsx')
+    expect(hud).not.toContain('⟳')
+    expect(hud).not.toContain('✕')
+  })
 })
