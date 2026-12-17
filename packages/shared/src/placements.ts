@@ -23,11 +23,13 @@ export interface Placement {
   scale: Vec3
   /** Collides with its visible meshes (the live runtime's mesh collider). */
   collisions: boolean
+  /** Embedded glTF animation clip names to auto-play via Decentraland's Animator component. */
+  animations?: string[]
 }
 
 type Triple = [number, number, number]
 interface FileCopy { i: string; p?: Triple; r?: Triple; s?: Triple; c?: 1 }
-interface FileModel { e: string; src: string; at: FileCopy[] }
+interface FileModel { e: string; src: string; a?: string[]; at: FileCopy[] }
 
 const triple = (v: Vec3): Triple => [v.x, v.y, v.z]
 const isDefault = (v: Vec3, d: number) => v.x === d && v.y === d && v.z === d
@@ -38,7 +40,10 @@ export function encodePlacements(list: Placement[]): string {
   let last: FileModel | undefined
   for (const p of list) {
     if (!last || last.e !== p.elementId || last.src !== p.src) {
-      last = { e: p.elementId, src: p.src, at: [] }
+      const anims = Array.isArray(p.animations)
+        ? p.animations.filter((n): n is string => typeof n === 'string' && n.length > 0)
+        : []
+      last = { e: p.elementId, src: p.src, ...(anims.length ? { a: anims } : {}), at: [] }
       models.push(last)
     }
     const copy: FileCopy = { i: p.instanceId }
@@ -75,6 +80,9 @@ export function decodePlacements(text: string): Placement[] {
   for (const m of models.models as unknown[]) {
     const model = m as Partial<FileModel> | null
     if (!model || typeof model !== 'object' || !scenePath(model.src) || !Array.isArray(model.at)) continue
+    const animations = Array.isArray(model.a)
+      ? model.a.filter((n): n is string => typeof n === 'string' && n.length > 0)
+      : []
     for (const c of model.at as unknown[]) {
       const copy = c as Partial<FileCopy> | null
       if (!copy || typeof copy !== 'object' || typeof copy.i !== 'string' || !copy.i) continue
@@ -85,6 +93,7 @@ export function decodePlacements(text: string): Placement[] {
       out.push({
         instanceId: copy.i, elementId: typeof model.e === 'string' ? model.e : '', src: model.src,
         position, rotation, scale, collisions: copy.c === 1,
+        ...(animations.length ? { animations } : {}),
       })
     }
   }

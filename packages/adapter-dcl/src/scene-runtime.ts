@@ -15,11 +15,13 @@ export interface VirviSceneRuntime {
   placed: Map<string, number>
   /** Once live state has arrived, nothing more is placed. */
   released: boolean
+  /** Embedded glTF animation clip names by lowercased deployed model path, from `virvi/placements.json`. */
+  modelAnims?: Map<string, string[]>
 }
 
 export function sceneRuntime(): VirviSceneRuntime {
   const g = globalThis as Record<string, unknown>
-  return (g[SCENE_RUNTIME_KEY] ??= { instance: null, active: null, placed: new Map(), released: false }) as VirviSceneRuntime
+  return (g[SCENE_RUNTIME_KEY] ??= { instance: null, active: null, placed: new Map(), released: false, modelAnims: new Map() }) as VirviSceneRuntime
 }
 
 /**

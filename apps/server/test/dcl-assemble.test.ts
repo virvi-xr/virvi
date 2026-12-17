@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { DCL_MAX_FILE_BYTES } from '@virvixr/shared'
+import { DCL_MAX_FILE_BYTES, PLACEMENTS_FILE, decodePlacements } from '@virvixr/shared'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { eq } from 'drizzle-orm'
@@ -480,5 +480,88 @@ describe('scene code bundles (LIV-256)', () => {
     const r = await assembleRedeploy({ live: l, adopted: true, models: [need('a')], timestamp: 1, fetch: fetcher(), code: code(5) })
     expect(r.changed).toBe(false)
     expect(r.metadata.virvi).not.toHaveProperty('code')
+  })
+})
+
+describe('GLB animation sanitization & placements metadata', () => {
+  function cubicMorphGlb(clipName: string): Uint8Array {
+    const times = new Float32Array([0, 1])
+    // 2 keyframes * 2 morph targets * 3 (in, val, out)
+    const vals = new Float32Array([0, 0, 0.2, 0.8, 0, 0, 0, 0, 0.9, 0.1, 0, 0])
+    const tBytes = new Uint8Array(times.buffer)
+    const vBytes = new Uint8Array(vals.buffer)
+    const bin = new Uint8Array(tBytes.byteLength + vBytes.byteLength)
+    bin.set(tBytes, 0)
+    bin.set(vBytes, tBytes.byteLength)
+    const json = {
+      asset: { version: '2.0' },
+      buffers: [{ byteLength: bin.byteLength }],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: tBytes.byteLength },
+        { buffer: 0, byteOffset: tBytes.byteLength, byteLength: vBytes.byteLength },
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 2, type: 'SCALAR' },
+        { bufferView: 1, componentType: 5126, count: 12, type: 'SCALAR' },
+      ],
+      meshes: [{ name: 'Water', primitives: [{ targets: [{ POSITION: 0 }, { POSITION: 0 }] }] }],
+      nodes: [{ name: 'Water', mesh: 0 }],
+      animations: [
+        {
+          name: clipName,
+          samplers: [{ input: 0, output: 1, interpolation: 'CUBICSPLINE' }],
+          channels: [{ sampler: 0, target: { node: 0, path: 'weights' } }],
+        },
+      ],
+    }
+    const jsonRaw = enc(JSON.stringify(json))
+    const jsonPad = (jsonRaw.byteLength + 3) & ~3
+    const binPad = (bin.byteLength + 3) & ~3
+    const total = 12 + 8 + jsonPad + 8 + binPad
+    const out = new Uint8Array(total)
+    const dv = new DataView(out.buffer)
+    dv.setUint32(0, 0x46546c67, true)
+    dv.setUint32(4, 2, true)
+    dv.setUint32(8, total, true)
+    dv.setUint32(12, jsonPad, true)
+    dv.setUint32(16, 0x4e4f534a, true)
+    out.set(jsonRaw, 20)
+    for (let i = jsonRaw.byteLength; i < jsonPad; i++) out[20 + i] = 0x20
+    const binOff = 20 + jsonPad
+    dv.setUint32(binOff, binPad, true)
+    dv.setUint32(binOff + 4, 0x004e4942, true)
+    out.set(bin, binOff + 8)
+    return out
+  }
+
+  it('sanitizes multi-target CUBICSPLINE morph GLBs on runtime upgrade and records clips in placements.json', async () => {
+    const rawGlb = cubicMorphGlb('FountainFlow')
+    const rawHash = await dclHash(rawGlb)
+    const l = await live({}, DCL_RUNTIME_VERSION - 1)
+    l.content = l.content.map((c) => (c.file === 'models/virvi/a.glb' ? { file: c.file, hash: rawHash } : c))
+
+    const r = await assembleRedeploy({
+      live: l,
+      adopted: false,
+      models: [need('a')],
+      placements: [{
+        instanceId: 'i1', elementId: 'a', src: 'models/virvi/a.glb',
+        position: { x: 80, y: 0, z: 80 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, collisions: false,
+      }],
+      timestamp: 1,
+      fetch: vi.fn(async () => rawGlb),
+    })
+
+    expect(r.changed).toBe(true)
+    const entity = JSON.parse(new TextDecoder().decode(r.files.get(r.entityId)!)) as { content: Array<{ file: string; hash: string }> }
+    const modelEntry = entity.content.find((c) => c.file === 'models/virvi/a.glb')!
+    expect(modelEntry.hash).not.toBe(rawHash)
+    expect(r.files.has(modelEntry.hash)).toBe(true)
+    expect(r.newFileSources.some((s) => s.file === 'models/virvi/a.glb' && s.hash === modelEntry.hash)).toBe(true)
+
+    const placementsEntry = entity.content.find((c) => c.file === PLACEMENTS_FILE)!
+    const decoded = decodePlacements(new TextDecoder().decode(r.files.get(placementsEntry.hash)!))
+    expect(decoded).toHaveLength(1)
+    expect(decoded[0].animations).toEqual(['FountainFlow'])
   })
 })

@@ -18,7 +18,7 @@
  */
 import { emitDeploymentFinished } from '../../webhooks/webhooks.js'
 import { and, eq, inArray, isNull, lt, lte, or, sql, TransactionRollbackError } from 'drizzle-orm'
-import { DCL_HUD_LATEST, DCL_MAX_FILE_BYTES, DCL_PARCEL_M, PLACEMENTS_FILE, dclBudget, parseParcel, type ImportLocation } from '@virvixr/shared'
+import { DCL_HUD_LATEST, DCL_MAX_FILE_BYTES, DCL_PARCEL_M, PLACEMENTS_FILE, dclBudget, decodePlacements, parseParcel, type ImportLocation } from '@virvixr/shared'
 import { db } from '../../db/connection.js'
 import { dclWorldDestinations, sceneDeployments, sceneImports, scenes, sceneCodeVersions } from '../../db/schema.js'
 import { DirectoryUnavailableError } from '../../analytics/dcl-directory.js'
@@ -34,6 +34,7 @@ import { keepDeployedFiles } from './deployed-files.js'
 import { isPackAssetFile, packAssetsInScene, readPackAssetFile } from './pack-assets.js'
 import { startMapChecks } from './map-status.js'
 import { buildEntity, chainSigner, dclHash, verifyChain, virviSignerFor, type AuthChain, type ContentRef, type SceneMetadata, type VirviSigner } from './entity.js'
+import { sanitizeGlbForDcl } from './glb-animations.js'
 import { parcelControl, readParcelRights } from './parcel-control.js'
 import { GRANT_REVOKED_MESSAGE, grantMissing, isAccessRefusal } from './parcel-grant.js'
 import { DCL_RUNTIME_VERSION, runtimeFiles } from './runtime.js'
@@ -529,7 +530,27 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
   if (force && adopted) throw new DeployerError(409, 'cant_replace_own_code', CANT_FORCE_OWN_CODE)
   const ownThumbnail = await ownThumbnailFile(dest.id)
   const redeployPacks = !adopted ? (packAssets ?? (await packAssetsInScene(dest.sceneId))) : undefined
-  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code, force, packAssets: redeployPacks }), baseEntityId: live.id, codeKey: code?.key }
+  const priorAnimations = await readPriorPlacementAnimations(dest, live)
+  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code, force, packAssets: redeployPacks, priorAnimations }), baseEntityId: live.id, codeKey: code?.key }
+}
+
+/** Reads known GLB animation clip names from the live entity's `virvi/placements.json` (best effort, never fails a deploy). */
+async function readPriorPlacementAnimations(dest: Destination, live: LiveEntity): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  const entry = live.content.find((c) => isPlacementsFile(c.file))
+  if (!entry) return out
+  try {
+    const server = contentServerFor(dest) as { getContent?: (hash: string) => Promise<Uint8Array | null> }
+    if (typeof server.getContent !== 'function') return out
+    const bytes = await server.getContent(entry.hash)
+    if (!bytes || bytes.byteLength === 0) return out
+    for (const p of decodePlacements(new TextDecoder().decode(bytes))) {
+      if (p.animations?.length) out.set(p.src.toLowerCase(), p.animations)
+    }
+  } catch {
+    // Non-fatal: runtime upgrade or newly added models will populate animation names directly.
+  }
+  return out
 }
 
 /** Every file in the entity, path and hash, read from the entity file itself. */
@@ -607,6 +628,9 @@ async function rebuildNewFiles(sources: NewFileSource[], fetch: ModelFetcher): P
         bytes = await fetch(s.url)
       } catch {
         throw new DeployerError(502, 'model_unavailable', `Couldn't download ${s.file} again`)
+      }
+      if (/\.glb$/i.test(s.file)) {
+        bytes = sanitizeGlbForDcl(bytes).bytes
       }
       if (bytes.byteLength > DCL_MAX_FILE_BYTES) throw new DeployerError(502, 'model_unavailable', `${s.file} is over the 50 MB file limit`)
       out.set(s.file, bytes)

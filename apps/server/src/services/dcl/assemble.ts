@@ -46,6 +46,7 @@ import { assertPublicHttpUrl } from '../../net/public-url.js'
 import { guardedAgent } from '../../net/public-agent.js'
 import { deployedThumbnailFile } from '../../scenes/thumbnail.js'
 import { buildEntity, dclHash, type ContentRef, type SceneMetadata } from './entity.js'
+import { sanitizeGlbForDcl } from './glb-animations.js'
 import {
   EMPTY_PACK_ASSET_PLAN, isPackAssetFile, PACK_ASSET_PREFIXES, packAssetsInScene, SITTABLES_PERMISSIONS,
   type PackAssetPlan,
@@ -500,16 +501,32 @@ export function wizardSceneJson(d: {
   }
 }
 
+const isGlbFile = (file: string) => /\.glb$/i.test(file)
+
+function withPlacementAnimations(placements: Placement[], animationsByFile: ReadonlyMap<string, string[]>): Placement[] {
+  if (animationsByFile.size === 0 || placements.length === 0) return placements
+  return placements.map((p) => {
+    const anims = animationsByFile.get(p.src.toLowerCase())
+    return anims && anims.length > 0 ? { ...p, animations: anims } : p
+  })
+}
+
 /** Fetches each model (after the host check); failures become `refused`, never abort the rest. */
 async function fetchModels(models: ModelNeed[], fetcher: ModelFetcher) {
   const got = new Map<string, Uint8Array>()
+  const animationsByFile = new Map<string, string[]>()
   const sources: Array<{ file: string; url: string }> = []
   const refused: Assembled['refused'] = []
   for (const m of models) {
     try {
       const what = m.kind === 'thumbnail' ? 'Thumbnail' : 'Model'
       assertVirviHosted(m.url, what)
-      const bytes = await fetcher(m.url)
+      let bytes = await fetcher(m.url)
+      if (m.kind !== 'thumbnail' && isGlbFile(m.file)) {
+        const sanitized = sanitizeGlbForDcl(bytes)
+        bytes = sanitized.bytes
+        if (sanitized.animations.length > 0) animationsByFile.set(m.file.toLowerCase(), sanitized.animations)
+      }
       if (bytes.byteLength > DCL_MAX_FILE_BYTES) throw new ModelRefused(`${what} is over the 50 MB file limit`)
       got.set(m.file, bytes)
       sources.push({ file: m.file, url: m.url })
@@ -518,7 +535,7 @@ async function fetchModels(models: ModelNeed[], fetcher: ModelFetcher) {
       refused.push({ name: m.name, file: m.file, reason: e instanceof ModelRefused ? e.reason : 'Virvi could not download it' })
     }
   }
-  return { got, sources, refused }
+  return { got, animationsByFile, sources, refused }
 }
 
 async function finish(input: {
@@ -573,7 +590,7 @@ export async function assembleFresh(input: {
   /** Bundled assets & permissions for enabled interactive packs (Virvi-managed runtime only). */
   packAssets?: PackAssetPlan
 }): Promise<Assembled> {
-  const { got, sources, refused } = await fetchModels(input.models, input.fetch ?? defaultModelFetcher)
+  const { got, animationsByFile, sources, refused } = await fetchModels(input.models, input.fetch ?? defaultModelFetcher)
   const packAssets = input.packAssets ?? EMPTY_PACK_ASSET_PLAN
   let metadata = withThumbnail(input.metadata, deployedThumbnail(input.models, new Set([...got.keys()].map((f) => f.toLowerCase()))))
   metadata = withPackPermissions(metadata, packAssets.requiredPermissions)
@@ -585,7 +602,7 @@ export async function assembleFresh(input: {
   }
   newFiles.set('scene.json', new TextEncoder().encode(JSON.stringify(metadata)))
   for (const [file, bytes] of got) newFiles.set(file, bytes)
-  const placements = placementsFile(input.placements ?? [], newFiles.keys())
+  const placements = placementsFile(withPlacementAnimations(input.placements ?? [], animationsByFile), newFiles.keys())
   if (placements) newFiles.set(PLACEMENTS_FILE, placements)
   return finish({
     pointers: metadata.scene.parcels,
@@ -635,11 +652,19 @@ export async function assembleRedeploy(input: {
   force?: boolean
   /** Bundled assets & permissions for enabled interactive packs (applied only to Virvi-managed scenes). */
   packAssets?: PackAssetPlan
+  /** Known animation clip names from the prior live `virvi/placements.json`, keyed by lowercased `src`. */
+  priorAnimations?: ReadonlyMap<string, string[]>
 }): Promise<Assembled> {
   const { live } = input
+  const fetcher = input.fetch ?? defaultModelFetcher
   const have = new Set(live.content.map((c) => c.file.toLowerCase()))
   const missing = input.models.filter((m) => !have.has(m.file.toLowerCase()))
-  const { got, sources, refused } = await fetchModels(missing, input.fetch ?? defaultModelFetcher)
+  const { got, animationsByFile, sources, refused } = await fetchModels(missing, fetcher)
+  if (input.priorAnimations) {
+    for (const [file, anims] of input.priorAnimations) {
+      if (!animationsByFile.has(file) && anims.length > 0) animationsByFile.set(file, anims)
+    }
+  }
 
   let existing = live.content
   let metadata = live.metadata
@@ -648,6 +673,31 @@ export async function assembleRedeploy(input: {
   const forced = !!input.force && !input.adopted && !!live.metadata.virvi
   const upgrade = !input.adopted && !!live.metadata.virvi && (live.metadata.virvi.runtime < DCL_RUNTIME_VERSION || forced)
   if (upgrade) {
+    // On runtime upgrades / forced redeploys, inspect already-deployed Virvi GLBs so any multi-target
+    // CUBICSPLINE morph animations get sanitized to LINEAR and embedded animation clip names are recorded.
+    const liveByLower = new Map(existing.map((c) => [c.file.toLowerCase(), c]))
+    for (const m of input.models) {
+      if (m.kind === 'thumbnail' || !isGlbFile(m.file)) continue
+      const liveEntry = liveByLower.get(m.file.toLowerCase())
+      if (!liveEntry) continue
+      try {
+        assertVirviHosted(m.url, 'Model')
+        const raw = await fetcher(m.url)
+        const sanitized = sanitizeGlbForDcl(raw)
+        if (sanitized.animations.length > 0) animationsByFile.set(m.file.toLowerCase(), sanitized.animations)
+        if (sanitized.modified && sanitized.bytes.byteLength <= DCL_MAX_FILE_BYTES) {
+          const cleanHash = await dclHash(sanitized.bytes)
+          if (cleanHash !== liveEntry.hash) {
+            existing = existing.filter((c) => c.file.toLowerCase() !== m.file.toLowerCase())
+            newFiles.set(m.file, sanitized.bytes)
+            got.set(m.file, sanitized.bytes)
+            sources.push({ file: m.file, url: m.url })
+          }
+        }
+      } catch {
+        // Best-effort inspection on already-deployed models: keep the live file untouched if fetch fails.
+      }
+    }
     for (const [file, bytes] of await runtimeFiles()) {
       existing = existing.filter((c) => c.file !== file)
       newFiles.set(file, bytes)
@@ -717,7 +767,7 @@ export async function assembleRedeploy(input: {
   // scene too (LIV-135 part 3): the file sits beside the owner's, and nothing else of theirs changes for it.
   const prior = existing.find((c) => isPlacementsFile(c.file))
   const others = existing.filter((c) => !isPlacementsFile(c.file))
-  const bytes = placementsFile(input.placements ?? [], [...others.map((c) => c.file), ...newFiles.keys()])
+  const bytes = placementsFile(withPlacementAnimations(input.placements ?? [], animationsByFile), [...others.map((c) => c.file), ...newFiles.keys()])
   const same = bytes ? !!prior && prior.file === PLACEMENTS_FILE && prior.hash === (await dclHash(bytes)) : !prior
   const changed = got.size > 0 || upgrade || codeChanged || renamed || droppedThumbnail || packChanged || metadata !== before || (!!input.placementsDrift && !same)
   if (changed) {
@@ -763,11 +813,11 @@ export async function assembleImported(input: {
   placements?: Placement[]
 }): Promise<Assembled> {
   const models = modelsBesideBuilt(input.models ?? [], input.files.keys())
-  const { got, sources, refused } = await fetchModels(models, input.fetch ?? defaultModelFetcher)
+  const { got, animationsByFile, sources, refused } = await fetchModels(models, input.fetch ?? defaultModelFetcher)
   // Virvi's own placements file is never taken from the upload; see the LIV-135 part 3 ruling
   const newFiles = new Map([...input.files].filter(([file]) => !isPlacementsFile(file)))
   for (const [file, bytes] of got) newFiles.set(file, bytes)
-  const placements = placementsFile(input.placements ?? [], newFiles.keys())
+  const placements = placementsFile(withPlacementAnimations(input.placements ?? [], animationsByFile), newFiles.keys())
   if (placements) newFiles.set(PLACEMENTS_FILE, placements)
   // The owner's scene.json changes only when a thumbnail set in Virvi deploys with it: then only navmapThumbnail
   const thumb = deployedThumbnail(models, new Set([...got.keys()].map((f) => f.toLowerCase())))

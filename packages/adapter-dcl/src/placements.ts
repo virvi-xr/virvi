@@ -16,7 +16,7 @@
  * the model again (a visible pop).
  */
 import { sceneRuntime } from './scene-runtime.js'
-import { engine, Transform, GltfContainer, ColliderLayer, type Entity } from '@dcl/sdk/ecs'
+import { engine, Transform, GltfContainer, Animator, ColliderLayer, type Entity } from '@dcl/sdk/ecs'
 import { Vector3, Quaternion } from '@dcl/sdk/math'
 import { PLACEMENTS_FILE, decodePlacements, type Placement } from '@virvixr/shared'
 
@@ -24,7 +24,31 @@ import { PLACEMENTS_FILE, decodePlacements, type Placement } from '@virvixr/shar
  * Placed entities not yet adopted, by instance id, and whether live state has arrived (released: nothing more is
  * placed, it would never be adopted). Scene-global, so every copy of Virvi in the scene sees the same placements.
  */
-const state = () => sceneRuntime() as unknown as { placed: Map<string, Entity>; released: boolean }
+const state = () => sceneRuntime() as unknown as { placed: Map<string, Entity>; released: boolean; modelAnims?: Map<string, string[]> }
+const modelAnims = () => {
+  const s = state()
+  return (s.modelAnims ??= new Map<string, string[]>())
+}
+
+/**
+ * Attaches Decentraland's Animator component playing & looping every known clip on a GLB entity.
+ * No-op when no clip names are known for `src` or when matching Animator states are already attached.
+ */
+export function applyModelAnimator(entity: Entity, src: string, clips?: readonly string[]): void {
+  const list = clips && clips.length > 0 ? clips : modelAnims().get(src.toLowerCase())
+  if (!list || list.length === 0) return
+  const current = Animator.getOrNull(entity)
+  if (
+    current &&
+    current.states.length === list.length &&
+    current.states.every((st, i) => st.clip === list[i] && st.playing === true && st.loop === true)
+  ) {
+    return
+  }
+  Animator.createOrReplace(entity, {
+    states: list.map((clip) => ({ clip, playing: true, loop: true })),
+  })
+}
 
 /** The visible-mesh collision mask the live runtime gives a model with collisions (DclAdapter.setCollider 'mesh'). */
 export const PLACED_COLLISION_MASK = ColliderLayer.CL_PHYSICS
@@ -32,6 +56,10 @@ export const PLACED_COLLISION_MASK = ColliderLayer.CL_PHYSICS
 /** Creates each placement not already placed; returns how many are waiting to be adopted. */
 export function placeModels(list: Placement[]): number {
   const { placed } = state()
+  const anims = modelAnims()
+  for (const p of list) {
+    if (p.animations && p.animations.length > 0) anims.set(p.src.toLowerCase(), p.animations)
+  }
   if (state().released) return 0
   for (const p of list) {
     if (placed.has(p.instanceId)) continue
@@ -43,6 +71,7 @@ export function placeModels(list: Placement[]): number {
       scale: Vector3.create(p.scale.x, p.scale.y, p.scale.z),
     })
     GltfContainer.create(e, p.collisions ? { src: p.src, visibleMeshesCollisionMask: PLACED_COLLISION_MASK } : { src: p.src })
+    applyModelAnimator(e, p.src, p.animations)
     placed.set(p.instanceId, e)
   }
   return placed.size
@@ -137,4 +166,5 @@ export function releasePlaced(): void {
 export function resetPlacedForTests(): void {
   state().placed.clear()
   state().released = false
+  modelAnims().clear()
 }

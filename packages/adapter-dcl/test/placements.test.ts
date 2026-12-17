@@ -14,7 +14,7 @@ vi.mock('~system/Runtime', () => ({
 // The package entry (an owner's import) loads the SDK's platform glue, which wants the explorer's engine API
 vi.mock('~system/EngineApi', () => ({ subscribe: async () => ({}), crdtGetState: async () => ({ data: [] }), crdtSendToRenderer: async () => ({ data: [] }), sendBatch: async () => ({ events: [] }) }))
 
-import { engine, Transform, GltfContainer, Entity } from '@dcl/sdk/ecs'
+import { engine, Transform, GltfContainer, Animator, Entity } from '@dcl/sdk/ecs'
 import { Quaternion } from '@dcl/sdk/math'
 import { SceneManager, EventBus, VirviStorageImpl } from '@virvixr/core'
 import { PLACEMENTS_FILE, encodePlacements, type Placement } from '@virvixr/shared'
@@ -259,5 +259,67 @@ describe('placements shared across copies of the package (the Creator Hub item s
     expect(models()).toHaveLength(1)
     rt.released = true
     expect(placeModels([at('shared-2')])).toBe(0)
+  })
+})
+
+describe('embedded GLB animations (Animator)', () => {
+  it('attaches Animator playing & looping every clip on placed models and newly spawned live copies', async () => {
+    const fountainSrc = 'https://cdn.virvi.io/u/Fountain.glb'
+    const read = vi.fn(async () =>
+      file([
+        at('f1', { elementId: 'fountain', src: 'models/virvi/Fountain.glb', animations: ['FountainFlow', 'Ripples'] }),
+        at('c1', { elementId: 'chair', src: 'models/virvi/Chair.glb' }),
+      ]),
+    )
+    expect(await placeDeployedModels(read)).toBe(2)
+
+    const placedFountain = models().find((m) => m.src === 'models/virvi/Fountain.glb')!.e
+    const placedChair = models().find((m) => m.src === 'models/virvi/Chair.glb')!.e
+    expect(Animator.getOrNull(placedFountain)?.states).toEqual([
+      { clip: 'FountainFlow', playing: true, loop: true },
+      { clip: 'Ripples', playing: true, loop: true },
+    ])
+    expect(Animator.getOrNull(placedChair)).toBeNull()
+
+    await flush()
+
+    // Live adoption sends zero redundant Animator/GltfContainer/Transform updates, and a second live copy also gets Animator
+    runtime.content = [
+      { file: 'models/virvi/Fountain.glb', hash: 'h1' },
+      { file: 'models/virvi/Chair.glb', hash: 'h2' },
+    ]
+    const adapter = new DclAdapter()
+    await adapter.getSceneInfo()
+    const scene = new SceneManager(adapter, VirviStorageImpl.create(), new EventBus())
+    scene.handlePresetUpdate({
+      action: 'init',
+      scenePreset: {
+        sk: 'p1',
+        models: [
+          {
+            sk: 'fountain',
+            name: 'Fountain',
+            enabled: true,
+            modelSrc: fountainSrc,
+            instances: [
+              { sk: 'f1', enabled: true, position: { x: 1, y: 0, z: 2 }, rotation: { x: 0, y: 90, z: 0 }, scale: { x: 2, y: 2, z: 2 }, withCollisions: false },
+              { sk: 'f2', enabled: true, position: { x: 10, y: 0, z: 10 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, withCollisions: false },
+            ],
+          },
+        ],
+      },
+    })
+
+    const updates = await flush()
+    const adoptedUpdates = updates.filter(
+      ([, e, c]) => e === placedFountain && (c === GltfContainer.componentId || c === Transform.componentId || c === Animator.componentId),
+    )
+    expect(adoptedUpdates).toEqual([])
+
+    const newCopy = models().find((m) => m.src === 'models/virvi/Fountain.glb' && m.e !== placedFountain)!.e
+    expect(Animator.getOrNull(newCopy)?.states).toEqual([
+      { clip: 'FountainFlow', playing: true, loop: true },
+      { clip: 'Ripples', playing: true, loop: true },
+    ])
   })
 })

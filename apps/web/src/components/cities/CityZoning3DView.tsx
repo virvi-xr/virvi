@@ -7,6 +7,8 @@ import { Component, Suspense, useEffect, useMemo, useRef, useState, type ReactNo
 import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import { useGltfAnimations } from '@/components/three/useGltfAnimations'
 import type { EditArea } from '@virvixr/shared'
 import type { CityZone, SceneCityBuildingRecord } from '@/lib/api'
 import {
@@ -397,14 +399,15 @@ function ScenePlacedItems({ items }: { items: readonly Scene3DElementPreview[] }
 }
 
 function GlbBuilding({ url }: { url: string }) {
-  const { scene } = useGLTF(url)
+  const { scene, animations } = useGLTF(url)
   const cloned = useMemo(() => {
-    const o = scene.clone(true)
+    const o = cloneSkeleton(scene)
     o.traverse((child) => {
       if (child.name.includes('_collider')) child.visible = false
     })
     return o
   }, [scene])
+  useGltfAnimations(cloned, animations)
   return <primitive object={cloned} rotation-y={MODEL_TURN} />
 }
 

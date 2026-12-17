@@ -11,6 +11,10 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.30.0 — 2026-12-16
+
+- **Automatic playback for embedded GLB animations:** models with embedded animations now attach Decentraland's `Animator` component automatically (playing and looping every clip on placed and live-spawned copies), paired with automatic Decentraland compatibility sanitization for multi-target `CUBICSPLINE` morph animations on deploy.
+
 ## 2.29.0 — 2026-12-16
 
 - **Vertical height bounds for city zones:** hosts and co-hosts can now view and adjust floor and ceiling height (`Y-` / `Y+`) on Virvi City building volumes right in the in-world **Zones** overlay, with live 3D ceiling rendering and server-enforced vertical tenant boundaries.

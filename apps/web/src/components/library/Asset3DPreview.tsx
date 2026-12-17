@@ -7,6 +7,7 @@ import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { computeModelFraming, type ModelFraming } from '@/lib/asset-preview'
 import { useI18n } from '@/lib/i18n/context'
+import { useGltfAnimations } from '@/components/three/useGltfAnimations'
 
 const CAMERA_FOV = 40
 
@@ -80,6 +81,17 @@ function SceneCameraSync({
   )
 }
 
+function AnimatedModel({
+  object,
+  animations,
+}: {
+  object: THREE.Object3D
+  animations: readonly THREE.AnimationClip[]
+}) {
+  useGltfAnimations(object, animations)
+  return <primitive object={object} />
+}
+
 /**
  * Interactive Three.js 3D turntable viewer for GLB/GLTF assets on AssetDetail (LIV-21 Phase 2).
  * Loaded dynamically (`ssr: false`) on demand so browsing thumbnails incurs zero Three.js overhead.
@@ -95,6 +107,7 @@ export default function Asset3DPreview({
 }) {
   const { t } = useI18n()
   const [sceneObj, setSceneObj] = useState<THREE.Object3D | null>(null)
+  const [animations, setAnimations] = useState<THREE.AnimationClip[]>([])
   const [framing, setFraming] = useState<ModelFraming>(() =>
     computeModelFraming({ min: [-1, 0, -1], max: [1, 1, 1] }, CAMERA_FOV),
   )
@@ -111,6 +124,7 @@ export default function Asset3DPreview({
     setLoading(true)
     setError(false)
     setSceneObj(null)
+    setAnimations([])
 
     const loader = new GLTFLoader()
     loader.setCrossOrigin('anonymous')
@@ -154,6 +168,7 @@ export default function Asset3DPreview({
         loadedRoot = root
         setFraming(nextFraming)
         setSceneObj(root)
+        setAnimations(Array.isArray(gltf.animations) ? gltf.animations : [])
         setLoading(false)
       },
       undefined,
@@ -203,7 +218,7 @@ export default function Asset3DPreview({
               args={[framing.gridSize, Math.min(24, Math.max(6, Math.round(framing.gridSize))), '#334155', '#1e293b']}
               position={[0, 0, 0]}
             />
-            {sceneObj && <primitive object={sceneObj} />}
+            {sceneObj && <AnimatedModel object={sceneObj} animations={animations} />}
             <SceneCameraSync
               framing={framing}
               resetTick={resetTick}

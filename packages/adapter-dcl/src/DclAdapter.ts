@@ -44,7 +44,7 @@ import type {
   Quat,
 } from '@virvixr/shared'
 import { localModelFile, DCL_HUD_PROTOCOL, DCL_HUD_VERSION, CAPTION_MAX_BYTES } from '@virvixr/shared'
-import { adoptPlaced, releasePlaced } from './placements.js'
+import { adoptPlaced, applyModelAnimator, releasePlaced } from './placements.js'
 import { mannequinShape } from './mannequin.js'
 
 const SAFE_EXTERNAL_URL_RE = /^https?:\/\/([^\s/?#:@\\\x00-\x1f\x7f]+)(?::(\d{1,5}))?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
@@ -404,8 +404,12 @@ export class DclAdapter implements VirviPlatformAdapter {
     const mask = this.meshCollisionMasks.get(entity as Entity)
     // The same model again (an adopted placed model) sends nothing, so the explorer doesn't load it again
     const current = GltfContainer.getOrNull(entity as Entity)
-    if (current && current.src === src && (current.visibleMeshesCollisionMask || 0) === (mask || 0) && !current.invisibleMeshesCollisionMask) return
+    if (current && current.src === src && (current.visibleMeshesCollisionMask || 0) === (mask || 0) && !current.invisibleMeshesCollisionMask) {
+      applyModelAnimator(entity as Entity, src)
+      return
+    }
     GltfContainer.createOrReplace(entity as Entity, mask ? { src, visibleMeshesCollisionMask: mask } : { src })
+    applyModelAnimator(entity as Entity, src)
   }
 
   /**
