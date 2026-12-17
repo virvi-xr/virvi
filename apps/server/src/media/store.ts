@@ -30,7 +30,7 @@ export const USE_ASSET_LIBRARY = {
  */
 export async function reserveMedia(
   ownerId: string,
-  file: { filename: string; contentType: string; sizeBytes: number; metadata?: Record<string, unknown> },
+  file: { filename: string; contentType: string; sizeBytes: number; metadata?: Record<string, unknown>; folderId?: string | null; folder?: string },
   opts: { quotaMessage?: string; quotaStatus?: number } = {},
 ): Promise<MediaRow> {
   // Every way into Images & Video refuses models: in-world uploads send them to 3D Models (library/model-uploads.ts)
@@ -46,6 +46,8 @@ export async function reserveMedia(
     sizeBytes: file.sizeBytes,
     storageKey: null,
     publicUrl: null,
+    folder: file.folder ?? '/',
+    folderId: file.folderId ?? null,
     status: 'uploading',
     metadata: file.metadata ?? null,
   }).returning()
@@ -102,12 +104,19 @@ async function withDuration(metadata: unknown, buffer: Buffer): Promise<Record<s
 /** Classify, quota-check (against ownerId), upload and record a media file. Throws StoreMediaError for refusals. */
 export async function storeMedia(
   ownerId: string,
-  file: { filename: string; contentType: string; data: Buffer; metadata?: Record<string, unknown> },
+  file: { filename: string; contentType: string; data: Buffer; metadata?: Record<string, unknown>; folderId?: string | null; folder?: string },
   opts: { quotaMessage?: string; quotaStatus?: number } = {},
 ): Promise<MediaRow> {
   const reserved = await reserveMedia(
     ownerId,
-    { filename: file.filename, contentType: file.contentType, sizeBytes: file.data.length, metadata: file.metadata },
+    {
+      filename: file.filename,
+      contentType: file.contentType,
+      sizeBytes: file.data.length,
+      metadata: file.metadata,
+      folderId: file.folderId,
+      folder: file.folder,
+    },
     opts,
   )
   try {

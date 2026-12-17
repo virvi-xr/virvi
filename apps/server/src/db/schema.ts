@@ -933,6 +933,17 @@ export const platformCallbacksRelations = relations(platformCallbacks, ({ one })
 
 // ── Media Assets ────────────────────────────────────────────────────────────
 
+export const libraryFolders = pgTable('library_folders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  parentId: uuid('parent_id').references((): AnyPgColumn => libraryFolders.id, { onDelete: 'set null' }),
+  name: text('name').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  ownerParentIdx: index('library_folders_owner_parent_idx').on(t.ownerId, t.parentId),
+}))
+
 export const mediaAssets = pgTable('media_assets', {
   id: uuid('id').primaryKey().defaultRandom(),
   orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'cascade' }),
@@ -943,12 +954,15 @@ export const mediaAssets = pgTable('media_assets', {
   storageKey: text('storage_key'), // path in storage provider; null until an in-flight upload is stored
   publicUrl: text('public_url'),
   folder: text('folder').default('/'),
+  folderId: uuid('folder_id').references(() => libraryFolders.id, { onDelete: 'set null' }),
   metadata: jsonb('metadata'), // dimensions, duration, etc.
   // 'uploading' | 'processing' | 'ready' | 'failed' (two-step companion uploads; everything else is stored ready)
   status: text('status').notNull().default('ready'),
   error: text('error'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-})
+}, (t) => ({
+  folderIdx: index('media_assets_folder_idx').on(t.folderId),
+}))
 
 /** Captions for a video in the media library (LIV-42): one WebVTT file per language, served from storage. */
 export const mediaCaptions = pgTable('media_captions', {
@@ -1006,6 +1020,7 @@ export const assetLibraryItems = pgTable('asset_library_items', {
   isPublic: boolean('is_public').notNull().default(false),
   // Deleting an account deletes its private models first (library/user-models.ts); its public ones stay, ownerless
   uploadedBy: uuid('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
+  folderId: uuid('folder_id').references(() => libraryFolders.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   // Catalog models (non-null packId): public, no uploader, never counted toward storage
   packId: text('pack_id').references(() => catalogPacks.id, { onDelete: 'restrict' }),
@@ -1030,6 +1045,7 @@ export const assetLibraryItems = pgTable('asset_library_items', {
 }, (t) => ({
   packRefUq: uniqueIndex('asset_library_items_pack_ref').on(t.packId, t.sourceRef),
   contentHashIdx: index('asset_library_items_content_hash_idx').on(t.contentHash),
+  folderIdx: index('asset_library_items_folder_idx').on(t.folderId),
 }))
 
 /** A signed-in person's report of a shared model (LIV-20): one open report per person per model. */

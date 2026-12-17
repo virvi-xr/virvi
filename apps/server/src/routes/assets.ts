@@ -25,7 +25,7 @@ const ASSET_SHORT_MAX = 120
 const ASSET_MAX_TAGS = 30
 const ASSET_TAG_MAX = 60
 import { db } from '../db/connection.js'
-import { assetLibraryItems, catalogPacks, modelStats, sceneElements, scenePresets, scenes, users } from '../db/schema.js'
+import { assetLibraryItems, catalogPacks, libraryFolders, modelStats, sceneElements, scenePresets, scenes, users } from '../db/schema.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { elementChanged } from './scenes.js'
@@ -386,6 +386,20 @@ export default async function assetRoutes(app: FastifyInstance) {
       const dimensions = parseOptionalDimensions(body.dimensions)
       if (!dimensions.ok) return reply.status(400).send({ error: dimensions.error })
 
+      let folderId: string | null = null
+      if (body.folderId !== undefined && body.folderId !== null && body.folderId !== '') {
+        if (typeof body.folderId !== 'string' || !isUuid(body.folderId)) {
+          return reply.status(400).send({ error: 'Invalid folder ID' })
+        }
+        const [ownedFolder] = await db
+          .select({ id: libraryFolders.id })
+          .from(libraryFolders)
+          .where(and(eq(libraryFolders.id, body.folderId), eq(libraryFolders.ownerId, request.user.id)))
+          .limit(1)
+        if (!ownedFolder) return reply.status(404).send({ error: 'Folder not found' })
+        folderId = ownedFolder.id
+      }
+
       const buffer = Buffer.from(body.fileData, 'base64')
       const verdict = classifyUpload(typeof body.filename === 'string' && body.filename ? body.filename : 'asset.glb', body.contentType, buffer.length)
       if (!verdict.ok) return reply.status(verdict.status).send({ error: verdict.error })
@@ -422,6 +436,7 @@ export default async function assetRoutes(app: FastifyInstance) {
           author: author.value,
           isPublic: false,
           uploadedBy: request.user.id,
+          folderId,
         })
         .returning()
 
@@ -609,6 +624,20 @@ export default async function assetRoutes(app: FastifyInstance) {
       if (!materialCount.ok) return reply.status(400).send({ error: materialCount.error })
       const dimensions = parseOptionalDimensions(body.dimensions)
       if (!dimensions.ok) return reply.status(400).send({ error: dimensions.error })
+
+      let folderId: string | null = null
+      if (body.folderId !== undefined && body.folderId !== null && body.folderId !== '') {
+        if (typeof body.folderId !== 'string' || !isUuid(body.folderId)) {
+          return reply.status(400).send({ error: 'Invalid folder ID' })
+        }
+        const [ownedFolder] = await db
+          .select({ id: libraryFolders.id })
+          .from(libraryFolders)
+          .where(and(eq(libraryFolders.id, body.folderId), eq(libraryFolders.ownerId, request.user.id)))
+          .limit(1)
+        if (!ownedFolder) return reply.status(404).send({ error: 'Folder not found' })
+        folderId = ownedFolder.id
+      }
 
       const buffer = Buffer.from(body.fileData, 'base64')
       const verdict = classifyUpload(

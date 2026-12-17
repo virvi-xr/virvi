@@ -39,6 +39,7 @@ import platformRoutes from './routes/platforms.js'
 import sceneEventRoutes from './routes/scene-events.js'
 import giveawayRoutes from './giveaways/routes.js'
 import mediaRoutes from './routes/media.js'
+import libraryFolderRoutes from './routes/library-folders.js'
 import hookRoutes from './routes/hooks.js'
 import assetRoutes from './routes/assets.js'
 import catalogRoutes from './routes/catalog.js'
@@ -392,6 +393,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(sceneEventRoutes)
   await app.register(giveawayRoutes)
   await app.register(mediaRoutes)
+  await app.register(libraryFolderRoutes)
   await app.register(hookRoutes)
   await app.register(assetRoutes)
   await app.register(catalogRoutes)

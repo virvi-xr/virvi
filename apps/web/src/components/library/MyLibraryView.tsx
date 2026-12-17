@@ -23,7 +23,26 @@ import {
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, EmptyState, PrimaryButton, RowMenu, SearchField, Skeleton, useStoredView, ViewToggle } from '@/components/ui'
-import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, UploadIcon } from '@/components/icons'
+import { CheckIcon, CopyIcon, CubeIcon, FolderIcon, FolderPlusIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, UploadIcon } from '@/components/icons'
+import {
+  directSubfolders,
+  folderItemCounts,
+  folderPathLabel,
+  subtreeFolderIds,
+  type LibraryFolder,
+} from '@/lib/library-folders'
+import {
+  FolderBreadcrumbBar,
+  FolderCard,
+  FolderNameModal,
+  FolderRow,
+  FolderSidebar,
+  isLibraryInternalDrag,
+  MoveToFolderModal,
+  setLibraryDragData,
+  type FolderScope,
+  type LibraryDragPayload,
+} from '@/components/library/LibraryFolderControls'
 import { CaptionsPanel } from '@/components/media/CaptionsPanel'
 import { AiMediaGenerateDialog } from '@/components/media/AiMediaGenerateDialog'
 import { MediaImageEditDialog } from '@/components/media/MediaImageEditDialog'
@@ -46,8 +65,8 @@ function typeBadge(asset: { contentType?: string; filename?: string }): string {
 }
 
 type UnifiedItem =
-  | { kind: 'media'; id: string; sortKey: string; name: string; media: any }
-  | { kind: 'model'; id: string; sortKey: string; name: string; model: any; savedOnly?: boolean }
+  | { kind: 'media'; id: string; sortKey: string; name: string; folderId: string | null; media: any }
+  | { kind: 'model'; id: string; sortKey: string; name: string; folderId: string | null; model: any; savedOnly?: boolean }
 
 function useCopyUrl(url?: string) {
   const [copied, setCopied] = useState(false)
@@ -100,6 +119,22 @@ export function MyLibraryView({
   const [myModels, setMyModels] = useState<any[]>([])
   const [studioModels, setStudioModels] = useState<any[]>([])
   const [savedModels, setSavedModels] = useState<any[]>([])
+  const [folders, setFolders] = useState<LibraryFolder[]>([])
+  const [folderScope, setFolderScope] = useState<FolderScope>({ mode: 'folder', folderId: null })
+  const [folderDialog, setFolderDialog] = useState<
+    | { mode: 'create'; parentId: string | null }
+    | { mode: 'rename'; folder: LibraryFolder }
+    | null
+  >(null)
+  const [moveDialog, setMoveDialog] = useState<{
+    title: string
+    mediaIds?: string[]
+    assetIds?: string[]
+    movingFolder?: LibraryFolder
+    currentFolderId?: string | null
+  } | null>(null)
+  const [folderBusy, setFolderBusy] = useState(false)
+  const [folderModalError, setFolderModalError] = useState<string | null>(null)
   const [usage, setUsage] = useState<{ usedBytes: number; limitBytes: number | null } | null>(null)
   const [loading, setLoading] = useState(true)
   const [uploadStatus, setUploadStatus] = useState<string | null>(null)
@@ -111,8 +146,11 @@ export function MyLibraryView({
   const [editingImage, setEditingImage] = useState<any | null>(null)
   const [editingVideo, setEditingVideo] = useState<any | null>(null)
   const [selectedModelIds, setSelectedModelIds] = useState<Set<string>>(() => new Set())
+  const [selectedMediaIds, setSelectedMediaIds] = useState<Set<string>>(() => new Set())
   const [previewProgress, setPreviewProgress] = useState<{ done: number; total: number } | null>(null)
   const cancelPreviewsRef = useRef(false)
+  const activeUploadFolderIdRef = useRef<string | null>(null)
+  activeUploadFolderIdRef.current = folderScope.mode === 'folder' ? folderScope.folderId : null
   const [view, chooseView] = useStoredView(VIEW_KEY, ['grid', 'list'], 'grid')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -124,6 +162,7 @@ export function MyLibraryView({
 
   const uploadQueue = useUploadQueue<{ kind: 'media' | 'model'; asset: any }>({
     uploader: async (file) => {
+      const targetFolderId = activeUploadFolderIdRef.current
       if (isModelFile(file)) {
         const [base64, rendered] = await Promise.all([
           fileToBase64(file),
@@ -140,11 +179,12 @@ export function MyLibraryView({
           dimensions: rendered?.dimensions,
           thumbnailData: rendered?.thumbnailData,
           thumbnailContentType: rendered?.thumbnailContentType,
+          folderId: targetFolderId,
         })
         return { kind: 'model', asset }
       }
       const base64 = await fileToBase64(file)
-      const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
+      const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64, undefined, targetFolderId)
       return { kind: 'media', asset }
     },
     onItemUploaded: (_item, result) => {
@@ -175,13 +215,15 @@ export function MyLibraryView({
       api.getAssets({ mine: 'uploads', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
       api.getAssets({ mine: 'studio', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
       api.getAssets({ mine: 'purchased', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
-    ]).then(([m, u, s, p]) => {
+      api.getLibraryFolders().then((d) => d.folders ?? [], () => []),
+    ]).then(([m, u, s, p, f]) => {
       if (!alive) return
       const seen = new Set(u.map((x: any) => x.id))
       const mergedModels = [...u, ...p.filter((x: any) => !seen.has(x.id))]
       setMedia(m)
       setMyModels(mergedModels)
       setStudioModels(s)
+      setFolders(f)
       setLoading(false)
     })
     refreshUsage()
@@ -217,6 +259,11 @@ export function MyLibraryView({
     try {
       await api.deleteMedia(assetId)
       setMedia((prev) => prev.filter((a) => a.id !== assetId))
+      setSelectedMediaIds((prev) => {
+        const next = new Set(prev)
+        next.delete(assetId)
+        return next
+      })
       refreshUsage()
     } catch (err: any) {
       setError(err?.body?.error === 'in_use_by_beat'
@@ -249,6 +296,132 @@ export function MyLibraryView({
       else next.add(assetId)
       return next
     })
+  }
+
+  const toggleMediaSelect = (mediaId: string) => {
+    setSelectedMediaIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(mediaId)) next.delete(mediaId)
+      else next.add(mediaId)
+      return next
+    })
+  }
+
+  const handleSubmitFolderName = async (name: string) => {
+    if (!folderDialog) return
+    setFolderBusy(true)
+    setFolderModalError(null)
+    try {
+      if (folderDialog.mode === 'create') {
+        const { folder } = await api.createLibraryFolder(name, folderDialog.parentId)
+        setFolders((prev) => [...prev, folder])
+        setUploadStatus(`Created folder "${folder.name}"`)
+      } else {
+        const { folder } = await api.updateLibraryFolder(folderDialog.folder.id, { name })
+        setFolders((prev) => prev.map((f) => (f.id === folder.id ? folder : f)))
+        setUploadStatus(`Renamed folder to "${folder.name}"`)
+      }
+      setFolderDialog(null)
+    } catch (err: any) {
+      setFolderModalError(err?.body?.message || err?.message || 'Could not save folder')
+    } finally {
+      setFolderBusy(false)
+    }
+  }
+
+  const handleDeleteFolder = async (folder: LibraryFolder) => {
+    setError(null)
+    try {
+      const { deletedId, movedToParentId } = await api.deleteLibraryFolder(folder.id)
+      setFolders((prev) =>
+        prev
+          .filter((f) => f.id !== deletedId)
+          .map((f) => (f.parentId === deletedId ? { ...f, parentId: movedToParentId } : f)),
+      )
+      setMedia((prev) => prev.map((a) => (a.folderId === deletedId ? { ...a, folderId: movedToParentId } : a)))
+      setMyModels((prev) => prev.map((m) => (m.folderId === deletedId ? { ...m, folderId: movedToParentId } : m)))
+      setStudioModels((prev) => prev.map((m) => (m.folderId === deletedId ? { ...m, folderId: movedToParentId } : m)))
+      if (folderScope.mode === 'folder' && folderScope.folderId === deletedId) {
+        setFolderScope({ mode: 'folder', folderId: movedToParentId })
+      }
+      setUploadStatus(`Deleted folder "${folder.name}". Items inside were kept safe.`)
+    } catch (err: any) {
+      setError(err?.body?.message || err?.message || 'Could not delete folder')
+    }
+  }
+
+  const moveItemsToFolder = async (
+    targetFolderId: string | null,
+    payload: { mediaIds?: string[]; assetIds?: string[] },
+    clearSelection = false,
+  ) => {
+    const mediaIds = payload.mediaIds ?? []
+    const assetIds = payload.assetIds ?? []
+    if (mediaIds.length === 0 && assetIds.length === 0) return
+    const res = await api.moveLibraryItems({ mediaIds, assetIds, folderId: targetFolderId })
+    const mediaSet = new Set(mediaIds)
+    const assetSet = new Set(assetIds)
+    if (mediaSet.size > 0) {
+      setMedia((prev) => prev.map((a) => (mediaSet.has(a.id) ? { ...a, folderId: res.folderId, folder: res.folderPath } : a)))
+    }
+    if (assetSet.size > 0) {
+      setMyModels((prev) => prev.map((m) => (assetSet.has(m.id) ? { ...m, folderId: res.folderId } : m)))
+      setStudioModels((prev) => prev.map((m) => (assetSet.has(m.id) ? { ...m, folderId: res.folderId } : m)))
+    }
+    if (clearSelection) {
+      setSelectedMediaIds(new Set())
+      setSelectedModelIds(new Set())
+    }
+    const totalMoved = res.movedMedia + res.movedAssets
+    const destLabel = targetFolderId ? folderPathLabel(folders, targetFolderId) || 'folder' : 'My Library (Root)'
+    setUploadStatus(`Moved ${totalMoved} ${totalMoved === 1 ? 'item' : 'items'} to ${destLabel}`)
+  }
+
+  const moveFolderToParent = async (folder: LibraryFolder, targetParentId: string | null) => {
+    if ((folder.parentId ?? null) === (targetParentId ?? null)) return
+    const { folder: updated } = await api.updateLibraryFolder(folder.id, { parentId: targetParentId })
+    setFolders((prev) => prev.map((f) => (f.id === updated.id ? updated : f)))
+    const destLabel = targetParentId ? folderPathLabel(folders, targetParentId) || 'folder' : 'My Library (Root)'
+    setUploadStatus(`Moved folder "${updated.name}" to ${destLabel}`)
+  }
+
+  const handleConfirmMoveModal = async (targetFolderId: string | null) => {
+    if (!moveDialog) return
+    setFolderBusy(true)
+    setFolderModalError(null)
+    try {
+      if (moveDialog.movingFolder) {
+        await moveFolderToParent(moveDialog.movingFolder, targetFolderId)
+      } else {
+        const isBatch = (moveDialog.mediaIds?.length ?? 0) + (moveDialog.assetIds?.length ?? 0) > 1
+        await moveItemsToFolder(
+          targetFolderId,
+          { mediaIds: moveDialog.mediaIds, assetIds: moveDialog.assetIds },
+          isBatch,
+        )
+      }
+      setMoveDialog(null)
+    } catch (err: any) {
+      setFolderModalError(err?.body?.message || err?.message || 'Could not move to folder')
+    } finally {
+      setFolderBusy(false)
+    }
+  }
+
+  const handleDropOnFolder = async (targetFolderId: string | null, payload: LibraryDragPayload) => {
+    setError(null)
+    try {
+      if (payload.folderId) {
+        const source = folders.find((f) => f.id === payload.folderId)
+        if (!source) return
+        if (targetFolderId && subtreeFolderIds(folders, source.id).has(targetFolderId)) return
+        await moveFolderToParent(source, targetFolderId)
+        return
+      }
+      await moveItemsToFolder(targetFolderId, { mediaIds: payload.mediaIds, assetIds: payload.assetIds }, true)
+    } catch (err: any) {
+      setError(err?.body?.message || err?.message || 'Could not move item')
+    }
   }
 
   const missingPreviewModels = useMemo(
@@ -307,16 +480,16 @@ export function MyLibraryView({
 
   const itemsForFilter = (): UnifiedItem[] => {
     const mediaItems: UnifiedItem[] = media.map((a) => ({
-      kind: 'media', id: `media:${a.id}`, sortKey: a.createdAt ?? '', name: a.filename ?? '', media: a,
+      kind: 'media', id: `media:${a.id}`, sortKey: a.createdAt ?? '', name: a.filename ?? '', folderId: a.folderId ?? null, media: a,
     }))
     const uploadModelItems: UnifiedItem[] = myModels.map((m) => ({
-      kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m,
+      kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', folderId: m.folderId ?? null, model: m,
     }))
     const studioItems: UnifiedItem[] = studioModels.map((m) => ({
-      kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m,
+      kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', folderId: m.folderId ?? null, model: m,
     }))
     const savedItems: UnifiedItem[] = savedModels.map((m) => ({
-      kind: 'model', id: `saved:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m, savedOnly: true,
+      kind: 'model', id: `saved:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', folderId: null, model: m, savedOnly: true,
     }))
 
     if (filter === 'media') return mediaItems
@@ -328,23 +501,63 @@ export function MyLibraryView({
     const combined: UnifiedItem[] = [...mediaItems]
     for (const m of [...allModelsById.values()]) {
       seenModelIds.add(m.id)
-      combined.push({ kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m })
+      combined.push({ kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', folderId: m.folderId ?? null, model: m })
     }
     for (const m of savedModels) {
       if (!seenModelIds.has(m.id)) {
-        combined.push({ kind: 'model', id: `saved:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m, savedOnly: true })
+        combined.push({ kind: 'model', id: `saved:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', folderId: null, model: m, savedOnly: true })
       }
     }
     return combined.sort((a, b) => b.sortKey.localeCompare(a.sortKey))
   }
 
   const allItems = itemsForFilter()
+  const knownFolderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders])
+  const normalizeFolder = (fid: string | null | undefined) => (fid && knownFolderIds.has(fid) ? fid : null)
+  const { direct: directCounts, recursive: recursiveCounts } = useMemo(
+    () => folderItemCounts(folders, allItems),
+    [folders, allItems],
+  )
   const q = query.trim().toLowerCase()
-  const shown = q ? allItems.filter((item) => item.name.toLowerCase().includes(q)) : allItems
+  const currentFolderId = folderScope.mode === 'folder' ? folderScope.folderId : null
+  const currentFolderPath = currentFolderId ? folderPathLabel(folders, currentFolderId) : ''
+
+  const visibleSubfolders = useMemo(() => {
+    if (folderScope.mode !== 'folder') return []
+    const subs = directSubfolders(folders, folderScope.folderId)
+    return q ? subs.filter((f) => f.name.toLowerCase().includes(q)) : subs
+  }, [folders, folderScope, q])
+
+  const shown = useMemo(() => {
+    if (q) {
+      if (folderScope.mode === 'folder' && folderScope.folderId !== null) {
+        const allowed = subtreeFolderIds(folders, folderScope.folderId)
+        return allItems.filter((item) => {
+          const fid = normalizeFolder(item.folderId)
+          return fid !== null && allowed.has(fid) && item.name.toLowerCase().includes(q)
+        })
+      }
+      return allItems.filter((item) => item.name.toLowerCase().includes(q))
+    }
+    if (folderScope.mode === 'all') return allItems
+    return allItems.filter((item) => normalizeFolder(item.folderId) === folderScope.folderId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allItems, folderScope, folders, q, knownFolderIds])
+
+  const showFolderBadges = folderScope.mode === 'all' || Boolean(q)
   const selectableVisibleModelIds = shown
     .filter((item): item is Extract<UnifiedItem, { kind: 'model' }> => item.kind === 'model' && item.model.canUse !== false)
     .map((item) => item.model.id)
   const selectedIdsList = Array.from(selectedModelIds)
+  const selectedMovableCount = selectedMediaIds.size + selectedOwnedModels.length
+  const buildDragPayloadForMedia = (mediaId: string): LibraryDragPayload =>
+    selectedMediaIds.has(mediaId)
+      ? { mediaIds: Array.from(selectedMediaIds), assetIds: selectedOwnedModels.map((m) => m.id) }
+      : { mediaIds: [mediaId] }
+  const buildDragPayloadForModel = (modelId: string): LibraryDragPayload =>
+    selectedModelIds.has(modelId)
+      ? { mediaIds: Array.from(selectedMediaIds), assetIds: selectedOwnedModels.map((m) => m.id) }
+      : { assetIds: [modelId] }
   const counts: Record<MyLibraryFilter, number> = {
     all: media.length + allModelsById.size + savedModels.filter((m) => !allModelsById.has(m.id)).length,
     media: media.length,
@@ -367,9 +580,14 @@ export function MyLibraryView({
 
       {/* Universal drag-and-drop uploader + unified storage meter */}
       <div
-        onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+        onDragOver={(e) => {
+          if (isLibraryInternalDrag(e)) return
+          e.preventDefault()
+          setDragging(true)
+        }}
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false) }}
         onDrop={(e) => {
+          if (isLibraryInternalDrag(e)) return
           e.preventDefault()
           setDragging(false)
           if (e.dataTransfer.files?.length) void uploadFiles(Array.from(e.dataTransfer.files))
@@ -383,7 +601,14 @@ export function MyLibraryView({
             </span>
             <div>
               <p className="text-sm font-medium text-white">{t('library.dropTitle')}</p>
-              <p className="mt-0.5 text-xs text-gray-400">{t('library.dropRules')}</p>
+              <p className="mt-0.5 text-xs text-gray-400">
+                {t('library.dropRules')}
+                {currentFolderPath && (
+                  <span className="ml-2 inline-flex items-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent">
+                    <FolderIcon size={11} /> Uploading into {currentFolderPath}
+                  </span>
+                )}
+              </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -487,6 +712,36 @@ export function MyLibraryView({
         />
       )}
 
+      {folderDialog && (
+        <FolderNameModal
+          title={folderDialog.mode === 'create' ? (folderDialog.parentId ? 'New subfolder' : 'New folder') : 'Rename folder'}
+          subtitle={
+            folderDialog.mode === 'create' && folderDialog.parentId
+              ? `Inside ${folderPathLabel(folders, folderDialog.parentId)}`
+              : undefined
+          }
+          initialName={folderDialog.mode === 'rename' ? folderDialog.folder.name : ''}
+          submitLabel={folderDialog.mode === 'create' ? 'Create folder' : 'Save name'}
+          busy={folderBusy}
+          error={folderModalError}
+          onCancel={() => { setFolderDialog(null); setFolderModalError(null) }}
+          onSubmit={(name) => void handleSubmitFolderName(name)}
+        />
+      )}
+
+      {moveDialog && (
+        <MoveToFolderModal
+          title={moveDialog.title}
+          folders={folders}
+          currentFolderId={moveDialog.currentFolderId}
+          movingFolderId={moveDialog.movingFolder?.id}
+          busy={folderBusy}
+          error={folderModalError}
+          onCancel={() => { setMoveDialog(null); setFolderModalError(null) }}
+          onMove={(targetId) => void handleConfirmMoveModal(targetId)}
+        />
+      )}
+
       <UploadQueueBanner
         snapshot={uploadQueue.snapshot}
         retryInSeconds={uploadQueue.retryInSeconds}
@@ -501,6 +756,41 @@ export function MyLibraryView({
         onSelectAll={() => setSelectedModelIds(new Set(selectableVisibleModelIds))}
         onClearSelection={() => setSelectedModelIds(new Set())}
       />
+
+      {selectedMovableCount > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/40 bg-accent/10 px-4 py-2.5 text-xs text-gray-100">
+          <span className="font-medium">
+            {selectedMovableCount} {selectedMovableCount === 1 ? 'item' : 'items'} selected for organizing
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFolderModalError(null)
+                setMoveDialog({
+                  title: `Move ${selectedMovableCount} ${selectedMovableCount === 1 ? 'item' : 'items'} to folder`,
+                  mediaIds: Array.from(selectedMediaIds),
+                  assetIds: selectedOwnedModels.map((m) => m.id),
+                  currentFolderId: currentFolderId,
+                })
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover"
+            >
+              <FolderIcon size={13} /> Move to folder…
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMediaIds(new Set())
+                setSelectedModelIds(new Set())
+              }}
+              className="rounded-md border border-gray-700 px-2.5 py-1.5 text-xs text-gray-300 hover:border-gray-600 hover:text-white"
+            >
+              Clear selection
+            </button>
+          </div>
+        </div>
+      )}
 
       {uploadStatus && <p role="status" className="mb-4 text-sm text-emerald-300">{uploadStatus}</p>}
       {error && <p role="alert" className="mb-4 text-sm text-red-400">{error}</p>}
@@ -573,116 +863,348 @@ export function MyLibraryView({
         </div>
       </div>
 
-      {loading ? (
-        <Skeleton rows={4} className="h-24" />
-      ) : shown.length === 0 ? (
-        q ? (
-          <p className="py-12 text-center text-gray-500">{t('library.noSearchMatch', { query })}</p>
-        ) : filter === 'saved' ? (
-          <EmptyState
-            icon={<LayersIcon size={40} />}
-            title={t('library.emptySavedTitle')}
-            body={t('library.emptySavedBody')}
-            action={<PrimaryButton onClick={onBrowseCatalog}>{t('library.browseCatalog')}</PrimaryButton>}
-          />
-        ) : filter === 'studio' ? (
-          <EmptyState
-            icon={<CubeIcon size={40} />}
-            title={t('library.emptyStudioTitle')}
-            body={t('library.emptyStudioBody')}
-            action={<Link href="/studio" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">{t('library.openStudio')}</Link>}
-          />
-        ) : (
-          <EmptyState
-            icon={<MediaIcon size={40} />}
-            title={t('library.emptyAllTitle')}
-            body={t('library.emptyAllBody')}
-            action={
-              <div className="flex flex-wrap justify-center gap-2">
-                <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}><PlusIcon size={16} /> {t('library.uploadFiles')}</PrimaryButton>
-                <button
-                  type="button"
-                  onClick={() => setShowAiGenerate(true)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-medium text-accent hover:bg-accent/20"
-                >
-                  <SparkleIcon size={15} /> {t('aiMedia.openBtn')}
-                </button>
-                <button type="button" onClick={onBrowseCatalog} className="rounded-md border border-gray-700 px-4 py-2 text-sm text-gray-200 hover:border-gray-600">
-                  {t('library.browseCatalog')}
-                </button>
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <FolderSidebar
+          folders={folders}
+          scope={folderScope}
+          totalItemCount={allItems.length}
+          rootItemCount={directCounts.get(null) ?? 0}
+          recursiveCounts={recursiveCounts}
+          onSelectScope={(next) => setFolderScope(next)}
+          onCreateFolder={(parentId) => {
+            setFolderModalError(null)
+            setFolderDialog({ mode: 'create', parentId })
+          }}
+          onRenameFolder={(folder) => {
+            setFolderModalError(null)
+            setFolderDialog({ mode: 'rename', folder })
+          }}
+          onMoveFolder={(folder) => {
+            setFolderModalError(null)
+            setMoveDialog({
+              title: `Move folder "${folder.name}"`,
+              movingFolder: folder,
+              currentFolderId: folder.parentId,
+            })
+          }}
+          onDeleteFolder={(folder) => void handleDeleteFolder(folder)}
+          onDropPayload={(targetId, payload) => void handleDropOnFolder(targetId, payload)}
+        />
+
+        <div className="min-w-0">
+          {folderScope.mode === 'folder' && (
+            <FolderBreadcrumbBar
+              folders={folders}
+              currentFolderId={folderScope.folderId}
+              onNavigate={(fid) => setFolderScope({ mode: 'folder', folderId: fid })}
+              onCreateSubfolder={() => {
+                setFolderModalError(null)
+                setFolderDialog({ mode: 'create', parentId: folderScope.folderId })
+              }}
+              onDropPayload={(targetId, payload) => void handleDropOnFolder(targetId, payload)}
+            />
+          )}
+
+          {loading ? (
+            <Skeleton rows={4} className="h-24" />
+          ) : shown.length === 0 && visibleSubfolders.length === 0 ? (
+            q ? (
+              <div className="py-12 text-center">
+                <p className="text-gray-500">{t('library.noSearchMatch', { query })}</p>
+                {folderScope.mode === 'folder' && folderScope.folderId !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setFolderScope({ mode: 'all' })}
+                    className="mt-3 rounded-md border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:text-white"
+                  >
+                    Search across all folders
+                  </button>
+                )}
               </div>
-            }
-          />
-        )
-      ) : view === 'grid' ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {shown.map((item) =>
-            item.kind === 'media' ? (
-              <MediaCard
-                key={item.id}
-                asset={item.media}
-                onDelete={() => handleDeleteMedia(item.media.id)}
-                onCaptions={(c) => setCaptions(item.media.id, c)}
-                onEdit={
-                  mediaKind(item.media) === 'image'
-                    ? () => setEditingImage(item.media)
-                    : mediaKind(item.media) === 'video'
-                      ? () => setEditingVideo(item.media)
-                      : undefined
+            ) : folderScope.mode === 'folder' && folderScope.folderId !== null ? (
+              <EmptyState
+                icon={<FolderIcon size={40} />}
+                title="This folder is empty"
+                body="Upload files directly into this folder, create a subfolder, or drag items from another folder here."
+                action={
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                      <PlusIcon size={16} /> Upload here
+                    </PrimaryButton>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFolderModalError(null)
+                        setFolderDialog({ mode: 'create', parentId: folderScope.folderId })
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-gray-700 px-3.5 py-2 text-sm text-gray-200 hover:border-gray-600 hover:text-white"
+                    >
+                      <FolderPlusIcon size={15} /> New subfolder
+                    </button>
+                  </div>
                 }
               />
-            ) : (
-              <ModelCard
-                key={item.id}
-                asset={item.model}
-                savedOnly={item.savedOnly}
-                selected={selectedModelIds.has(item.model.id)}
-                selectionMode={selectedModelIds.size > 0}
-                onToggleSelect={() => toggleModelSelect(item.model.id)}
-                onUnsave={() => onToggleSave(item.model.id)}
-                onDelete={() => handleDeleteModel(item.model.id)}
+            ) : filter === 'saved' ? (
+              <EmptyState
+                icon={<LayersIcon size={40} />}
+                title={t('library.emptySavedTitle')}
+                body={t('library.emptySavedBody')}
+                action={<PrimaryButton onClick={onBrowseCatalog}>{t('library.browseCatalog')}</PrimaryButton>}
               />
-            ),
-          )}
-        </div>
-      ) : (
-        <div className="rounded-lg border border-gray-800 bg-gray-900">
-          {shown.map((item, i) =>
-            item.kind === 'media' ? (
-              <MediaRow
-                key={item.id}
-                asset={item.media}
-                first={i === 0}
-                onDelete={() => handleDeleteMedia(item.media.id)}
-                onCaptions={(c) => setCaptions(item.media.id, c)}
-                onEdit={
-                  mediaKind(item.media) === 'image'
-                    ? () => setEditingImage(item.media)
-                    : mediaKind(item.media) === 'video'
-                      ? () => setEditingVideo(item.media)
-                      : undefined
+            ) : filter === 'studio' ? (
+              <EmptyState
+                icon={<CubeIcon size={40} />}
+                title={t('library.emptyStudioTitle')}
+                body={t('library.emptyStudioBody')}
+                action={<Link href="/studio" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">{t('library.openStudio')}</Link>}
+              />
+            ) : (
+              <EmptyState
+                icon={<MediaIcon size={40} />}
+                title={t('library.emptyAllTitle')}
+                body={t('library.emptyAllBody')}
+                action={
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}><PlusIcon size={16} /> {t('library.uploadFiles')}</PrimaryButton>
+                    <button
+                      type="button"
+                      onClick={() => setShowAiGenerate(true)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-medium text-accent hover:bg-accent/20"
+                    >
+                      <SparkleIcon size={15} /> {t('aiMedia.openBtn')}
+                    </button>
+                    <button type="button" onClick={onBrowseCatalog} className="rounded-md border border-gray-700 px-4 py-2 text-sm text-gray-200 hover:border-gray-600">
+                      {t('library.browseCatalog')}
+                    </button>
+                  </div>
                 }
               />
-            ) : (
-              <ModelRow
-                key={item.id}
-                asset={item.model}
-                first={i === 0}
-                savedOnly={item.savedOnly}
-                selected={selectedModelIds.has(item.model.id)}
-                onToggleSelect={() => toggleModelSelect(item.model.id)}
-                onUnsave={() => onToggleSave(item.model.id)}
-                onDelete={() => handleDeleteModel(item.model.id)}
-              />
-            ),
+            )
+          ) : view === 'grid' ? (
+            <div className="space-y-5">
+              {visibleSubfolders.length > 0 && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {visibleSubfolders.map((folder) => (
+                    <FolderCard
+                      key={folder.id}
+                      folder={folder}
+                      itemCount={recursiveCounts.get(folder.id) ?? 0}
+                      subfolderCount={directSubfolders(folders, folder.id).length}
+                      onOpen={() => setFolderScope({ mode: 'folder', folderId: folder.id })}
+                      onCreateSubfolder={() => {
+                        setFolderModalError(null)
+                        setFolderDialog({ mode: 'create', parentId: folder.id })
+                      }}
+                      onRename={() => {
+                        setFolderModalError(null)
+                        setFolderDialog({ mode: 'rename', folder })
+                      }}
+                      onMove={() => {
+                        setFolderModalError(null)
+                        setMoveDialog({
+                          title: `Move folder "${folder.name}"`,
+                          movingFolder: folder,
+                          currentFolderId: folder.parentId,
+                        })
+                      }}
+                      onDelete={() => void handleDeleteFolder(folder)}
+                      onDropPayload={(payload) => void handleDropOnFolder(folder.id, payload)}
+                    />
+                  ))}
+                </div>
+              )}
+              {shown.length > 0 && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {shown.map((item) => {
+                    const normalizedFid = normalizeFolder(item.folderId)
+                    const folderBadge = showFolderBadges && normalizedFid ? folderPathLabel(folders, normalizedFid) : ''
+                    return item.kind === 'media' ? (
+                      <MediaCard
+                        key={item.id}
+                        asset={item.media}
+                        selected={selectedMediaIds.has(item.media.id)}
+                        folderBadge={folderBadge}
+                        onOpenFolder={normalizedFid ? () => setFolderScope({ mode: 'folder', folderId: normalizedFid }) : undefined}
+                        onToggleSelect={() => toggleMediaSelect(item.media.id)}
+                        onMove={() => {
+                          setFolderModalError(null)
+                          setMoveDialog({
+                            title: `Move "${item.media.filename}"`,
+                            mediaIds: [item.media.id],
+                            currentFolderId: normalizedFid,
+                          })
+                        }}
+                        dragPayload={() => buildDragPayloadForMedia(item.media.id)}
+                        onDelete={() => handleDeleteMedia(item.media.id)}
+                        onCaptions={(c) => setCaptions(item.media.id, c)}
+                        onEdit={
+                          mediaKind(item.media) === 'image'
+                            ? () => setEditingImage(item.media)
+                            : mediaKind(item.media) === 'video'
+                              ? () => setEditingVideo(item.media)
+                              : undefined
+                        }
+                      />
+                    ) : (
+                      <ModelCard
+                        key={item.id}
+                        asset={item.model}
+                        savedOnly={item.savedOnly}
+                        selected={selectedModelIds.has(item.model.id)}
+                        selectionMode={selectedModelIds.size > 0}
+                        folderBadge={folderBadge}
+                        onOpenFolder={normalizedFid ? () => setFolderScope({ mode: 'folder', folderId: normalizedFid }) : undefined}
+                        onMove={
+                          !item.savedOnly && !(item.model.purchased && !item.model.mine)
+                            ? () => {
+                                setFolderModalError(null)
+                                setMoveDialog({
+                                  title: `Move "${item.model.name}"`,
+                                  assetIds: [item.model.id],
+                                  currentFolderId: normalizedFid,
+                                })
+                              }
+                            : undefined
+                        }
+                        dragPayload={
+                          !item.savedOnly && !(item.model.purchased && !item.model.mine)
+                            ? () => buildDragPayloadForModel(item.model.id)
+                            : undefined
+                        }
+                        onToggleSelect={() => toggleModelSelect(item.model.id)}
+                        onUnsave={() => onToggleSave(item.model.id)}
+                        onDelete={() => handleDeleteModel(item.model.id)}
+                      />
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-lg border border-gray-800 bg-gray-900">
+              {visibleSubfolders.map((folder, idx) => (
+                <FolderRow
+                  key={folder.id}
+                  folder={folder}
+                  first={idx === 0}
+                  itemCount={recursiveCounts.get(folder.id) ?? 0}
+                  subfolderCount={directSubfolders(folders, folder.id).length}
+                  onOpen={() => setFolderScope({ mode: 'folder', folderId: folder.id })}
+                  onCreateSubfolder={() => {
+                    setFolderModalError(null)
+                    setFolderDialog({ mode: 'create', parentId: folder.id })
+                  }}
+                  onRename={() => {
+                    setFolderModalError(null)
+                    setFolderDialog({ mode: 'rename', folder })
+                  }}
+                  onMove={() => {
+                    setFolderModalError(null)
+                    setMoveDialog({
+                      title: `Move folder "${folder.name}"`,
+                      movingFolder: folder,
+                      currentFolderId: folder.parentId,
+                    })
+                  }}
+                  onDelete={() => void handleDeleteFolder(folder)}
+                  onDropPayload={(payload) => void handleDropOnFolder(folder.id, payload)}
+                />
+              ))}
+              {shown.map((item, i) => {
+                const isFirst = visibleSubfolders.length === 0 && i === 0
+                const normalizedFid = normalizeFolder(item.folderId)
+                const folderBadge = showFolderBadges && normalizedFid ? folderPathLabel(folders, normalizedFid) : ''
+                return item.kind === 'media' ? (
+                  <MediaRow
+                    key={item.id}
+                    asset={item.media}
+                    first={isFirst}
+                    selected={selectedMediaIds.has(item.media.id)}
+                    folderBadge={folderBadge}
+                    onOpenFolder={normalizedFid ? () => setFolderScope({ mode: 'folder', folderId: normalizedFid }) : undefined}
+                    onToggleSelect={() => toggleMediaSelect(item.media.id)}
+                    onMove={() => {
+                      setFolderModalError(null)
+                      setMoveDialog({
+                        title: `Move "${item.media.filename}"`,
+                        mediaIds: [item.media.id],
+                        currentFolderId: normalizedFid,
+                      })
+                    }}
+                    dragPayload={() => buildDragPayloadForMedia(item.media.id)}
+                    onDelete={() => handleDeleteMedia(item.media.id)}
+                    onCaptions={(c) => setCaptions(item.media.id, c)}
+                    onEdit={
+                      mediaKind(item.media) === 'image'
+                        ? () => setEditingImage(item.media)
+                        : mediaKind(item.media) === 'video'
+                          ? () => setEditingVideo(item.media)
+                          : undefined
+                    }
+                  />
+                ) : (
+                  <ModelRow
+                    key={item.id}
+                    asset={item.model}
+                    first={isFirst}
+                    savedOnly={item.savedOnly}
+                    selected={selectedModelIds.has(item.model.id)}
+                    folderBadge={folderBadge}
+                    onOpenFolder={normalizedFid ? () => setFolderScope({ mode: 'folder', folderId: normalizedFid }) : undefined}
+                    onMove={
+                      !item.savedOnly && !(item.model.purchased && !item.model.mine)
+                        ? () => {
+                            setFolderModalError(null)
+                            setMoveDialog({
+                              title: `Move "${item.model.name}"`,
+                              assetIds: [item.model.id],
+                              currentFolderId: normalizedFid,
+                            })
+                          }
+                        : undefined
+                    }
+                    dragPayload={
+                      !item.savedOnly && !(item.model.purchased && !item.model.mine)
+                        ? () => buildDragPayloadForModel(item.model.id)
+                        : undefined
+                    }
+                    onToggleSelect={() => toggleModelSelect(item.model.id)}
+                    onUnsave={() => onToggleSave(item.model.id)}
+                    onDelete={() => handleDeleteModel(item.model.id)}
+                  />
+                )
+              })}
+            </div>
           )}
         </div>
-      )}
+      </div>
     </div>
   )
 }
 
-function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDelete: () => void; onCaptions: (c: any[]) => void; onEdit?: () => void }) {
+function MediaCard({
+  asset,
+  selected,
+  folderBadge,
+  onOpenFolder,
+  onToggleSelect,
+  onMove,
+  dragPayload,
+  onDelete,
+  onCaptions,
+  onEdit,
+}: {
+  asset: any
+  selected: boolean
+  folderBadge?: string
+  onOpenFolder?: () => void
+  onToggleSelect: () => void
+  onMove: () => void
+  dragPayload: () => LibraryDragPayload
+  onDelete: () => void
+  onCaptions: (c: any[]) => void
+  onEdit?: () => void
+}) {
   const { t } = useI18n()
   const [copied, copy] = useCopyUrl(asset.publicUrl)
   const [armed, del] = useArmed(onDelete)
@@ -695,7 +1217,29 @@ function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDele
   const aiModel = typeof asset.metadata?.model === 'string' ? asset.metadata.model : ''
   const aiPrompt = typeof asset.metadata?.prompt === 'string' ? asset.metadata.prompt : ''
   return (
-    <article className="corner-notch relative flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
+    <article
+      draggable
+      onDragStart={(e) => setLibraryDragData(e, dragPayload())}
+      className={`corner-notch group relative flex flex-col overflow-hidden rounded-lg border bg-gray-900 transition-all ${
+        selected ? 'border-accent ring-2 ring-accent/40' : 'border-gray-800 hover:border-gray-700'
+      }`}
+    >
+      <button
+        type="button"
+        aria-label={selected ? `Deselect ${asset.filename}` : `Select ${asset.filename}`}
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          onToggleSelect()
+        }}
+        className={`absolute right-3 top-3 z-10 flex h-5 w-5 items-center justify-center rounded border text-xs font-bold transition-colors ${
+          selected
+            ? 'border-accent bg-accent text-accent-ink'
+            : 'border-gray-500 bg-gray-950/80 text-transparent opacity-80 group-hover:opacity-100 hover:border-gray-300'
+        }`}
+      >
+        &#10003;
+      </button>
       <div className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
         {kind === 'image' && asset.publicUrl ? (
           <img src={asset.publicUrl} alt={asset.metadata?.altText || ''} className="h-full w-full object-cover" />
@@ -714,7 +1258,7 @@ function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDele
         {isAi && (
           <span
             title={aiPrompt ? `${t('aiMedia.provenanceTitle', { model: aiModel || 'AI' })}\n${aiPrompt}` : t('aiMedia.provenanceTitle', { model: aiModel || 'AI' })}
-            className="absolute right-3 top-3 inline-flex items-center gap-1 rounded border border-violet-400/50 bg-violet-950/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-200"
+            className="absolute right-10 top-3 inline-flex items-center gap-1 rounded border border-violet-400/50 bg-violet-950/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-200"
           >
             <SparkleIcon size={10} /> {t('aiMedia.badge')}
           </span>
@@ -723,6 +1267,16 @@ function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDele
       <div className="flex-1 p-3.5">
         <p className="truncate text-sm font-semibold text-white" title={asset.filename}>{asset.filename}</p>
         <p className="mt-0.5 text-xs text-gray-400">{details}</p>
+        {folderBadge && onOpenFolder && (
+          <button
+            type="button"
+            onClick={onOpenFolder}
+            className="mt-1 inline-flex max-w-full items-center gap-1 rounded bg-gray-800/80 px-1.5 py-0.5 text-[11px] text-gray-300 hover:bg-gray-800 hover:text-accent"
+            title={folderBadge}
+          >
+            <FolderIcon size={11} className="shrink-0" /> <span className="truncate">{folderBadge}</span>
+          </button>
+        )}
         {isAi && aiModel && (
           <p className="mt-1 truncate text-[11px] text-violet-300/90" title={aiPrompt || aiModel}>
             {t('aiMedia.provenanceLine', { model: aiModel })}
@@ -736,17 +1290,21 @@ function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDele
         )}
       </div>
       {video && captionsOpen && <CaptionsPanel assetId={asset.id} filename={asset.filename} tracks={asset.captions ?? []} onChange={onCaptions} />}
-      <footer className="flex items-center gap-2 border-t border-gray-800 p-2.5">
+      <footer className="flex items-center gap-1.5 border-t border-gray-800 p-2.5">
         <button type="button" onClick={copy} disabled={!asset.publicUrl}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-gray-800/70 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-800 disabled:opacity-50">
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-gray-800/70 px-2 py-1.5 text-xs text-gray-200 hover:bg-gray-800 disabled:opacity-50">
           {copied ? <CheckIcon size={14} className="text-blue-300" /> : <CopyIcon size={14} />} {copied ? t('library.copied') : t('library.copyUrl')}
         </button>
+        <button type="button" onClick={onMove} title="Move to folder"
+          className="flex items-center gap-1 rounded-md border border-gray-700 px-2 py-1.5 text-xs text-gray-200 hover:border-gray-500">
+          <FolderIcon size={13} />
+        </button>
         {onEdit && (
-          <button type="button" onClick={onEdit} className="flex items-center gap-1 rounded-md border border-gray-700 px-2.5 py-1.5 text-xs text-gray-200 hover:border-gray-500">
+          <button type="button" onClick={onEdit} className="flex items-center gap-1 rounded-md border border-gray-700 px-2 py-1.5 text-xs text-gray-200 hover:border-gray-500">
             <PencilIcon size={13} /> {t('aiMedia.editBtn')}
           </button>
         )}
-        <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
+        <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
           <TrashIcon size={14} /> {armed ? t('library.confirm') : t('library.delete')}
         </button>
       </footer>
@@ -754,7 +1312,31 @@ function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDele
   )
 }
 
-function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; first: boolean; onDelete: () => void; onCaptions: (c: any[]) => void; onEdit?: () => void }) {
+function MediaRow({
+  asset,
+  first,
+  selected,
+  folderBadge,
+  onOpenFolder,
+  onToggleSelect,
+  onMove,
+  dragPayload,
+  onDelete,
+  onCaptions,
+  onEdit,
+}: {
+  asset: any
+  first: boolean
+  selected: boolean
+  folderBadge?: string
+  onOpenFolder?: () => void
+  onToggleSelect: () => void
+  onMove: () => void
+  dragPayload: () => LibraryDragPayload
+  onDelete: () => void
+  onCaptions: (c: any[]) => void
+  onEdit?: () => void
+}) {
   const { t } = useI18n()
   const [copied, copy] = useCopyUrl(asset.publicUrl)
   const [captionsOpen, setCaptionsOpen] = useState(false)
@@ -765,8 +1347,19 @@ function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; 
   const aiModel = typeof asset.metadata?.model === 'string' ? asset.metadata.model : ''
   const aiPrompt = typeof asset.metadata?.prompt === 'string' ? asset.metadata.prompt : ''
   return (
-    <div className={first ? '' : 'border-t border-gray-800'}>
+    <div
+      draggable
+      onDragStart={(e) => setLibraryDragData(e, dragPayload())}
+      className={`${first ? '' : 'border-t border-gray-800'} ${selected ? 'bg-accent/10' : ''}`}
+    >
       <div className="flex items-center gap-4 px-4 py-3">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelect}
+          aria-label={selected ? `Deselect ${asset.filename}` : `Select ${asset.filename}`}
+          className="h-4 w-4 shrink-0 accent-blue-500"
+        />
         <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-800/60 text-gray-500">
           {kind === 'image' && asset.publicUrl ? (
             <img src={asset.publicUrl} alt={asset.metadata?.altText || ''} className="h-full w-full object-cover" />
@@ -779,6 +1372,16 @@ function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; 
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2">
             <span className="truncate font-medium text-white" title={asset.filename}>{asset.filename}</span>
+            {folderBadge && onOpenFolder && (
+              <button
+                type="button"
+                onClick={onOpenFolder}
+                className="inline-flex max-w-[160px] items-center gap-1 rounded bg-gray-800 px-1.5 py-0.5 text-[11px] text-gray-300 hover:text-accent"
+                title={folderBadge}
+              >
+                <FolderIcon size={11} className="shrink-0" /> <span className="truncate">{folderBadge}</span>
+              </button>
+            )}
             {isAi && (
               <span title={aiPrompt || aiModel}>
                 <Badge tone="violet">{t('aiMedia.badge')}</Badge>
@@ -795,6 +1398,7 @@ function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; 
         <span className="hidden rounded border border-gray-700 px-2 py-0.5 font-mono text-xs text-gray-300 sm:inline">{typeBadge(asset)}</span>
         <RowMenu label={t('library.actionsFor', { name: asset.filename })} items={[
           { label: copied ? t('library.copied') : t('library.copyUrl'), onSelect: copy },
+          { label: 'Move to folder…', onSelect: onMove },
           ...(onEdit ? [{ label: t('aiMedia.editBtn'), onSelect: onEdit }] : []),
           ...(video ? [{ label: captionsOpen ? t('library.hideCaptions') : t('library.captions'), onSelect: () => setCaptionsOpen((o) => !o) }] : []),
           { label: t('library.deleteFile'), onSelect: onDelete, danger: true, confirm: t('library.clickAgainToDelete') },
@@ -810,6 +1414,10 @@ function ModelCard({
   savedOnly,
   selected,
   selectionMode,
+  folderBadge,
+  onOpenFolder,
+  onMove,
+  dragPayload,
   onToggleSelect,
   onUnsave,
   onDelete,
@@ -818,6 +1426,10 @@ function ModelCard({
   savedOnly?: boolean
   selected: boolean
   selectionMode: boolean
+  folderBadge?: string
+  onOpenFolder?: () => void
+  onMove?: () => void
+  dragPayload?: () => LibraryDragPayload
   onToggleSelect: () => void
   onUnsave: () => void
   onDelete: () => void
@@ -829,6 +1441,8 @@ function ModelCard({
   const canSelect = asset.canUse !== false
   return (
     <article
+      draggable={Boolean(dragPayload)}
+      onDragStart={dragPayload ? (e) => setLibraryDragData(e, dragPayload()) : undefined}
       className={`corner-notch group relative flex flex-col overflow-hidden rounded-lg border bg-gray-900 transition-all ${
         selected ? 'border-blue-500 ring-2 ring-blue-500/40' : 'border-gray-800 hover:border-gray-700'
       }`}
@@ -885,12 +1499,28 @@ function ModelCard({
         <p className="mt-1 text-xs text-gray-400">
           {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, license].filter(Boolean).join(' · ')}
         </p>
+        {folderBadge && onOpenFolder && (
+          <button
+            type="button"
+            onClick={onOpenFolder}
+            className="mt-1 inline-flex max-w-full items-center gap-1 rounded bg-gray-800/80 px-1.5 py-0.5 text-[11px] text-gray-300 hover:bg-gray-800 hover:text-accent"
+            title={folderBadge}
+          >
+            <FolderIcon size={11} className="shrink-0" /> <span className="truncate">{folderBadge}</span>
+          </button>
+        )}
         {asset.pack && <p className="mt-0.5 truncate text-xs text-gray-500">{creditLine(asset)}</p>}
       </div>
-      <footer className="flex items-center gap-2 border-t border-gray-800 p-2.5">
+      <footer className="flex items-center gap-1.5 border-t border-gray-800 p-2.5">
         <Link href={href} className="flex flex-1 items-center justify-center rounded-md bg-gray-800/70 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-800">
           {t('library.openAndAddToSpace')}
         </Link>
+        {onMove && (
+          <button type="button" onClick={onMove} title="Move to folder"
+            className="flex items-center gap-1 rounded-md border border-gray-700 px-2 py-1.5 text-xs text-gray-200 hover:border-gray-500">
+            <FolderIcon size={13} />
+          </button>
+        )}
         {savedOnly ? (
           <button type="button" onClick={onUnsave} className="rounded-md px-2.5 py-1.5 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">
             {t('library.unsave')}
@@ -910,6 +1540,10 @@ function ModelRow({
   first,
   savedOnly,
   selected,
+  folderBadge,
+  onOpenFolder,
+  onMove,
+  dragPayload,
   onToggleSelect,
   onUnsave,
   onDelete,
@@ -918,6 +1552,10 @@ function ModelRow({
   first: boolean
   savedOnly?: boolean
   selected: boolean
+  folderBadge?: string
+  onOpenFolder?: () => void
+  onMove?: () => void
+  dragPayload?: () => LibraryDragPayload
   onToggleSelect: () => void
   onUnsave: () => void
   onDelete: () => void
@@ -926,7 +1564,11 @@ function ModelRow({
   const href = libraryHref({ id: asset.id, tab: savedOnly ? 'catalog' : 'mine' })
   const canSelect = asset.canUse !== false
   return (
-    <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'} ${selected ? 'bg-blue-950/20' : ''}`}>
+    <div
+      draggable={Boolean(dragPayload)}
+      onDragStart={dragPayload ? (e) => setLibraryDragData(e, dragPayload()) : undefined}
+      className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'} ${selected ? 'bg-blue-950/20' : ''}`}
+    >
       {canSelect && (
         <input
           type="checkbox"
@@ -942,6 +1584,16 @@ function ModelRow({
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2">
           <Link href={href} className="truncate font-medium text-white hover:text-blue-300">{asset.name}</Link>
+          {folderBadge && onOpenFolder && (
+            <button
+              type="button"
+              onClick={onOpenFolder}
+              className="inline-flex max-w-[160px] items-center gap-1 rounded bg-gray-800 px-1.5 py-0.5 text-[11px] text-gray-300 hover:text-accent"
+              title={folderBadge}
+            >
+              <FolderIcon size={11} className="shrink-0" /> <span className="truncate">{folderBadge}</span>
+            </button>
+          )}
           {savedOnly ? (
             <Badge tone="info">{t('library.saved')}</Badge>
           ) : asset.purchased && !asset.mine ? (
@@ -956,6 +1608,7 @@ function ModelRow({
       </div>
       <RowMenu label={t('library.actionsFor', { name: asset.name })} items={[
         { label: t('library.openDetails'), onSelect: () => { window.location.assign(href) } },
+        ...(onMove ? [{ label: 'Move to folder…', onSelect: onMove }] : []),
         ...(savedOnly
           ? [{ label: t('library.removeFromSaved'), onSelect: onUnsave }]
           : asset.purchased && !asset.mine

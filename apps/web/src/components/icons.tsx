@@ -57,3 +57,6 @@ export const ContractsIcon = (p: IconProps) => <Icon {...p}><path d="M6 3h9l4 4v
 export const IdentityIcon = (p: IconProps) => <Icon {...p}><circle cx="10" cy="8" r="3.5" /><path d="M3.5 19.5a6.5 6.5 0 0 1 11.5-4" /><path d="m15.5 17.5 1.8 1.8 3.7-3.8" /></Icon>
 /** Holders / community members: two overlapping people silhouettes. */
 export const UsersIcon = (p: IconProps) => <Icon {...p}><circle cx="9" cy="8" r="3.25" /><path d="M3 19a6 6 0 0 1 12 0" /><circle cx="16.5" cy="9" r="2.5" /><path d="M16.5 14a4.5 4.5 0 0 1 4.5 4.5" /></Icon>
+export const FolderIcon = (p: IconProps) => <Icon {...p}><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2H19.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z" /></Icon>
+export const FolderPlusIcon = (p: IconProps) => <Icon {...p}><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2H19.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z" /><path d="M12 10.5v5M9.5 13h5" /></Icon>
+export const ChevronRightIcon = (p: IconProps) => <Icon {...p}><path d="m9 6 6 6-6 6" /></Icon>

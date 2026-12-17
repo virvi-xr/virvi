@@ -36,11 +36,11 @@ export async function isRoomAsset(asset: { id: string; category: string | null }
   return !!set
 }
 
-/** A model as someone sees it: who uploaded it stays private unless it's theirs (`mine`). */
+/** A model as someone sees it: who uploaded it and their personal folder stay private unless it's theirs (`mine`). */
 export function forViewer(asset: Asset, callerId: string | null) {
-  const { uploadedBy, ...rest } = withoutUploadCode(asset)
+  const { uploadedBy, folderId, ...rest } = withoutUploadCode(asset)
   const mine = !!callerId && uploadedBy === callerId
-  return mine ? { ...rest, uploadedBy, mine } : { ...rest, mine }
+  return mine ? { ...rest, uploadedBy, folderId, mine } : { ...rest, mine }
 }
 
 async function ownModel(assetId: string, userId: string): Promise<Asset> {

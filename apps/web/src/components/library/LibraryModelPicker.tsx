@@ -7,6 +7,7 @@ import { formatTriangles, type LibraryTab } from '@/lib/library'
 import { modelPickerQuery } from '@/lib/libraries'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { SearchField, SelectField, Skeleton } from '@/components/ui'
+import { flattenedFolderOptions, subtreeFolderIds, type LibraryFolder } from '@/lib/library-folders'
 import { useDialog } from '@/lib/use-dialog'
 
 export interface SelectedLibraryModel {
@@ -16,6 +17,7 @@ export interface SelectedLibraryModel {
   thumbnailUrl: string | null
   triangleCount: number | null
   pack: any | null
+  folderId?: string | null
 }
 
 export function LibraryModelPicker({
@@ -37,6 +39,8 @@ export function LibraryModelPicker({
   const [search, setSearch] = useState('')
   const [packs, setPacks] = useState<CatalogPack[]>([])
   const [pack, setPack] = useState('')
+  const [folders, setFolders] = useState<LibraryFolder[]>([])
+  const [folderFilter, setFolderFilter] = useState('')
   const [items, setItems] = useState<SelectedLibraryModel[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -68,12 +72,14 @@ export function LibraryModelPicker({
           thumbnailUrl: a.thumbnailUrl ?? null,
           triangleCount: a.triangleCount ?? null,
           pack: a.pack ?? null,
+          folderId: a.folderId ?? null,
         }))
     })
   }
 
   useEffect(() => {
     api.getCatalogPacks().then((d) => setPacks((d.packs ?? []).filter((p) => p.enabled)), () => {})
+    api.getLibraryFolders().then((d) => setFolders(d.folders ?? []), () => {})
   }, [api])
 
   useEffect(() => {
@@ -115,10 +121,22 @@ export function LibraryModelPicker({
     })
   }
 
+  const visibleItems = useMemo(() => {
+    if (tab !== 'mine' || !folderFilter) return items
+    if (folderFilter === '__root__') {
+      const known = new Set(folders.map((f) => f.id))
+      return items.filter((it) => !it.folderId || !known.has(it.folderId))
+    }
+    const allowed = subtreeFolderIds(folders, folderFilter)
+    return items.filter((it) => !!it.folderId && allowed.has(it.folderId))
+  }, [tab, folderFilter, items, folders])
+
+  const folderOptions = useMemo(() => flattenedFolderOptions(folders), [folders])
+
   const selectAllVisible = () => {
     setSelectedMap((prev) => {
       const next = new Map(prev)
-      for (const item of items) next.set(item.id, item)
+      for (const item of visibleItems) next.set(item.id, item)
       return next
     })
   }
@@ -190,13 +208,26 @@ export function LibraryModelPicker({
               label="Search models"
             />
           </div>
+          {tab === 'mine' && folders.length > 0 && (
+            <SelectField value={folderFilter} onChange={setFolderFilter} label="Folder" className="w-44">
+              <option value="">All folders</option>
+              <option value="__root__">Root (unfiled)</option>
+              {folderOptions
+                .filter((o) => o.id !== null)
+                .map((o) => (
+                  <option key={o.id!} value={o.id!}>
+                    {o.label}
+                  </option>
+                ))}
+            </SelectField>
+          )}
           {tab === 'catalog' && packs.length > 0 && (
             <SelectField value={pack} onChange={setPack} label="Pack" className="w-40">
               <option value="">All packs</option>
               {packs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </SelectField>
           )}
-          {items.length > 0 && (
+          {visibleItems.length > 0 && (
             <button type="button" onClick={selectAllVisible} className="text-xs text-blue-400 hover:text-blue-200 whitespace-nowrap">
               Select all
             </button>
@@ -211,13 +242,13 @@ export function LibraryModelPicker({
         <div className="flex-1 overflow-y-auto p-5">
           {loading ? (
             <Skeleton rows={3} className="h-24" />
-          ) : items.length === 0 ? (
+          ) : visibleItems.length === 0 ? (
             <p className="py-12 text-center text-sm text-gray-400">
-              {search.trim() ? 'No models match your search.' : 'No 3D models available here yet.'}
+              {search.trim() || folderFilter ? 'No models match your filter.' : 'No 3D models available here yet.'}
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-              {items.map((item) => {
+              {visibleItems.map((item) => {
                 const selected = selectedMap.has(item.id)
                 return (
                   <button

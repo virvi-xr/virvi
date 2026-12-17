@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { beats, mediaAssets } from '../db/schema.js'
+import { beats, libraryFolders, mediaAssets } from '../db/schema.js'
+import { computeFolderPath } from '../library/folders.js'
 import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
@@ -207,11 +208,11 @@ export default async function mediaRoutes(app: FastifyInstance) {
   // POST /api/media/upload — Upload a file
   // Accepts multipart/form-data with a 'file' field
   // For simplicity in MVP, accept base64-encoded file in JSON body
-  app.post<{ Body: { filename?: unknown; contentType?: unknown; data?: unknown; metadata?: unknown } }>(
+  app.post<{ Body: { filename?: unknown; contentType?: unknown; data?: unknown; metadata?: unknown; folderId?: unknown } }>(
     '/api/media/upload',
     { config: { rateLimit: { max: config.uploadRateLimitMax, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const { filename, contentType, data, metadata } = request.body ?? {}
+      const { filename, contentType, data, metadata, folderId: rawFolderId } = request.body ?? {}
       if (typeof filename !== 'string' || !filename || typeof contentType !== 'string' || !contentType || typeof data !== 'string' || !data) {
         return reply.status(400).send({ error: 'filename, contentType, and data (base64) are required' })
       }
@@ -222,12 +223,29 @@ export default async function mediaRoutes(app: FastifyInstance) {
         return reply.status(413).send({ error: 'too_large', message: 'File exceeds the maximum upload size.' })
       }
 
+      let folderId: string | null = null
+      let folderPath = '/'
+      if (rawFolderId !== undefined && rawFolderId !== null && rawFolderId !== '') {
+        if (typeof rawFolderId !== 'string' || !isUuid(rawFolderId)) {
+          return reply.status(400).send({ error: 'invalid_folder', message: 'Invalid folder ID' })
+        }
+        const owned = await db.select().from(libraryFolders).where(eq(libraryFolders.ownerId, request.user.id))
+        const byId = new Map(owned.map((f) => [f.id, f]))
+        if (!byId.has(rawFolderId)) {
+          return reply.status(404).send({ error: 'folder_not_found', message: 'Folder not found' })
+        }
+        folderId = rawFolderId
+        folderPath = computeFolderPath(rawFolderId, byId)
+      }
+
       try {
         const asset = await storeMedia(request.user.id, {
           filename,
           contentType,
           data: Buffer.from(data, 'base64'),
           metadata: sanitizeUploadMetadata(metadata),
+          folderId,
+          folder: folderPath,
         })
         return reply.status(201).send({ asset })
       } catch (e) {

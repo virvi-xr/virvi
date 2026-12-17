@@ -1020,12 +1020,66 @@ function useRealApi() {
 
     // Media
     getMedia: () => apiFetch<{ assets: any[] }>('/api/media'),
-    uploadMedia: (filename: string, contentType: string, data: string, metadata?: Record<string, unknown>) =>
+    uploadMedia: (
+      filename: string,
+      contentType: string,
+      data: string,
+      metadata?: Record<string, unknown>,
+      folderId?: string | null,
+    ) =>
       apiFetch<{ asset: any }>('/api/media/upload', {
         method: 'POST',
         userAction: true,
-        body: JSON.stringify(metadata ? { filename, contentType, data, metadata } : { filename, contentType, data }),
+        body: JSON.stringify({
+          filename,
+          contentType,
+          data,
+          ...(metadata ? { metadata } : {}),
+          ...(folderId ? { folderId } : {}),
+        }),
       }),
+
+    // Library Folders (nested folders & subfolders for media and 3D models)
+    getLibraryFolders: () =>
+      apiFetch<{
+        folders: Array<{
+          id: string
+          parentId: string | null
+          name: string
+          createdAt: string
+          updatedAt: string
+        }>
+      }>('/api/library/folders'),
+    createLibraryFolder: (name: string, parentId?: string | null) =>
+      apiFetch<{
+        folder: { id: string; parentId: string | null; name: string; createdAt: string; updatedAt: string }
+      }>('/api/library/folders', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ name, parentId: parentId ?? null }),
+      }),
+    updateLibraryFolder: (folderId: string, data: { name?: string; parentId?: string | null }) =>
+      apiFetch<{
+        folder: { id: string; parentId: string | null; name: string; createdAt: string; updatedAt: string }
+      }>(`/api/library/folders/${encodeURIComponent(folderId)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    deleteLibraryFolder: (folderId: string) =>
+      apiFetch<{ deletedId: string; movedToParentId: string | null }>(
+        `/api/library/folders/${encodeURIComponent(folderId)}`,
+        { method: 'DELETE', userAction: true },
+      ),
+    moveLibraryItems: (payload: { mediaIds?: string[]; assetIds?: string[]; folderId: string | null }) =>
+      apiFetch<{ movedMedia: number; movedAssets: number; folderId: string | null; folderPath: string }>(
+        '/api/library/folders/move',
+        {
+          method: 'POST',
+          userAction: true,
+          body: JSON.stringify(payload),
+        },
+      ),
     getAiMediaConfig: () =>
       apiFetch<{
         imageEnabled: boolean
@@ -2078,6 +2132,7 @@ function useRealApi() {
       author?: string
       thumbnailData?: string
       thumbnailContentType?: string
+      folderId?: string | null
     }) => apiFetch<{ asset: any }>('/api/assets', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
     updateAssetThumbnail: (
       id: string,
