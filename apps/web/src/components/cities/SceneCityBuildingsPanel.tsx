@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useApi, type CityZone, type SceneCityBuildingRecord } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
@@ -98,6 +98,8 @@ const MAP_H = 300
 export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
   const { t } = useI18n()
   const api = useApi()
+  const apiRef = useRef(api)
+  apiRef.current = api
 
   const [buildings, setBuildings] = useState<SceneCityBuildingRecord[] | null>(null)
   const [sceneItems, setSceneItems] = useState<Scene3DElementPreview[]>([])
@@ -113,8 +115,8 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
   const load = useCallback(async () => {
     try {
       const [res, sceneRes] = await Promise.all([
-        api.listSceneCityBuildings(sceneId),
-        api.getScene(sceneId).catch(() => null),
+        apiRef.current.listSceneCityBuildings(sceneId),
+        apiRef.current.getScene(sceneId).catch(() => null),
       ])
       setBuildings(res.buildings)
       if (sceneRes?.scene) {
@@ -123,7 +125,7 @@ export function SceneCityBuildingsPanel({ sceneId }: { sceneId: string }) {
     } catch {
       setBuildings([])
     }
-  }, [api, sceneId])
+  }, [sceneId])
 
   useEffect(() => {
     void load()

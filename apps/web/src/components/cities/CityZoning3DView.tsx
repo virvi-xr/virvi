@@ -438,13 +438,23 @@ function CameraRig({
   const camera = useThree((s) => s.camera)
   const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null
   const initialized = useRef(false)
+  const framedContent = useRef(false)
+  const lastSeq = useRef(0)
+  const latestRef = useRef({ buildings, draftArea, sceneItems, focusArea })
+  latestRef.current = { buildings, draftArea, sceneItems, focusArea }
+  const hasContent = buildings.length > 0 || sceneItems.length > 0
 
   useEffect(() => {
-    if (initialized.current && seq === 0) return
+    const seqChanged = seq !== lastSeq.current
+    const firstContentFrame = hasContent && !framedContent.current && seq === 0
+    if (initialized.current && !seqChanged && !firstContentFrame) return
     initialized.current = true
+    if (hasContent) framedContent.current = true
+    lastSeq.current = seq
 
-    if (preset === 'focus' && focusArea) {
-      const box = areaToBox(focusArea)
+    const cur = latestRef.current
+    if (preset === 'focus' && cur.focusArea) {
+      const box = areaToBox(cur.focusArea)
       const [cx, cy, cz] = box.center
       const span = Math.max(box.size[0], box.size[1], box.size[2], 8)
       camera.position.set(cx + span * 1.15, cy + span * 0.85 + 3, cz + span * 1.25)
@@ -456,7 +466,7 @@ function CameraRig({
       return
     }
 
-    const b = computeSceneBounds(buildings, draftArea, sceneItems)
+    const b = computeSceneBounds(cur.buildings, cur.draftArea, cur.sceneItems)
     const cx = (b.minX + b.maxX) / 2
     const cz = -((b.minZ + b.maxZ) / 2)
     const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 24)
@@ -472,7 +482,7 @@ function CameraRig({
       controls.target.set(cx, preset === 'top' ? 0 : b.maxY * 0.25, cz)
       controls.update()
     }
-  }, [preset, seq, buildings, draftArea, sceneItems, focusArea, camera, controls])
+  }, [preset, seq, hasContent, camera, controls])
 
   return null
 }

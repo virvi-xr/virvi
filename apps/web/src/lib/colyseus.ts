@@ -2,52 +2,138 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { Client, Room } from 'colyseus.js'
 import { WSS_URL } from './config'
+import { useAuth } from './auth'
+import { readSession } from './session'
 import type { StudioEvent } from './studio'
 
+/** Rejoin delays after an unexpected drop: 1s, 2s, 4s, 8s, then every 15s. */
+export const ROOM_REJOIN_MS = [1000, 2000, 4000, 8000, 15000]
+
+/** Rejoin delays after the studio room drops: 2s, 4s, then every 8s. */
+const STUDIO_REJOIN_MS = [2000, 4000, 8000]
+
+async function freshRoomToken(
+  tokenRef: { current: string | null },
+  renewRef: { current: () => Promise<string | null> },
+): Promise<string | null> {
+  const cur = tokenRef.current
+  if (!cur) return null
+  if (readSession(cur, Date.now()).ok) return cur
+  const next = await renewRef.current().catch(() => null)
+  if (next) {
+    tokenRef.current = next
+    return next
+  }
+  return cur
+}
+
 export function useSceneRoom(sceneId: string | null, token: string | null) {
+  const { renew } = useAuth()
   const [room, setRoom] = useState<Room | null>(null)
   const [connected, setConnected] = useState(false)
   const clientRef = useRef<Client | null>(null)
   const roomRef = useRef<Room | null>(null)
+  const tokenRef = useRef(token)
+  tokenRef.current = token
+  const renewRef = useRef(renew)
+  renewRef.current = renew
+  const hasToken = Boolean(token)
 
   useEffect(() => {
-    if (!sceneId || sceneId === '_' || !token) return
+    if (!sceneId || sceneId === '_' || !hasToken) return
+    let closed = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let attempt = 0
+    let connecting = false
+
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const scheduleReconnect = () => {
+      if (closed || timer || connecting) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      const delay = ROOM_REJOIN_MS[Math.min(attempt, ROOM_REJOIN_MS.length - 1)]
+      attempt++
+      timer = setTimeout(() => {
+        timer = null
+        void connect()
+      }, delay)
+    }
 
     const connect = async () => {
+      if (closed || connecting || roomRef.current) return
+      connecting = true
       try {
+        const sessionToken = await freshRoomToken(tokenRef, renewRef)
+        if (closed || !sessionToken) return
+
         const client = new Client(WSS_URL)
         clientRef.current = client
 
         const newRoom = await client.joinOrCreate('virvi_scene', {
           sceneId,
-          sessionToken: token,
+          sessionToken,
           clientType: 'host',
           user: { id: 'dashboard' },
         })
 
+        if (closed) {
+          void newRoom.leave()
+          return
+        }
+
         roomRef.current = newRoom
+        attempt = 0
         setRoom(newRoom)
         setConnected(true)
 
         newRoom.onLeave(() => {
-          setConnected(false)
-          setRoom(null)
+          if (roomRef.current === newRoom) {
+            roomRef.current = null
+            setRoom(null)
+            setConnected(false)
+          }
+          if (!closed) scheduleReconnect()
         })
       } catch (err) {
         console.error('Colyseus connection failed:', err)
-        setConnected(false)
+        if (!closed) {
+          setConnected(false)
+          scheduleReconnect()
+        }
+      } finally {
+        connecting = false
       }
     }
 
-    connect()
+    const onWake = () => {
+      if (closed || roomRef.current || connecting) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      clearTimer()
+      attempt = 0
+      void connect()
+    }
+
+    void connect()
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake)
+    if (typeof window !== 'undefined') window.addEventListener('online', onWake)
 
     return () => {
-      roomRef.current?.leave()
+      closed = true
+      clearTimer()
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake)
+      if (typeof window !== 'undefined') window.removeEventListener('online', onWake)
+      const active = roomRef.current
       roomRef.current = null
+      void active?.leave()
       setRoom(null)
       setConnected(false)
     }
-  }, [sceneId, token])
+  }, [sceneId, hasToken])
 
   // Send a scene update (element/instance change)
   const sendUpdate = useCallback((message: any) => {
@@ -101,28 +187,60 @@ export interface CommandCenterStatus {
 }
 
 export function useCommandCenterRoom(eventId: string | null, token: string | null) {
+  const { renew } = useAuth()
   const [room, setRoom] = useState<Room | null>(null)
   const [connected, setConnected] = useState(false)
   const [status, setStatus] = useState<CommandCenterStatus | null>(null)
   const [activityLog, setActivityLog] = useState<Array<{ time: number; message: string }>>([])
   const clientRef = useRef<Client | null>(null)
   const roomRef = useRef<Room | null>(null)
+  const tokenRef = useRef(token)
+  tokenRef.current = token
+  const renewRef = useRef(renew)
+  renewRef.current = renew
+  const hasToken = Boolean(token)
 
   useEffect(() => {
-    if (!eventId || !token) return
+    if (!eventId || !hasToken) return
+    let closed = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let attempt = 0
+    let connecting = false
+
+    const scheduleReconnect = () => {
+      if (closed || timer || connecting) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      const delay = ROOM_REJOIN_MS[Math.min(attempt, ROOM_REJOIN_MS.length - 1)]
+      attempt++
+      timer = setTimeout(() => {
+        timer = null
+        void connect()
+      }, delay)
+    }
 
     const connect = async () => {
+      if (closed || connecting || roomRef.current) return
+      connecting = true
       try {
+        const sessionToken = await freshRoomToken(tokenRef, renewRef)
+        if (closed || !sessionToken) return
+
         const client = new Client(WSS_URL)
         clientRef.current = client
 
         const newRoom = await client.joinOrCreate('virvi_command_center', {
           eventId,
-          sessionToken: token,
+          sessionToken,
           clientType: 'host',
         })
 
+        if (closed) {
+          void newRoom.leave()
+          return
+        }
+
         roomRef.current = newRoom
+        attempt = 0
         setRoom(newRoom)
         setConnected(true)
 
@@ -145,8 +263,12 @@ export function useCommandCenterRoom(eventId: string | null, token: string | nul
         })
 
         newRoom.onLeave(() => {
-          setConnected(false)
-          setRoom(null)
+          if (roomRef.current === newRoom) {
+            roomRef.current = null
+            setRoom(null)
+            setConnected(false)
+          }
+          if (!closed) scheduleReconnect()
         })
 
         setActivityLog((prev) => [
@@ -155,19 +277,39 @@ export function useCommandCenterRoom(eventId: string | null, token: string | nul
         ])
       } catch (err) {
         console.error('Command center Colyseus connection failed:', err)
-        setConnected(false)
+        if (!closed) {
+          setConnected(false)
+          scheduleReconnect()
+        }
+      } finally {
+        connecting = false
       }
     }
 
-    connect()
+    const onWake = () => {
+      if (closed || roomRef.current || connecting) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (timer) { clearTimeout(timer); timer = null }
+      attempt = 0
+      void connect()
+    }
+
+    void connect()
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake)
+    if (typeof window !== 'undefined') window.addEventListener('online', onWake)
 
     return () => {
-      roomRef.current?.leave()
+      closed = true
+      if (timer) clearTimeout(timer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake)
+      if (typeof window !== 'undefined') window.removeEventListener('online', onWake)
+      const active = roomRef.current
       roomRef.current = null
+      void active?.leave()
       setRoom(null)
       setConnected(false)
     }
-  }, [eventId, token])
+  }, [eventId, hasToken])
 
   const sendBroadcast = useCallback((action: Record<string, unknown>) => {
     if (roomRef.current) {
@@ -178,20 +320,23 @@ export function useCommandCenterRoom(eventId: string | null, token: string | nul
   return { room, connected, status, activityLog, setActivityLog, sendBroadcast }
 }
 
-/** Rejoin delays after the studio room drops: 2 s, 4 s, then every 8 s. */
-const STUDIO_REJOIN_MS = [2000, 4000, 8000]
-
 /**
  * Live progress for one Design Studio design: the `virvi_studio` room relays the design's `studio_event`s. When the
  * room drops it rejoins on its own; the page re-reads the design whenever `connected` comes back.
  */
 export function useStudioRoom(designId: string | null, token: string | null, onEvent: (e: StudioEvent) => void) {
+  const { renew } = useAuth()
   const [connected, setConnected] = useState(false)
   const onEventRef = useRef(onEvent)
   onEventRef.current = onEvent
+  const tokenRef = useRef(token)
+  tokenRef.current = token
+  const renewRef = useRef(renew)
+  renewRef.current = renew
+  const hasToken = Boolean(token)
 
   useEffect(() => {
-    if (!designId || !token) return
+    if (!designId || !hasToken) return
     let room: Room | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
     let attempt = 0
@@ -206,7 +351,9 @@ export function useStudioRoom(designId: string | null, token: string | null, onE
     const join = async () => {
       timer = null
       try {
-        const r = await new Client(WSS_URL).joinOrCreate('virvi_studio', { designId, sessionToken: token })
+        const sessionToken = await freshRoomToken(tokenRef, renewRef)
+        if (closed || !sessionToken) return
+        const r = await new Client(WSS_URL).joinOrCreate('virvi_studio', { designId, sessionToken })
         if (closed) { r.leave(); return }
         room = r
         attempt = 0
@@ -230,7 +377,7 @@ export function useStudioRoom(designId: string | null, token: string | null, onE
       room?.leave()
       setConnected(false)
     }
-  }, [designId, token])
+  }, [designId, hasToken])
 
   return { connected }
 }

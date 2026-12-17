@@ -89,8 +89,8 @@ async function main() {
   const gameServer = new ColyseusServer({
     transport: new WebSocketTransport({
       server: httpServer,
-      pingInterval: 5000,
-      pingMaxRetries: 3,
+      pingInterval: 15000,
+      pingMaxRetries: 4,
     }),
     presence,
     ...(driver ? { driver } : {}),

@@ -1945,17 +1945,26 @@ export default function SceneEditorPage() {
   // Load scene
   // -----------------------------------------------------------------------
 
+  const apiRef = useRef(api)
+  apiRef.current = api
+  const loadedSceneKeyRef = useRef<string | null>(null)
+  const hasToken = !!token
+  const userId = user?.id ?? ''
+
   useEffect(() => {
-    if (!token || !sceneId || sceneId === '_') return
-    api.getScene(sceneId)
+    if (!hasToken || !sceneId || sceneId === '_') return
+    const key = `${sceneId}:${userId}`
+    if (loadedSceneKeyRef.current === key) return
+    loadedSceneKeyRef.current = key
+    apiRef.current.getScene(sceneId)
       .then(data => { setScene(data.scene); setLoading(false) })
-      .catch(err => { setError(err.message); setLoading(false) })
-  }, [token, sceneId])
+      .catch(err => { loadedSceneKeyRef.current = null; setError(err.message); setLoading(false) })
+  }, [hasToken, sceneId, userId])
 
   /** Load the scene again, e.g. after a preset was copied (its elements aren't in the change message). */
   const reloadScene = useCallback(() => {
-    api.getScene(sceneId).then(data => setScene(data.scene)).catch(() => {})
-  }, [api, sceneId])
+    apiRef.current.getScene(sceneId).then(data => setScene(data.scene)).catch(() => {})
+  }, [sceneId])
 
   // The assistant changed something (LIV-155): reload when it was this scene, or it couldn't say which
   useEffect(() => {

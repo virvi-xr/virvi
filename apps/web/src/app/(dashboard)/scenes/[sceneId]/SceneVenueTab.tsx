@@ -1,6 +1,6 @@
 'use client'
 import { venueErrorText } from '@/lib/venue-errors'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { DEFAULT_VENUE_RULES, type VenueRules } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
@@ -58,7 +58,13 @@ export function SceneVenueTab({
 }) {
   const { t } = useI18n()
   const api = useApi()
+  const apiRef = useRef(api)
+  apiRef.current = api
+  const tRef = useRef(t)
+  tRef.current = t
   const [overview, setOverview] = useState<SceneVenueOverview | null>(null)
+  const overviewRef = useRef<SceneVenueOverview | null>(null)
+  overviewRef.current = overview
   const [loading, setLoading] = useState(true)
   const [linkCopied, setLinkCopied] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
@@ -118,21 +124,26 @@ export function SceneVenueTab({
     }
   }
 
+  const hydrateFormRef = useRef(hydrateForm)
+  hydrateFormRef.current = hydrateForm
+
   const load = useCallback(async () => {
-    setLoading(true)
+    if (!overviewRef.current) setLoading(true)
     setLoadError(null)
     try {
-      const data = await api.getSceneVenue(sceneId)
+      const data = await apiRef.current.getSceneVenue(sceneId)
       setOverview(data)
-      hydrateForm(data)
+      hydrateFormRef.current(data)
     } catch (err: any) {
-      setLoadError(err?.body?.error || err?.message || t('sceneEd.venueErrLoad'))
+      setLoadError(err?.body?.error || err?.message || tRef.current('sceneEd.venueErrLoad'))
     } finally {
       setLoading(false)
     }
-  }, [api, hydrateForm, sceneId, t])
+  }, [sceneId])
 
   useEffect(() => {
+    overviewRef.current = null
+    setOverview(null)
     void load()
   }, [load])
 
@@ -205,7 +216,7 @@ export function SceneVenueTab({
     }
   }
 
-  if (loading) {
+  if (loading && !overview) {
     return <p className="py-6 text-sm text-gray-400">{t('sceneEd.venueLoading')}</p>
   }
 

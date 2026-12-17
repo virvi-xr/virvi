@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   formatLocaleCurrencyCents,
   formatLocaleDate,
@@ -81,6 +81,8 @@ function writeStoredPreference(next: VirviLocale | null): void {
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const { user, scenePass } = useAuth()
   const api = useApi()
+  const apiRef = useRef(api)
+  apiRef.current = api
 
   // Start at 'en' during SSR/initial hydration to guarantee zero hydration mismatch on static export.
   const [preference, setPreference] = useState<VirviLocale | null>(null)
@@ -138,9 +140,9 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     setPreference(normalized)
     writeStoredPreference(normalized)
     if (canPersistAccount) {
-      await api.updateLocale(normalized)
+      await apiRef.current.updateLocale(normalized)
     }
-  }, [api, canPersistAccount])
+  }, [canPersistAccount])
 
   const catalogReady = isLocaleCatalogLoaded(locale)
 
