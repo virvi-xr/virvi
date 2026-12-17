@@ -19,6 +19,10 @@ export interface LibraryItem {
   createdAt: string
   status: 'uploading' | 'processing' | 'ready' | 'failed'
   error: string | null
+  assetItemId?: string | null
+  thumbnailUrl?: string | null
+  triangleCount?: number | null
+  isCatalog?: boolean
 }
 
 // Booking-linked items show only while the booking is confirmed or live (the venue lifecycle job flips
@@ -68,15 +72,21 @@ function toLibraryItem({ l, m, a }: LibraryRow): LibraryItem | null {
   // Who added an item stays server-side (the delete route checks it); viewers never see user ids.
   const base = { id: l.id, bookingId: l.bookingId, createdAt: l.createdAt.toISOString() }
   if (m) {
+    const isImage = typeof m.contentType === 'string' && m.contentType.startsWith('image/')
     return {
       ...base, kind: 'media', name: m.filename, contentType: m.contentType, url: m.publicUrl ?? '', sizeBytes: m.sizeBytes,
       status: m.status as LibraryItem['status'], error: m.error,
+      thumbnailUrl: isImage ? (m.publicUrl ?? null) : null,
     }
   }
   if (a) {
     return {
       ...base, kind: 'model', name: a.name, contentType: 'model/gltf-binary', url: a.cdnUrl ?? '', sizeBytes: a.fileSizeBytes,
       status: a.status as LibraryItem['status'], error: a.error,
+      assetItemId: a.id,
+      thumbnailUrl: a.thumbnailUrl ?? null,
+      triangleCount: a.triangleCount ?? null,
+      isCatalog: Boolean(a.packId),
     }
   }
   return null

@@ -22,10 +22,16 @@ export function LibraryModelPicker({
   api,
   onAddModels,
   onClose,
+  title = 'Add Models from Library',
+  subtitle = 'Select one or more 3D models to place into this space together.',
+  confirmLabel,
 }: {
   api: ReturnType<typeof useApi>
-  onAddModels: (models: Array<{ name: string; modelSrc: string }>) => Promise<void>
+  onAddModels: (models: Array<{ id: string; name: string; modelSrc: string }>) => Promise<void>
   onClose: () => void
+  title?: string
+  subtitle?: string
+  confirmLabel?: string
 }) {
   const [tab, setTab] = useState<LibraryTab>('mine')
   const [search, setSearch] = useState('')
@@ -124,7 +130,7 @@ export function LibraryModelPicker({
     setSubmitting(true)
     setError(null)
     try {
-      await onAddModels(selectedList.map((m) => ({ name: m.name, modelSrc: m.modelSrc })))
+      await onAddModels(selectedList.map((m) => ({ id: m.id, name: m.name, modelSrc: m.modelSrc })))
       onClose()
     } catch (err: any) {
       setError(err?.message || 'Failed to add models')
@@ -146,10 +152,10 @@ export function LibraryModelPicker({
         <div className="flex items-center justify-between border-b border-gray-800 px-5 py-3.5">
           <div>
             <h3 id="library-model-picker-title" className="font-semibold text-white">
-              Add Models from Library
+              {title}
             </h3>
             <p className="text-xs text-gray-400">
-              Select one or more 3D models to place into this space together.
+              {subtitle}
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="px-2 text-lg text-gray-400 hover:text-white">
@@ -291,7 +297,7 @@ export function LibraryModelPicker({
               onClick={handleConfirm}
               className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
             >
-              {submitting ? 'Adding...' : `Add ${selectedList.length} Model${selectedList.length === 1 ? '' : 's'}`}
+              {submitting ? 'Adding...' : confirmLabel ? `${confirmLabel} (${selectedList.length})` : `Add ${selectedList.length} Model${selectedList.length === 1 ? '' : 's'}`}
             </button>
           </div>
         </div>

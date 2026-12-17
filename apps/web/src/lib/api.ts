@@ -29,6 +29,7 @@ import type {
   PlotResizePlan,
   PrivacyButtonConfig,
   RoomSetOptions,
+  SceneLibraryItemData,
 } from '@virvixr/shared'
 import {
   buildExportCsvPath,
@@ -2039,6 +2040,9 @@ function useRealApi() {
     setAdminArReportStatus: (id: string, status: 'open' | 'resolved') =>
       apiFetch<{ report: { id: string; status: string } }>(`/api/admin/ar-reports/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
     getAdminAdReport: (id: string) => apiFetch<AdReport>(`/api/admin/ads/${id}/report`),
+    /** Lists all 3D models and media linked in a scene's library/storage. */
+    getSceneLibrary: (sceneId: string) =>
+      apiFetch<{ items: SceneLibraryItemData[] }>(`/api/scenes/${sceneId}/library`),
     /** Links a model you uploaded, or a catalog model, into a scene's library (no storage used for catalog models). */
     addModelToSceneLibrary: (sceneId: string, assetItemId: string) =>
       apiFetch<{ id: string }>(`/api/scenes/${sceneId}/library`, { method: 'POST', body: JSON.stringify({ assetItemId }) }),
@@ -2049,6 +2053,16 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify({ assetItemIds }),
       }),
+    /** Renames an owned file in a scene's library. */
+    renameSceneLibraryItem: (sceneId: string, linkId: string, name: string) =>
+      apiFetch<{ item: SceneLibraryItemData }>(`/api/scenes/${sceneId}/library/${linkId}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify({ name }),
+      }),
+    /** Unlinks an item from a scene's library (does not delete the file from your account library). */
+    removeFromSceneLibrary: (sceneId: string, linkId: string) =>
+      apiFetch<void>(`/api/scenes/${sceneId}/library/${linkId}`, { method: 'DELETE', userAction: true }),
     uploadAsset: (data: {
       name: string
       description?: string

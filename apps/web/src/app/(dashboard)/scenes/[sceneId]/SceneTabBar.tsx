@@ -6,7 +6,7 @@ import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { sceneTabLocked } from '@/lib/trial-scene'
 
 export type SceneTabKey =
-  | 'video' | 'image' | 'sound' | 'model' | 'widget' | 'packs' | 'ad_space' | 'claim_point'
+  | 'video' | 'image' | 'sound' | 'model' | 'library' | 'widget' | 'packs' | 'ad_space' | 'claim_point'
   | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 
 export type SceneTabGroupId = 'content' | 'interactive' | 'rewards' | 'publishing' | 'access'
@@ -29,6 +29,7 @@ export const SCENE_TABS: readonly SceneTabDef[] = [
   { key: 'video', label: 'Videos', group: 'content' },
   { key: 'image', label: 'Images', group: 'content' },
   { key: 'model', label: 'Models', group: 'content' },
+  { key: 'library', label: '3D Library', group: 'content' },
   { key: 'sound', label: 'Sounds', group: 'content' },
   { key: 'widget', label: 'Widgets', group: 'interactive' },
   { key: 'packs', label: 'Interactive Packs', group: 'interactive' },
@@ -58,6 +59,7 @@ const TAB_KEYS: Record<SceneTabKey, MessageKey> = {
   video: 'sceneEd.tab.video',
   image: 'sceneEd.tab.image',
   model: 'sceneEd.tab.model',
+  library: 'sceneEd.tab.library',
   sound: 'sceneEd.tab.sound',
   widget: 'sceneEd.tab.widget',
   packs: 'sceneEd.tab.packs',

@@ -60,6 +60,14 @@ export interface SceneLibraryItemData {
   createdAt: string;
   status: 'uploading' | 'processing' | 'ready' | 'failed';
   error: string | null;
+  /** Asset library item id for 3D models (links to /library?id=...). */
+  assetItemId?: string | null;
+  /** Preview thumbnail URL (3D model preview or image URL). */
+  thumbnailUrl?: string | null;
+  /** Triangle count for 3D models, when known. */
+  triangleCount?: number | null;
+  /** True when the 3D model comes from the Virvi public catalog. */
+  isCatalog?: boolean;
 }
 
 /** Sent to editors when a library entry is added, changes status, or is removed. */

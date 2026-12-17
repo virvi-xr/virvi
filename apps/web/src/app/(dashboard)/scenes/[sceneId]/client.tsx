@@ -40,6 +40,7 @@ import { SceneBeats } from '@/components/beats/SceneBeats'
 import { ArSpaces } from './ArSpaces'
 import { SceneThumbnail } from './SceneThumbnail'
 import { ScenePlotSizePanel } from './ScenePlotSizePanel'
+import { SceneAssetLibrary } from './SceneAssetLibrary'
 import { ScenePrivacyButtonPanel } from './ScenePrivacyButtonPanel'
 import { DeleteSceneSection } from './DeleteSceneSection'
 import { RoomSetPanel } from './RoomSetPanel'
@@ -70,9 +71,9 @@ import type { MessageKey } from '@/lib/i18n/messages'
 // ---------------------------------------------------------------------------
 
 type ElementType = 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
-type TabKey = ElementType | 'packs' | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
+type TabKey = ElementType | 'library' | 'packs' | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 /** Tabs that aren't a list of one element type. */
-const PANEL_TABS = new Set<TabKey>(['packs', 'moderation', 'open_mic', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'venue', 'settings'])
+const PANEL_TABS = new Set<TabKey>(['library', 'packs', 'moderation', 'open_mic', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'venue', 'settings'])
 
 interface Instance {
   id: string
@@ -145,6 +146,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'video', label: 'Videos' },
   { key: 'image', label: 'Images' },
   { key: 'model', label: 'Models' },
+  { key: 'library', label: '3D Library' },
   { key: 'sound', label: 'Sounds' },
   { key: 'widget', label: 'Widgets' },
   { key: 'packs', label: 'Interactive Packs' },
@@ -2497,6 +2499,19 @@ export default function SceneEditorPage() {
         </div>
       )}
 
+      {/* 3D Library & Storage tab */}
+      {activeTab === 'library' && (
+        <SceneAssetLibrary
+          sceneId={sceneId}
+          presets={scene.presets}
+          activePresetId={activePreset?.id ?? scene.activePresetId}
+          canEdit={!trial}
+          onPlaceModel={async (model) => {
+            await handleAddModelsFromLibrary([model])
+          }}
+        />
+      )}
+
       {/* AR spaces tab */}
       {activeTab === 'ar' && <ArSpaces sceneId={sceneId} />}
 
@@ -2566,6 +2581,15 @@ export default function SceneEditorPage() {
               {t('sceneEd.core.elHeaderCount', { plural: t(ELEMENT_PLURAL_KEYS[activeTab as ElementType]), count: filteredElements.length })}
             </p>
             <div className="flex items-center gap-2">
+              {activeTab === 'model' && !sceneTabLocked('library', trial) && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('library')}
+                  className="rounded border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800"
+                >
+                  {t('sceneLib.viewSceneLibraryBtn')}
+                </button>
+              )}
               {activeTab === 'model' && !sceneTabLocked('media-library', trial) && (
                 <button
                   type="button"
