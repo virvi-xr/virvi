@@ -26,6 +26,7 @@ import type {
   InteractivePackManifest,
   ParsedDclItemRef,
   Plot,
+  PlotResizePlan,
   PrivacyButtonConfig,
   RoomSetOptions,
 } from '@virvixr/shared'
@@ -465,6 +466,23 @@ export interface DclLiveStatus {
   runtimeBehind: boolean
   customCodeVersion: number | null
   matchesRecordedEntity: boolean | null
+  liveParcels?: string[] | null
+  plotOutOfDate?: boolean
+}
+
+export interface LayoutShiftSummary {
+  dx: number
+  dz: number
+  instancesShifted: number
+  buildingsShifted: number
+  roleAreasShifted: number
+}
+
+export interface ResizeDclDestinationResult {
+  destination: DclDestination
+  plan: PlotResizePlan
+  shifted: LayoutShiftSummary
+  needsRegrant: boolean
 }
 
 /** A model in the scene that the World doesn't have yet. */
@@ -1553,6 +1571,21 @@ function useRealApi() {
       apiFetch<{ revoked: boolean; still?: string }>(`/api/dcl/destinations/${id}/parcel-grant/revoke/check`, { method: 'POST' }),
     patchDclDestination: (id: string, data: { mode: DclDestinationMode }) =>
       apiFetch<{ destination: DclDestination; message?: string }>(`/api/dcl/destinations/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    resizeDclDestination: (
+      id: string,
+      data: { north?: number; south?: number; east?: number; west?: number; shiftContent?: boolean },
+    ) =>
+      apiFetch<ResizeDclDestinationResult>(`/api/dcl/destinations/${id}/resize`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    shiftSceneLayout: (sceneId: string, data: { dx: number; dz: number }) =>
+      apiFetch<{ shifted: LayoutShiftSummary }>(`/api/scenes/${sceneId}/shift-layout`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
     getDclGrant: (id: string) => apiFetch<DclGrantRequests>(`/api/dcl/destinations/${id}/grant`),
     submitDclGrant: (id: string, data: DclSignedSubmission) =>
       apiFetch<{ destination: DclDestination }>(`/api/dcl/destinations/${id}/grant`, { method: 'POST', body: JSON.stringify(data) }),

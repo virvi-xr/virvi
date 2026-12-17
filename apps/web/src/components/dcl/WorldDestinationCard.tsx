@@ -3,6 +3,7 @@
 // permission for Virvi, "Use the live version", "Download what went live", the deploy history and "Disconnect this World".
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { DCL_PARCEL_M, plotBounds } from '@virvixr/shared'
 import { useApi, type DclDeployment, type DclDestination, type DclLiveStatus, type DclPendingModel } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import {
@@ -17,6 +18,7 @@ import { DownloadLiveButton } from './DownloadLiveButton'
 import { DownloadBackupButton } from './DownloadBackupButton'
 import { LiveStatusLine } from './LiveStatusLine'
 import { MapDataLine } from './MapDataLine'
+import { ResizePlotPanel } from './ResizePlotPanel'
 
 interface Detail {
   /** Over the triangles Decentraland recommends: shown, never a stop. */
@@ -54,6 +56,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   /** grant_partial: Virvi may hold World-wide rights, so removing them is offered until it works. */
   const [partial, setPartial] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [showResize, setShowResize] = useState(false)
   const signing = useWorldSigning(dest)
   const { view } = signing
   const shownPhase = useShownPhase(view.phase)
@@ -140,6 +143,9 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   const granted = dest.mode === 'virvi' && !!dest.grantedAt
   const running = view.status === 'running' || busy !== null
   const canForce = !dest.adopted && detail?.liveStatus?.codeSource !== 'creator_hub' && (!!dest.lastEntityId || history.length > 0) && (dest.mode === 'sign' || granted)
+  const canResize = canDisconnect && !dest.adopted && detail?.liveStatus?.codeSource !== 'creator_hub'
+  const bounds = plotBounds(dest.parcels, dest.base)
+  const liveBounds = detail?.liveStatus?.liveParcels ? plotBounds(detail.liveStatus.liveParcels) : null
   const pending = detail?.pending.length ?? null
   const last = detail?.lastDeployment ?? history[0] ?? null
   const lines = progressLines(shownPhase, view.models, view.status === 'failed')
@@ -151,7 +157,10 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <a href={jumpInUrl(dest.worldName)} target="_blank" rel="noreferrer" className="truncate text-base font-medium text-white hover:text-blue-300">{dest.worldName}</a>
-          <p className="text-gray-400">{modeLabel(dest)}{dest.adopted ? t('dcl.creatorHubSuffix') : ''}</p>
+          <p className="text-gray-400">
+            {modeLabel(dest)}{dest.adopted ? t('dcl.creatorHubSuffix') : ''}
+            {bounds ? ` · ${t('resizePlot.plotSummary', { w: bounds.width, d: bounds.depth, xm: bounds.width * DCL_PARCEL_M, zm: bounds.depth * DCL_PARCEL_M })}` : ''}
+          </p>
         </div>
         <Badge tone={status.tone}>{status.label}</Badge>
       </div>
@@ -159,6 +168,14 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
       {status.line && <p className={status.tone === 'danger' ? 'text-red-300' : 'text-yellow-200'}>{status.line}</p>}
       {detail?.warning && <p className="text-yellow-200">{detail.warning}</p>}
       <LiveStatusLine liveStatus={detail?.liveStatus} />
+      {detail?.liveStatus?.plotOutOfDate && bounds && (
+        <p className="rounded-md border border-yellow-700/50 bg-yellow-950/30 px-3 py-2 text-xs text-yellow-200" role="status">
+          {t('resizePlot.outOfDate', {
+            live: liveBounds ? `${liveBounds.width}×${liveBounds.depth}` : `${detail.liveStatus.liveParcels?.length ?? '?'} parcels`,
+            next: `${bounds.width}×${bounds.depth}`,
+          })}
+        </p>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
@@ -212,6 +229,11 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
         {canForce && (
           <button type="button" onClick={forceRedeploy} disabled={running} className={secondary}>
             {t('dcl.forceRedeploy')}
+          </button>
+        )}
+        {canResize && (
+          <button type="button" onClick={() => setShowResize((v) => !v)} disabled={running} className={secondary}>
+            {showResize ? t('resizePlot.closeBtn') : t('resizePlot.openBtn')}
           </button>
         )}
         {virviDeploys && !granted && (
@@ -285,6 +307,18 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
         )
       )}
       {notice && <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{notice}</p>}
+
+      {showResize && canResize && (
+        <ResizePlotPanel
+          destination={dest}
+          onResized={(result, msg) => {
+            changed(result.destination)
+            setNotice(msg)
+            setShowResize(false)
+          }}
+          onClose={() => setShowResize(false)}
+        />
+      )}
 
       {history.length > 0 && (
         <details className="group">

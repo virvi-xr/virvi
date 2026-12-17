@@ -564,4 +564,39 @@ describe('GLB animation sanitization & placements metadata', () => {
     expect(decoded).toHaveLength(1)
     expect(decoded[0].animations).toEqual(['FountainFlow'])
   })
+
+  it('updates pointers, metadata.scene, spawnPoints, and scene.json when a Virvi-managed plot is resized', async () => {
+    const l = await live()
+    const newParcels = ['0,0', '1,0', '0,1', '1,1']
+    const r = await assembleRedeploy({
+      live: l,
+      adopted: false,
+      models: [need('a')],
+      timestamp: 1,
+      fetch: vi.fn(async () => enc('unused')),
+      plot: { base: '0,0', parcels: newParcels, spawn: { x: 16, y: 0, z: 16 } },
+    })
+
+    expect(r.changed).toBe(true)
+    expect(r.pointers).toEqual(newParcels)
+    expect(r.metadata.scene).toEqual({ base: '0,0', parcels: newParcels })
+    const entity = JSON.parse(new TextDecoder().decode(r.files.get(r.entityId)!)) as { content: Array<{ file: string; hash: string }> }
+    const sceneJsonEntry = entity.content.find((c) => c.file === 'scene.json')!
+    expect(r.files.has(sceneJsonEntry.hash)).toBe(true)
+    const sceneJson = JSON.parse(new TextDecoder().decode(r.files.get(sceneJsonEntry.hash)!))
+    expect(sceneJson.scene).toEqual({ base: '0,0', parcels: newParcels })
+    expect(sceneJson.spawnPoints[0].position).toEqual({ x: 16, y: 0, z: 16 })
+
+    // Adopted / Creator Hub scenes never have their pointers or scene.json altered
+    const adoptedRes = await assembleRedeploy({
+      live: l,
+      adopted: true,
+      models: [need('a')],
+      timestamp: 1,
+      fetch: vi.fn(async () => enc('unused')),
+      plot: { base: '0,0', parcels: newParcels, spawn: { x: 16, y: 0, z: 16 } },
+    })
+    expect(adoptedRes.changed).toBe(false)
+    expect(adoptedRes.pointers).toEqual(l.pointers)
+  })
 })

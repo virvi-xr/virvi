@@ -39,6 +39,7 @@ import { Raffles } from './Raffles'
 import { SceneBeats } from '@/components/beats/SceneBeats'
 import { ArSpaces } from './ArSpaces'
 import { SceneThumbnail } from './SceneThumbnail'
+import { ScenePlotSizePanel } from './ScenePlotSizePanel'
 import { ScenePrivacyButtonPanel } from './ScenePrivacyButtonPanel'
 import { DeleteSceneSection } from './DeleteSceneSection'
 import { RoomSetPanel } from './RoomSetPanel'
@@ -2513,11 +2514,14 @@ export default function SceneEditorPage() {
         <SceneVenueTab sceneId={sceneId} sceneName={scene.name} />
       )}
 
-      {/* Settings tab: the scene's thumbnail (LIV-88), Privacy button placement & state */}
+      {/* Settings tab: the scene's thumbnail (LIV-88), plot size, Privacy button placement & state */}
       {activeTab === 'settings' && (
         <>
           <SceneThumbnail sceneId={sceneId} url={scene.thumbnailUrl ?? null} source={scene.thumbnailSource ?? null} api={api}
             onChange={(url, source) => setScene(prev => prev && { ...prev, thumbnailUrl: url, thumbnailSource: source })} />
+          {!trial && !scene.editAreas?.length && (
+            <ScenePlotSizePanel sceneId={sceneId} onLayoutShifted={reloadScene} />
+          )}
           <ScenePrivacyButtonPanel
             sceneId={sceneId}
             sceneOverride={scene.privacyButton}

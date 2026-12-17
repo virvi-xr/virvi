@@ -707,7 +707,7 @@ function DeployContent() {
           ) : (
             <div className="space-y-4">
               {worlds.destinations.map((d) => d.kind === 'parcels' ? (
-                <ParcelDestinationCard key={d.id} destination={d} history={destinationHistory(worlds.history, d.id)} onChanged={refreshHistory} />
+                <ParcelDestinationCard key={d.id} destination={d} history={destinationHistory(worlds.history, d.id)} onChanged={refreshDestinations} />
               ) : (
                 <WorldDestinationCard
                   key={d.id}
@@ -715,7 +715,7 @@ function DeployContent() {
                   history={destinationHistory(worlds.history, d.id)}
                   virviDeploys={virviDeploys}
                   offerGrant={worlds.offerGrant.has(d.id)}
-                  onChanged={refreshHistory}
+                  onChanged={refreshDestinations}
                   onDisconnected={disconnected}
                   canDisconnect={canManageSelectedScene}
                 />

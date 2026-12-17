@@ -1,5 +1,5 @@
 // Small pure helpers for the wizard page's steps.
-import type { Plot } from '@virvixr/shared'
+import { MAX_PLOT_SIDE, type Plot } from '@virvixr/shared'
 import type { WizardAsset } from '../api'
 
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
@@ -44,9 +44,9 @@ export function storageLine(usedByScene: number, storage: { maxAllowedBytes: num
 }
 
 export const PLOT_CHOICES = [1, 2, 3] as const
-export const MAX_PLOT_SIDE = 10
+export { MAX_PLOT_SIDE }
 
-/** Custom sides are whole parcels from 1 to 10. */
+/** Custom sides are whole parcels from 1 to MAX_PLOT_SIDE. */
 export function clampSide(n: number): number {
   return Number.isFinite(n) ? Math.min(MAX_PLOT_SIDE, Math.max(1, Math.round(n))) : 1
 }

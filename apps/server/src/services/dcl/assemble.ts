@@ -654,6 +654,8 @@ export async function assembleRedeploy(input: {
   packAssets?: PackAssetPlan
   /** Known animation clip names from the prior live `virvi/placements.json`, keyed by lowercased `src`. */
   priorAnimations?: ReadonlyMap<string, string[]>
+  /** Desired plot footprint & spawn (Virvi-managed scenes only): updates scene.json & pointers when resized. */
+  plot?: { base: string; parcels: string[]; spawn: { x: number; y: number; z: number } }
 }): Promise<Assembled> {
   const { live } = input
   const fetcher = input.fetch ?? defaultModelFetcher
@@ -736,6 +738,32 @@ export async function assembleRedeploy(input: {
   }
   const renamed = !input.adopted && !!input.title && input.title !== metadata.display?.title
   if (renamed) metadata = { ...metadata, display: { ...metadata.display, title: input.title! } }
+  // Plot resize (Virvi-managed scenes only): update scene.base, scene.parcels, spawnPoints, scene.json, and entity pointers.
+  let plotChanged = false
+  if (!input.adopted && metadata.virvi && input.plot) {
+    const sameSet = (a: readonly string[], b: readonly string[]) =>
+      a.length === b.length && [...a].sort().join(';') === [...b].sort().join(';')
+    const liveParcels = metadata.scene?.parcels ?? live.pointers
+    const liveBase = metadata.scene?.base ?? live.pointers[0]
+    if (
+      liveBase !== input.plot.base ||
+      !sameSet(liveParcels, input.plot.parcels) ||
+      !sameSet(live.pointers, input.plot.parcels)
+    ) {
+      plotChanged = true
+      const sp = input.plot.spawn
+      metadata = {
+        ...metadata,
+        scene: { base: input.plot.base, parcels: input.plot.parcels },
+        spawnPoints: [{
+          name: 'spawn1',
+          default: true,
+          position: { x: sp.x, y: sp.y, z: sp.z },
+          cameraTarget: { x: sp.x, y: sp.y, z: sp.z + 8 },
+        }],
+      }
+    }
+  }
   // The thumbnail: every Virvi thumbnail file but the current one (and the scene's own) goes, and navmapThumbnail
   // follows what's deployed
   const own = input.ownThumbnail?.toLowerCase() ?? null
@@ -763,20 +791,24 @@ export async function assembleRedeploy(input: {
     }
     metadata = withPackPermissions(metadata, input.packAssets.requiredPermissions)
   }
+  if (plotChanged) {
+    existing = existing.filter((c) => c.file.toLowerCase() !== 'scene.json')
+    newFiles.set('scene.json', new TextEncoder().encode(JSON.stringify(metadata)))
+  }
   // A scene that deploys gets its placements rewritten (kept by hash when the same); see the LIV-134 ruling. An adopted
   // scene too (LIV-135 part 3): the file sits beside the owner's, and nothing else of theirs changes for it.
   const prior = existing.find((c) => isPlacementsFile(c.file))
   const others = existing.filter((c) => !isPlacementsFile(c.file))
   const bytes = placementsFile(withPlacementAnimations(input.placements ?? [], animationsByFile), [...others.map((c) => c.file), ...newFiles.keys()])
   const same = bytes ? !!prior && prior.file === PLACEMENTS_FILE && prior.hash === (await dclHash(bytes)) : !prior
-  const changed = got.size > 0 || upgrade || codeChanged || renamed || droppedThumbnail || packChanged || metadata !== before || (!!input.placementsDrift && !same)
+  const changed = got.size > 0 || upgrade || codeChanged || renamed || plotChanged || droppedThumbnail || packChanged || metadata !== before || (!!input.placementsDrift && !same)
   if (changed) {
     existing = others
     if (bytes && same) existing.push(prior!)
     else if (bytes) newFiles.set(PLACEMENTS_FILE, bytes)
   }
   return finish({
-    pointers: live.pointers,
+    pointers: plotChanged && input.plot ? input.plot.parcels : live.pointers,
     metadata,
     existing,
     newFiles,

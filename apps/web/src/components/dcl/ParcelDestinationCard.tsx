@@ -3,6 +3,7 @@
 // browser by an owner or operator, or by Virvi once it is an operator), "Use the live version", signing each deploy
 // yourself again (free), and the optional operator grant.
 import { useEffect, useState } from 'react'
+import { DCL_PARCEL_M, plotBounds } from '@virvixr/shared'
 import { useApi, type DclDeployment, type DclDestination, type DclLiveStatus } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import { canReplaceLive, deploymentStatusLabel, destinationLocation, formatDateTime, modeLabel, replaceLivePrompt, signErrorMessage, statusView } from '@/lib/deploy'
@@ -16,6 +17,7 @@ import { DownloadBackupButton } from './DownloadBackupButton'
 import { LiveStatusLine } from './LiveStatusLine'
 import { MapDataLine } from './MapDataLine'
 import { ParcelGrantCard } from './ParcelGrantCard'
+import { ResizePlotPanel } from './ResizePlotPanel'
 
 const button = 'rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50'
 const secondary = 'rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50'
@@ -35,6 +37,7 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<null | 'rebase' | 'mode'>(null)
+  const [showResize, setShowResize] = useState(false)
   /** Bumped to make the grant card read the rights again after the mode changed here. */
   const [grantKey, setGrantKey] = useState(0)
   const signing = useWorldSigning({ ...dest, signers })
@@ -100,13 +103,19 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
   }
 
   const canForce = !dest.adopted && liveStatus?.codeSource !== 'creator_hub' && (!!dest.lastEntityId || history.length > 0)
+  const canResize = !dest.adopted && liveStatus?.codeSource !== 'creator_hub'
+  const bounds = plotBounds(dest.parcels, dest.base)
+  const liveBounds = liveStatus?.liveParcels ? plotBounds(liveStatus.liveParcels) : null
 
   return (
     <div className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-5 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <a href={jumpInUrl(loc)} target="_blank" rel="noreferrer" className="truncate text-base font-medium text-white hover:text-blue-300">{placeLabel(loc)}</a>
-          <p className="text-gray-400">{modeLabel(dest)}{dest.adopted ? t('dcl.creatorHubSuffix') : ''}</p>
+          <p className="text-gray-400">
+            {modeLabel(dest)}{dest.adopted ? t('dcl.creatorHubSuffix') : ''}
+            {bounds ? ` · ${t('resizePlot.plotSummary', { w: bounds.width, d: bounds.depth, xm: bounds.width * DCL_PARCEL_M, zm: bounds.depth * DCL_PARCEL_M })}` : ''}
+          </p>
           {dest.adopted && (
             <p className="mt-1 text-xs text-gray-500">
               {t('dcl.adoptedParcelsNote')}
@@ -119,6 +128,14 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
       {status.line && <p className={status.tone === 'danger' ? 'text-red-300' : 'text-yellow-200'}>{status.line}</p>}
 
       <LiveStatusLine liveStatus={liveStatus} />
+      {liveStatus?.plotOutOfDate && bounds && (
+        <p className="rounded-md border border-yellow-700/50 bg-yellow-950/30 px-3 py-2 text-xs text-yellow-200" role="status">
+          {t('resizePlot.outOfDate', {
+            live: liveBounds ? `${liveBounds.width}×${liveBounds.depth}` : `${liveStatus.liveParcels?.length ?? '?'} parcels`,
+            next: `${bounds.width}×${bounds.depth}`,
+          })}
+        </p>
+      )}
 
       <div>
         <p className="text-xs text-gray-500">{t('dcl.lastDeploy')}</p>
@@ -146,6 +163,11 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
         {canForce && (
           <button type="button" onClick={forceRedeploy} disabled={running} className={secondary}>
             {t('dcl.forceRedeploy')}
+          </button>
+        )}
+        {canResize && (
+          <button type="button" onClick={() => setShowResize((v) => !v)} disabled={running} className={secondary}>
+            {showResize ? t('resizePlot.closeBtn') : t('resizePlot.openBtn')}
           </button>
         )}
         {active && (
@@ -193,6 +215,21 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
         ) : (
           <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error ?? view.error}</p>
         )
+      )}
+
+      {showResize && canResize && (
+        <ResizePlotPanel
+          destination={dest}
+          onResized={(result, msg) => {
+            setDest(result.destination)
+            onChanged(result.destination)
+            setNotice(msg)
+            setGrantKey((k) => k + 1)
+            setShowResize(false)
+            load()
+          }}
+          onClose={() => setShowResize(false)}
+        />
       )}
 
       <ParcelGrantCard key={grantKey} destinationId={dest.id} onChanged={() => { load(); onChanged(dest) }} />

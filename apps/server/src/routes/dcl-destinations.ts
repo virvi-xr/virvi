@@ -63,8 +63,8 @@
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
-import { MAX_PLOT_SIDE, parseParcel, plotParcels, validPlot, type Plot } from '@virvixr/shared'
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { computePlotResize, MAX_PLOT_SIDE, parseParcel, plotParcels, validPlot, type Plot } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { analyticsScenes, dclWorldDestinations, locationSetups, sceneDeployments, sceneImports, scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
@@ -79,7 +79,7 @@ import { builtByVirvi, modelsInScene, pendingModels } from '../services/dcl/asse
 import { chainSigner, signedFetchPayload, verifyChain, virviParcelSigner, virviSigner, type AuthChain } from '../services/dcl/entity.js'
 import { getWorldsClient, WorldsError, type LiveEntity, type SignedRequest } from '../services/dcl/worlds-client.js'
 import {
-  DeployerError, prepareSignedDeploy, sceneTriangleWarning, startVirviDeploy, submitSignedDeploy, type Destination,
+  DeployerError, prepareSignedDeploy, sameSet, sceneTriangleWarning, startVirviDeploy, submitSignedDeploy, type Destination,
 } from '../services/dcl/world-deployer.js'
 import { deploymentForCaller, publicDeployment } from './deploy.js'
 import { ImportError } from '../services/import/scene-zip.js'
@@ -87,12 +87,13 @@ import { worldOf } from '../services/dcl/world-of.js'
 import { mapOutOfDate } from '../services/dcl/redeploy-sweep.js'
 import { DisconnectBusyError, disconnectDestination } from '../services/dcl/disconnect.js'
 import { mayManageDeletion } from '../scenes/deleted.js'
-import { parcelControl, type ParcelControl } from '../services/dcl/parcel-control.js'
+import { parcelControl, readParcelRights, type ParcelControl } from '../services/dcl/parcel-control.js'
 import { GRANT_COST_NOTE, grantMissing, grantTransactions, heldAsUpdateOperator, isAetheria } from '../services/dcl/parcel-grant.js'
 import { CatalystError, contentServerFor } from '../services/dcl/catalyst-client.js'
 import { DCL_RUNTIME_VERSION } from '../services/dcl/runtime.js'
 import { recordSceneActivity, requestActor } from '../scenes/activity.js'
 import { otherPlatformsOf } from '../scenes/other-platforms.js'
+import { broadcastLayoutShift, shiftSceneLayout, type LayoutShiftSummary } from '../scenes/shift-layout.js'
 
 /** Signed-fetch metadata Virvi sends on permission calls (see the header comment). */
 const PERMISSION_METADATA = '{}'
@@ -520,10 +521,14 @@ function parseParcelsInput(rawParcels: unknown, rawBase?: unknown): { base: stri
   return { base, parcels }
 }
 
-async function overlappingParcelDest(actor: Actor, parcels: string[]) {
+async function overlappingParcelDest(actor: Actor, parcels: string[], excludeId?: string) {
   const overlap = sql`ARRAY[${sql.join(parcels.map((p) => sql`${p}`), sql`, `)}]::text[]`
   const other = await db.query.dclWorldDestinations.findFirst({
-    where: and(eq(dclWorldDestinations.kind, 'parcels'), sql`${dclWorldDestinations.parcels} && ${overlap}`),
+    where: and(
+      eq(dclWorldDestinations.kind, 'parcels'),
+      sql`${dclWorldDestinations.parcels} && ${overlap}`,
+      ...(excludeId ? [ne(dclWorldDestinations.id, excludeId)] : []),
+    ),
     columns: { id: true, sceneId: true },
   })
   if (!other) return null
@@ -748,6 +753,8 @@ interface DclLiveStatus {
   runtimeBehind: boolean
   customCodeVersion: number | null
   matchesRecordedEntity: boolean | null
+  liveParcels: string[] | null
+  plotOutOfDate: boolean
 }
 
 /**
@@ -763,14 +770,20 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
     return {
       reachable: false, entityId: null, codeSource: 'unknown', liveRuntime: null,
       latestRuntime: DCL_RUNTIME_VERSION, runtimeBehind: false, customCodeVersion: null, matchesRecordedEntity: null,
+      liveParcels: null, plotOutOfDate: false,
     }
   }
-  const live = entities.find((e) => e.pointers.includes(dest.base)) ?? null
+  const live =
+    entities.find((e) => e.pointers.includes(dest.base))
+    ?? (dest.lastEntityId ? entities.find((e) => e.id === dest.lastEntityId) : undefined)
+    ?? entities.find((e) => e.pointers.some((p) => dest.parcels.includes(p)))
+    ?? null
   if (!live) {
     return {
       reachable: true, entityId: null, codeSource: 'empty', liveRuntime: null,
       latestRuntime: DCL_RUNTIME_VERSION, runtimeBehind: false, customCodeVersion: null,
       matchesRecordedEntity: dest.lastEntityId ? false : null,
+      liveParcels: null, plotOutOfDate: false,
     }
   }
   const virviBuilt = builtByVirvi(live.metadata)
@@ -786,6 +799,12 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
     : customCodeVersion !== null
       ? 'custom_code'
       : 'virvi_runtime'
+  const liveParcels = live.metadata?.scene?.parcels ?? live.pointers
+  const liveBase = live.metadata?.scene?.base ?? live.pointers[0]
+  const plotOutOfDate =
+    !dest.adopted &&
+    virviBuilt &&
+    (liveBase !== dest.base || !sameSet(liveParcels, dest.parcels) || !sameSet(live.pointers, dest.parcels))
   return {
     reachable: true,
     entityId: live.id,
@@ -795,6 +814,8 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
     runtimeBehind: codeSource === 'virvi_runtime' && liveRuntime !== null && liveRuntime < DCL_RUNTIME_VERSION,
     customCodeVersion,
     matchesRecordedEntity: dest.lastEntityId ? live.id === dest.lastEntityId : null,
+    liveParcels,
+    plotOutOfDate,
   }
 }
 
@@ -837,6 +858,129 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
         ? "Virvi won't deploy on its own any more. It stays an operator on your parcels until you remove it here."
         : "Virvi won't deploy on its own any more. Its permission stays on your World until you remove it in the Creator Hub or here."
     return reply.send({ destination: await reload(dest.id), ...(message ? { message } : {}) })
+  }))
+
+  // Directional resize (North / South / East / West whole-parcel deltas) for a Virvi-managed World or Genesis City
+  // parcels destination, optionally shifting all scene elements, Virvi City zoned buildings, tenant edit areas, and
+  // spawn so existing content stays aligned (e.g. centered when expanding equally on opposite edges).
+  app.post<{
+    Params: { id: string }
+    Body: { north?: unknown; south?: unknown; east?: unknown; west?: unknown; shiftContent?: unknown }
+  }>('/api/dcl/destinations/:id/resize', { preHandler: [requireDashboardSession], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
+    const dest = await destinationFor(request, request.params.id, 'full')
+    if (dest.adopted) {
+      throw new RouteError(409, 'adopted_scene', {
+        message: 'This scene runs your own Creator Hub or imported code. Update its parcels in scene.json and redeploy from Creator Hub, or use Shift Build Layout in Scene Settings to offset Virvi items.',
+      })
+    }
+    const busy = await db.query.sceneDeployments.findFirst({
+      where: and(eq(sceneDeployments.destinationId, dest.id), inArray(sceneDeployments.status, ['building', 'deploying'])),
+      columns: { id: true },
+    })
+    if (busy) {
+      throw new RouteError(409, 'deploy_in_progress', { message: 'Wait for the running deploy to finish before resizing.' })
+    }
+
+    const body = request.body ?? {}
+    const numOrZero = (v: unknown) => (v === undefined || v === null ? 0 : Number(v))
+    const delta = {
+      north: numOrZero(body.north),
+      south: numOrZero(body.south),
+      east: numOrZero(body.east),
+      west: numOrZero(body.west),
+    }
+    const res = computePlotResize(dest.parcels, dest.base, delta, { kind: dest.kind })
+    if (!res.ok) throw new RouteError(400, res.code, { message: res.message })
+    const { plan } = res
+    const shiftContent = body.shiftContent !== false
+
+    if (dest.kind === 'parcels') {
+      const control = await parcelControl(await verifiedWalletsOf(request.user.id), plan.parcels)
+      if (!control.wallet) {
+        throw new RouteError(403, 'not_parcel_controller', {
+          missing: control.missing,
+          message: control.missing
+            ? `None of your linked wallets can deploy to parcel ${control.missing}. Link the wallet that owns or operates these parcels first.`
+            : 'None of your linked wallets can deploy to the resized parcels.',
+        })
+      }
+      const conflict = await overlappingParcelDest(actorFromClaims(request.user), plan.parcels, dest.id)
+      if (conflict) throw new RouteError(409, 'parcels_in_use', conflict)
+    }
+
+    // Check whether adding new parcels invalidates Virvi's parcel-scoped deploy permission.
+    let needsRegrant = false
+    let nextMode = dest.mode
+    let nextGrantedAt = dest.grantedAt
+    if (plan.addedParcels.length > 0 && dest.mode === 'virvi' && dest.grantedAt) {
+      if (dest.kind === 'world') {
+        // Worlds deploy permissions are scoped to the old parcel list: owner must approve the expanded parcel list once.
+        nextGrantedAt = null
+        needsRegrant = true
+      } else {
+        const signer = virviParcelSigner()
+        let covered = false
+        if (signer) {
+          try {
+            covered = grantMissing(signer.address, plan.parcels, await readParcelRights(plan.parcels)) === null
+          } catch {
+            covered = false
+          }
+        }
+        if (!covered) {
+          nextMode = 'sign'
+          nextGrantedAt = null
+          needsRegrant = true
+        }
+      }
+    }
+
+    const nextSpawn = dest.spawn
+      ? {
+          x: Math.round((dest.spawn.x + (shiftContent ? plan.shiftM.x : 0)) * 1000) / 1000,
+          y: dest.spawn.y,
+          z: Math.round((dest.spawn.z + (shiftContent ? plan.shiftM.z : 0)) * 1000) / 1000,
+        }
+      : null
+
+    let shifted: LayoutShiftSummary = { dx: 0, dz: 0, instancesShifted: 0, buildingsShifted: 0, roleAreasShifted: 0 }
+    const now = new Date()
+    const [updated] = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(dclWorldDestinations)
+        .set({
+          base: plan.base,
+          parcels: plan.parcels,
+          spawn: nextSpawn,
+          mode: nextMode,
+          grantedAt: nextGrantedAt,
+          ...(dest.status === 'over_budget' ? { status: 'ok' as const, statusDetail: null } : {}),
+          updatedAt: now,
+        })
+        .where(eq(dclWorldDestinations.id, dest.id))
+        .returning()
+      if (shiftContent && (plan.shiftM.x !== 0 || plan.shiftM.z !== 0)) {
+        shifted = await shiftSceneLayout(tx, dest.sceneId, plan.shiftM.x, plan.shiftM.z)
+      }
+      return rows
+    })
+
+    await broadcastLayoutShift(dest.sceneId, shifted)
+    await recordSceneActivity(
+      dest.sceneId,
+      requestActor(request.user),
+      'scene.updated',
+      { type: 'destination', id: dest.id, name: dest.worldName ?? `parcel ${plan.base}` },
+      {
+        resized: true,
+        from: `${plan.before.width}x${plan.before.depth}`,
+        to: `${plan.after.width}x${plan.after.depth}`,
+        delta: plan.delta,
+        shifted: shiftContent ? plan.shiftM : { x: 0, z: 0 },
+      },
+    )
+
+    return reply.send({ destination: updated, plan, shifted, needsRegrant })
   }))
 
   app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id/grant', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
@@ -987,7 +1131,10 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
   app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/rebase', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     const entities = await read(() => contentServerFor(dest).liveEntities(dest))
-    const live = entities.find((e) => e.pointers.includes(dest.base))
+    const live =
+      entities.find((e) => e.pointers.includes(dest.base))
+      ?? (dest.lastEntityId ? entities.find((e) => e.id === dest.lastEntityId) : undefined)
+      ?? entities.find((e) => e.pointers.some((p) => dest.parcels.includes(p)))
     if (!live) throw new RouteError(409, 'no_live_scene')
     await db
       .update(dclWorldDestinations)

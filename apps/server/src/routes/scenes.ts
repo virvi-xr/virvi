@@ -42,6 +42,7 @@ import { SCENE_THUMBNAIL_MAX_BYTES } from '@virvixr/shared'
 import { commitRoomSet, deleteOrphanedRoomSets, insertRoomSet, prepareRoomSetForPlacement, RoomSetError, roomSetIdsByElement, sceneOwnedRoomSets, type PreparedRoomSet } from '../room-scan/sets.js'
 import { recordSceneActivity, requestActor, type SceneActivityAction } from '../scenes/activity.js'
 import { sceneHealth } from '../scenes/health.js'
+import { broadcastLayoutShift, shiftSceneLayout } from '../scenes/shift-layout.js'
 
 type ElementChange = Parameters<typeof publishElementChanged>[0]
 
@@ -1813,6 +1814,35 @@ export default async function sceneRoutes(app: FastifyInstance) {
       await recordSceneActivity(sceneId, requestActor(request.user), 'collaborator.removed', { type: 'user', id: userId, name: who?.displayName ?? null }, { role: existing.role, ...(isSelf ? { left: true } : {}) })
 
       return reply.status(204).send()
+    },
+  )
+
+  // ── POST /api/scenes/:sceneId/shift-layout — offset all scene elements & buildings ──
+
+  app.post<{ Params: { sceneId: string }; Body: { dx?: unknown; dz?: unknown } }>(
+    '/api/scenes/:sceneId/shift-layout',
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const { sceneId } = request.params
+      if (!UUID_RE.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
+      const access = await accessFor(request, sceneId)
+      if (!isFullAccess(access)) return reply.status(403).send({ error: 'Forbidden' })
+      const scene = await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), liveScene()), columns: { id: true, name: true } })
+      if (!scene) return reply.status(404).send({ error: 'Scene not found' })
+
+      const dx = Number(request.body?.dx ?? 0)
+      const dz = Number(request.body?.dz ?? 0)
+      if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.abs(dx) > 3200 || Math.abs(dz) > 3200) {
+        return reply.status(400).send({ error: 'invalid_offset', message: 'Offset must be between -3200 m and 3200 m.' })
+      }
+      if (dx === 0 && dz === 0) {
+        return reply.status(400).send({ error: 'no_change', message: 'Choose a non-zero offset to shift the build.' })
+      }
+
+      const shifted = await db.transaction((tx) => shiftSceneLayout(tx, sceneId, dx, dz))
+      await broadcastLayoutShift(sceneId, shifted)
+      await recordSceneActivity(sceneId, requestActor(request.user), 'scene.updated', { type: 'scene', id: sceneId, name: scene.name }, { shifted: { x: dx, z: dz } })
+      return reply.send({ shifted })
     },
   )
 }

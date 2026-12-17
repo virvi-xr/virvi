@@ -39,9 +39,9 @@ describe('copy helpers', () => {
     )
   })
 
-  it('keeps custom sides between 1 and 10', () => {
+  it('keeps custom sides between 1 and 20', () => {
     expect(clampSide(0)).toBe(1)
-    expect(clampSide(12)).toBe(10)
+    expect(clampSide(25)).toBe(20)
     expect(clampSide(4.4)).toBe(4)
     expect(clampSide(NaN)).toBe(1)
   })

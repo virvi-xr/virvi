@@ -247,7 +247,12 @@ async function liveAt(dest: Destination): Promise<LiveEntity | null> {
     await setDestStatus(dest.id, 'unreachable', unreachable)
     throw new DeployerError(503, 'world_unreachable', unreachable)
   }
-  return entities.find((e) => e.pointers.includes(dest.base)) ?? null
+  return (
+    entities.find((e) => e.pointers.includes(dest.base))
+    ?? (dest.lastEntityId ? entities.find((e) => e.id === dest.lastEntityId) : undefined)
+    ?? entities.find((e) => e.pointers.some((p) => dest.parcels.includes(p)))
+    ?? null
+  )
 }
 
 /** The owner-facing sentence for models left out of a deployment. */
@@ -531,7 +536,8 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
   const ownThumbnail = await ownThumbnailFile(dest.id)
   const redeployPacks = !adopted ? (packAssets ?? (await packAssetsInScene(dest.sceneId))) : undefined
   const priorAnimations = await readPriorPlacementAnimations(dest, live)
-  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code, force, packAssets: redeployPacks, priorAnimations }), baseEntityId: live.id, codeKey: code?.key }
+  const plot = !adopted ? { base: dest.base, parcels: dest.parcels, spawn: dest.spawn ?? defaultSpawn(dest.parcels) } : undefined
+  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code, force, packAssets: redeployPacks, priorAnimations, plot }), baseEntityId: live.id, codeKey: code?.key }
 }
 
 /** Reads known GLB animation clip names from the live entity's `virvi/placements.json` (best effort, never fails a deploy). */
@@ -1085,7 +1091,7 @@ export async function reconcileStaleDeployments(now: Date = new Date()): Promise
         continue
       }
       const bundle = row.assetBundle as { entityId?: string; deployedFiles?: string[] } | null
-      const live = entities.find((e) => e.pointers.includes(dest.base))
+      const live = entities.find((e) => e.pointers.includes(dest.base)) ?? (bundle?.entityId ? entities.find((e) => e.id === bundle.entityId) : undefined)
       if (bundle?.entityId && live?.id === bundle.entityId) {
         await afterDeploy(dest, bundle.entityId, bundle.deployedFiles ?? [], row.id, undefined, live.metadata)
       } else {
