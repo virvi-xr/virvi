@@ -11,7 +11,7 @@
 import { type HUDWidget, HUD_SELECTOR_BUTTONS, parseDatetime, sliderValue, TYPE_LABEL, widgetValueLabel, WIDGET_TEXT_MAX } from './widgets.js'
 import ReactEcs, { ReactEcsRenderer, UiEntity, Label, Input } from '@dcl/sdk/react-ecs'
 import { copyName, nextSwitchText, presetLabel, PRESET_NAME_MAX, type HUDNextSwitch, type HUDPreset } from './presets.js'
-import { clearCopiesPrompt, DUPLICABLE_TYPES, type HUDLayoutItem } from './layout.js'
+import { clearCopiesPrompt, DUPLICABLE_TYPES, formatInstanceChoice, paginate, type HUDLayoutItem } from './layout.js'
 import { CLICK_KIND_LABELS, CLICKABLE_TYPES, clickDraftOf, clickFromDraft, clickLabel, type ClickDraft } from './clicks.js'
 import { FRAMEABLE, FRAME_CHOICES, frameDraftOf, frameFromDraft, frameLabel, stepThickness, withDraftStyle } from './frames.js'
 import { FRAME_STYLE_HINTS, FRAME_SWATCHES, frameColorRgb, type FrameSettings, DCL_STREAM_CHOICE, isDclStream } from '@virvixr/shared'
@@ -122,9 +122,15 @@ interface HUDState {
   mediaLoaded: boolean
   /** The last media/layout load failed (the error is in editMessage) — show that, not "Loading…". */
   mediaFailed: boolean
+  mediaFilter: 'all' | 'model' | 'image' | 'sound'
+  mediaPage: number
   layout: HUDLayoutItem[]
   layoutLoaded: boolean
   layoutFailed: boolean
+  layoutPage: number
+  /** Multi-copy layout element whose inline copy selector is expanded. */
+  pickingCopiesFor: string | null
+  copiesPage: number
   // Admin-only opt-in Virvi City zones overlay & inline reconfigure drawer (zero bloat for visitors/non-city scenes)
   cityBuildings: HUDCityBuilding[]
   zonesVisible: boolean
@@ -276,9 +282,14 @@ const state: HUDState = {
   media: [],
   mediaLoaded: false,
   mediaFailed: false,
+  mediaFilter: 'all',
+  mediaPage: 0,
   layout: [],
   layoutLoaded: false,
   layoutFailed: false,
+  layoutPage: 0,
+  pickingCopiesFor: null,
+  copiesPage: 0,
   cityBuildings: [],
   zonesVisible: false,
   zoneSelectedId: null,
@@ -929,6 +940,7 @@ function NavBar() {
             const opened = state.activePanel === p.type
             state.confirmDelete = null
             state.confirmClear = null
+            state.pickingCopiesFor = null
             state.editMessage = null
             if (p.type === HUDPanelType.ROLES) {
               state.confirmTransfer = null
@@ -989,16 +1001,84 @@ function EditMessage() {
   )
 }
 
+function PaginationBar({
+  page,
+  totalPages,
+  start,
+  end,
+  total,
+  onPage,
+}: {
+  page: number
+  totalPages: number
+  start: number
+  end: number
+  total: number
+  onPage: (next: number) => void
+}) {
+  if (totalPages <= 1) return null
+  const hasPrev = page > 0
+  const hasNext = page + 1 < totalPages
+  return (
+    <UiEntity
+      uiTransform={{
+        width: '100%',
+        height: 28,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        margin: { top: 6 },
+      }}
+    >
+      <Button
+        label="< Prev"
+        color={hasPrev ? C.bgHover : C.bgCard}
+        textColor={hasPrev ? C.text : C.textMuted}
+        width={66}
+        height={24}
+        fontSize={10}
+        onPress={() => { if (hasPrev) onPage(page - 1) }}
+      />
+      <Label
+        value={`${start}–${end} of ${total}`}
+        fontSize={10}
+        color={C.textDim}
+        textAlign="middle-center"
+        uiTransform={{ height: 22 }}
+      />
+      <Button
+        label="Next >"
+        color={hasNext ? C.bgHover : C.bgCard}
+        textColor={hasNext ? C.text : C.textMuted}
+        width={66}
+        height={24}
+        fontSize={10}
+        onPress={() => { if (hasNext) onPage(page + 1) }}
+      />
+    </UiEntity>
+  )
+}
+
 function SceneLayoutPanel() {
   const editable = canEdit()
   const elements = state.layout
+  const slice = paginate(elements, state.layoutPage, 12)
+  if (slice.page !== state.layoutPage) state.layoutPage = slice.page
+  const selectedSk = state.editMode.active ? state.editMode.selectedSk : null
 
   return (
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
       <PanelHeader
         title="Scene Layout"
         subtitle={state.currentSceneName || undefined}
-        onClose={() => { state.activePanel = null; state.confirmDelete = null; state.confirmClear = null; state.clicking = null; state.framing = null }}
+        onClose={() => {
+          state.activePanel = null
+          state.confirmDelete = null
+          state.confirmClear = null
+          state.clicking = null
+          state.framing = null
+          state.pickingCopiesFor = null
+        }}
       />
       <UiEntity uiTransform={{ width: '100%', padding: 8, flexDirection: 'column' }}>
         <EditMessage />
@@ -1009,7 +1089,7 @@ function SceneLayoutPanel() {
           <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', margin: { bottom: 6 } }}>
             <UiEntity uiTransform={{ flexGrow: 1 }}>
               <Button label="Edit layout" color={C.accent} height={30} fontSize={11}
-                onPress={() => { state.activePanel = null; onPanelChanged?.(null); onSceneAction?.('edit_enter') }} />
+                onPress={() => { state.activePanel = null; state.pickingCopiesFor = null; onPanelChanged?.(null); onSceneAction?.('edit_enter') }} />
             </UiEntity>
             {canManageZones() && state.cityBuildings.length > 0 && (
               <UiEntity uiTransform={{ margin: { left: 6 } }}>
@@ -1026,6 +1106,15 @@ function SceneLayoutPanel() {
           </UiEntity>
         )}
         {canManageZones() && state.zonesVisible && state.cityBuildings.length > 0 && <CityZonesCard />}
+        {editable && state.hudMode === 'scene' && elements.length > 0 && (
+          <Label
+            value="Click an item name to select & move it"
+            fontSize={10}
+            color={C.textDim}
+            textAlign="middle-left"
+            uiTransform={{ width: '100%', height: 16, margin: { bottom: 4 } }}
+          />
+        )}
         {elements.length === 0 ? (
           <UiEntity uiTransform={{ width: '100%', padding: 16, flexDirection: 'column', alignItems: 'center' }}>
             <Label value={state.layoutFailed ? "Couldn't load the layout" : state.layoutLoaded ? 'No elements yet' : 'Loading…'} fontSize={12} color={C.textDim} />
@@ -1035,116 +1124,241 @@ function SceneLayoutPanel() {
             )}
           </UiEntity>
         ) : (
-          elements.slice(0, 12).map((el) => (
-            <UiEntity
-              key={el.id}
-              uiTransform={{
-                width: '100%',
-                height: 34,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: { left: 10, right: 4 },
-                margin: { bottom: 2 },
-              }}
-              uiBackground={{ color: C.bgCard }}
-            >
-              <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', width: editable ? rowNameWidth(el.type) : 260 }}>
-                <Label value={el.type.toUpperCase().slice(0, 3)} fontSize={10} color={C.textMuted}
-                  uiTransform={{ margin: { right: 6 } }} />
-                <Label value={el.name || 'Unnamed'} fontSize={11} color={el.enabled ? C.text : C.textDim} textAlign="middle-left" />
-                {el.copies > 1 && (
-                  <Label value={`×${el.copies}`} fontSize={10} color={C.textMuted} uiTransform={{ margin: { left: 4 } }} />
-                )}
-              </UiEntity>
-              {!editable ? (
-                <Label value={el.enabled ? 'ON' : 'OFF'} fontSize={10} color={el.enabled ? C.success : C.textDim} />
-              ) : state.confirmDelete === el.id ? (
-                <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Button label="Delete" color={C.danger}
-                    onPress={() => { state.confirmDelete = null; onSceneAction?.('layout_delete', { elementId: el.id }) }}
-                    width={56} height={24} fontSize={10} />
-                  <UiEntity uiTransform={{ width: 4 }} />
-                  <Button label="Cancel" onPress={() => { state.confirmDelete = null }} width={56} height={24} fontSize={10} />
-                </UiEntity>
-              ) : state.confirmClear === el.id ? (
-                <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Button label="Remove" color={C.danger}
-                    onPress={() => { state.confirmClear = null; onSceneAction?.('layout_clear', { elementId: el.id }) }}
-                    width={56} height={24} fontSize={10} />
-                  <UiEntity uiTransform={{ width: 4 }} />
-                  <Button label="Cancel" onPress={() => { state.confirmClear = null }} width={56} height={24} fontSize={10} />
-                </UiEntity>
-              ) : (
-                <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Button label={el.enabled ? 'Hide' : 'Show'} color={el.enabled ? undefined : C.accent}
-                    onPress={() => onSceneAction?.('layout_toggle', { elementId: el.id, enabled: !el.enabled })}
-                    width={ROW_BUTTON.toggle} height={24} fontSize={10} />
-                  {DUPLICABLE_TYPES.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
-                  {DUPLICABLE_TYPES.has(el.type) && (
-                    <Button label="Copy"
-                      onPress={() => { state.confirmDelete = null; state.confirmClear = null; onSceneAction?.('layout_duplicate', { elementId: el.id }) }}
-                      width={ROW_BUTTON.copy} height={24} fontSize={10} />
-                  )}
-                  <UiEntity uiTransform={{ width: 3 }} />
-                  <Button label="Delete" color={C.danger} onPress={() => { state.confirmClear = null; state.confirmDelete = el.id }}
-                    width={ROW_BUTTON.delete} height={24} fontSize={10} />
-                  {el.copies > 0 && <UiEntity uiTransform={{ width: 3 }} />}
-                  {el.copies > 0 && (
-                    <Button label="Clear" onPress={() => { state.confirmDelete = null; state.confirmClear = el.id }}
-                      width={ROW_BUTTON.clear} height={24} fontSize={10} />
-                  )}
-                  {CLICKABLE_TYPES.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
-                  {CLICKABLE_TYPES.has(el.type) && (
-                    <Button label="Click" color={state.clicking?.elementId === el.id ? C.accent : undefined}
-                      onPress={() => {
-                        state.confirmDelete = null
-                        state.confirmClear = null
-                        state.clickError = null
-                        state.framing = null
-                        state.clicking = state.clicking?.elementId === el.id ? null : { elementId: el.id, draft: clickDraftOf(el.click) }
+          <UiEntity uiTransform={{ width: '100%', maxHeight: 340, flexDirection: 'column', overflow: 'scroll' }}>
+            {slice.items.map((el) => {
+              const isSelected = !!selectedSk && !!el.instances?.some((inst) => inst.id === selectedSk)
+              const selectable = editable && state.hudMode === 'scene' && el.copies > 0
+              const picking = state.pickingCopiesFor === el.id
+              return (
+                <UiEntity key={el.id} uiTransform={{ width: '100%', flexDirection: 'column' }}>
+                  <UiEntity
+                    uiTransform={{
+                      width: '100%',
+                      height: 34,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: { left: 10, right: 4 },
+                      margin: { bottom: 2 },
+                    }}
+                    uiBackground={{ color: isSelected || picking ? C.bgHover : C.bgCard }}
+                  >
+                    <UiEntity
+                      uiTransform={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        width: editable ? rowNameWidth(el.type) : 260,
+                        height: 30,
                       }}
-                      width={ROW_BUTTON.click} height={24} fontSize={10} />
-                  )}
-                  {FRAMEABLE.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
-                  {FRAMEABLE.has(el.type) && (
-                    <Button label="Frame" color={state.framing?.elementId === el.id ? C.accent : undefined}
-                      onPress={() => {
-                        state.confirmDelete = null
-                        state.confirmClear = null
-                        state.clicking = null
-                        state.frameError = null
-                        state.remoteEditing = null
-                        state.framing = state.framing?.elementId === el.id ? null : { elementId: el.id, draft: frameDraftOf(el.frame) }
-                      }}
-                      width={ROW_BUTTON.frame} height={24} fontSize={10} />
-                  )}
-                  {state.hudMode === 'remote' && <UiEntity uiTransform={{ width: 3 }} />}
-                  {state.hudMode === 'remote' && (
-                    <Button label="Pos" color={state.remoteEditing?.elementId === el.id ? C.accent : undefined}
-                      onPress={() => {
+                      onMouseDown={selectable ? () => {
+                        markHudPress()
                         state.confirmDelete = null
                         state.confirmClear = null
                         state.clicking = null
                         state.framing = null
-                        if (state.remoteEditing?.elementId === el.id) {
-                          state.remoteEditing = null
+                        if (el.copies > 1 && el.instances && el.instances.length > 1) {
+                          if (state.pickingCopiesFor === el.id) {
+                            state.pickingCopiesFor = null
+                          } else {
+                            state.pickingCopiesFor = el.id
+                            state.copiesPage = 0
+                          }
                         } else {
-                          state.remoteEditing = { elementId: el.id, instances: [], loading: true }
-                          onSceneAction?.('layout_instances', { elementId: el.id })
+                          state.pickingCopiesFor = null
+                          onSceneAction?.('layout_select', { elementId: el.id, instanceId: el.instances?.[0]?.id })
                         }
-                      }}
-                      width={34} height={24} fontSize={10} />
-                  )}
+                      } : undefined}
+                    >
+                      <Label value={el.type.toUpperCase().slice(0, 3)} fontSize={10} color={isSelected ? C.accentText : C.textMuted}
+                        uiTransform={{ margin: { right: 6 } }} />
+                      <Label value={el.name || 'Unnamed'} fontSize={11} color={isSelected ? C.accentText : el.enabled ? C.text : C.textDim} textAlign="middle-left" />
+                      {el.copies > 1 && (
+                        <Label value={`×${el.copies}`} fontSize={10} color={picking ? C.accentText : C.textMuted} uiTransform={{ margin: { left: 4 } }} />
+                      )}
+                    </UiEntity>
+                    {!editable ? (
+                      <Label value={el.enabled ? 'ON' : 'OFF'} fontSize={10} color={el.enabled ? C.success : C.textDim} />
+                    ) : state.confirmDelete === el.id ? (
+                      <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Button label="Delete" color={C.danger}
+                          onPress={() => { state.confirmDelete = null; onSceneAction?.('layout_delete', { elementId: el.id }) }}
+                          width={56} height={24} fontSize={10} />
+                        <UiEntity uiTransform={{ width: 4 }} />
+                        <Button label="Cancel" onPress={() => { state.confirmDelete = null }} width={56} height={24} fontSize={10} />
+                      </UiEntity>
+                    ) : state.confirmClear === el.id ? (
+                      <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Button label="Remove" color={C.danger}
+                          onPress={() => { state.confirmClear = null; onSceneAction?.('layout_clear', { elementId: el.id }) }}
+                          width={56} height={24} fontSize={10} />
+                        <UiEntity uiTransform={{ width: 4 }} />
+                        <Button label="Cancel" onPress={() => { state.confirmClear = null }} width={56} height={24} fontSize={10} />
+                      </UiEntity>
+                    ) : (
+                      <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Button label={el.enabled ? 'Hide' : 'Show'} color={el.enabled ? undefined : C.accent}
+                          onPress={() => onSceneAction?.('layout_toggle', { elementId: el.id, enabled: !el.enabled })}
+                          width={ROW_BUTTON.toggle} height={24} fontSize={10} />
+                        {DUPLICABLE_TYPES.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
+                        {DUPLICABLE_TYPES.has(el.type) && (
+                          <Button label="Copy"
+                            onPress={() => { state.confirmDelete = null; state.confirmClear = null; onSceneAction?.('layout_duplicate', { elementId: el.id }) }}
+                            width={ROW_BUTTON.copy} height={24} fontSize={10} />
+                        )}
+                        <UiEntity uiTransform={{ width: 3 }} />
+                        <Button label="Delete" color={C.danger} onPress={() => { state.confirmClear = null; state.confirmDelete = el.id }}
+                          width={ROW_BUTTON.delete} height={24} fontSize={10} />
+                        {el.copies > 0 && <UiEntity uiTransform={{ width: 3 }} />}
+                        {el.copies > 0 && (
+                          <Button label="Clear" onPress={() => { state.confirmDelete = null; state.confirmClear = el.id }}
+                            width={ROW_BUTTON.clear} height={24} fontSize={10} />
+                        )}
+                        {CLICKABLE_TYPES.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
+                        {CLICKABLE_TYPES.has(el.type) && (
+                          <Button label="Click" color={state.clicking?.elementId === el.id ? C.accent : undefined}
+                            onPress={() => {
+                              state.confirmDelete = null
+                              state.confirmClear = null
+                              state.clickError = null
+                              state.framing = null
+                              state.pickingCopiesFor = null
+                              state.clicking = state.clicking?.elementId === el.id ? null : { elementId: el.id, draft: clickDraftOf(el.click) }
+                            }}
+                            width={ROW_BUTTON.click} height={24} fontSize={10} />
+                        )}
+                        {FRAMEABLE.has(el.type) && <UiEntity uiTransform={{ width: 3 }} />}
+                        {FRAMEABLE.has(el.type) && (
+                          <Button label="Frame" color={state.framing?.elementId === el.id ? C.accent : undefined}
+                            onPress={() => {
+                              state.confirmDelete = null
+                              state.confirmClear = null
+                              state.clicking = null
+                              state.frameError = null
+                              state.remoteEditing = null
+                              state.pickingCopiesFor = null
+                              state.framing = state.framing?.elementId === el.id ? null : { elementId: el.id, draft: frameDraftOf(el.frame) }
+                            }}
+                            width={ROW_BUTTON.frame} height={24} fontSize={10} />
+                        )}
+                        {state.hudMode === 'remote' && <UiEntity uiTransform={{ width: 3 }} />}
+                        {state.hudMode === 'remote' && (
+                          <Button label="Pos" color={state.remoteEditing?.elementId === el.id ? C.accent : undefined}
+                            onPress={() => {
+                              state.confirmDelete = null
+                              state.confirmClear = null
+                              state.clicking = null
+                              state.framing = null
+                              state.pickingCopiesFor = null
+                              if (state.remoteEditing?.elementId === el.id) {
+                                state.remoteEditing = null
+                              } else {
+                                state.remoteEditing = { elementId: el.id, instances: [], loading: true }
+                                onSceneAction?.('layout_instances', { elementId: el.id })
+                              }
+                            }}
+                            width={34} height={24} fontSize={10} />
+                        )}
+                      </UiEntity>
+                    )}
+                  </UiEntity>
+                  {picking && selectable && el.instances && el.instances.length > 1 && (() => {
+                    const copySlice = paginate(el.instances, state.copiesPage, 8)
+                    if (copySlice.page !== state.copiesPage) state.copiesPage = copySlice.page
+                    return (
+                      <UiEntity
+                        uiTransform={{
+                          width: '100%',
+                          flexDirection: 'column',
+                          padding: { left: 10, right: 8, top: 6, bottom: 6 },
+                          margin: { bottom: 4 },
+                        }}
+                        uiBackground={{ color: C.bgLight }}
+                      >
+                        <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 4 } }}>
+                          <Label value={`Select copy (${el.instances.length})`} fontSize={10} color={C.accentText} />
+                          <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <Button
+                              label="Nearest"
+                              color={C.accent}
+                              width={62}
+                              height={22}
+                              fontSize={10}
+                              onPress={() => {
+                                state.pickingCopiesFor = null
+                                onSceneAction?.('layout_select', { elementId: el.id })
+                              }}
+                            />
+                            <UiEntity uiTransform={{ width: 4 }} />
+                            <Button
+                              label="Close"
+                              width={48}
+                              height={22}
+                              fontSize={10}
+                              onPress={() => { state.pickingCopiesFor = null }}
+                            />
+                          </UiEntity>
+                        </UiEntity>
+                        {copySlice.items.map((inst, i) => {
+                          const globalIdx = (copySlice.start - 1) + i
+                          const activeCopy = selectedSk === inst.id
+                          return (
+                            <UiEntity
+                              key={inst.id}
+                              uiTransform={{
+                                width: '100%',
+                                height: 26,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: { left: 8, right: 6 },
+                                margin: { bottom: 2 },
+                              }}
+                              uiBackground={{ color: activeCopy ? C.bgHover : C.bgCard }}
+                              onMouseDown={() => {
+                                markHudPress()
+                                state.pickingCopiesFor = null
+                                onSceneAction?.('layout_select', { elementId: el.id, instanceId: inst.id })
+                              }}
+                            >
+                              <Label
+                                value={formatInstanceChoice(inst, globalIdx)}
+                                fontSize={10}
+                                color={activeCopy ? C.accentText : C.text}
+                                textAlign="middle-left"
+                              />
+                              <Label
+                                value={activeCopy ? 'Selected' : 'Select'}
+                                fontSize={10}
+                                color={C.accentText}
+                                textAlign="middle-right"
+                              />
+                            </UiEntity>
+                          )
+                        })}
+                        <PaginationBar
+                          page={copySlice.page}
+                          totalPages={copySlice.totalPages}
+                          start={copySlice.start}
+                          end={copySlice.end}
+                          total={copySlice.total}
+                          onPage={(p) => { state.copiesPage = p }}
+                        />
+                      </UiEntity>
+                    )
+                  })()}
                 </UiEntity>
-              )}
-            </UiEntity>
-          ))
+              )
+            })}
+          </UiEntity>
         )}
-        {elements.length > 12 && (
-          <Label value={`+${elements.length - 12} more — manage them on the dashboard`} fontSize={10} color={C.textMuted}
-            uiTransform={{ height: 20 }} />
-        )}
+        <PaginationBar
+          page={slice.page}
+          totalPages={slice.totalPages}
+          start={slice.start}
+          end={slice.end}
+          total={slice.total}
+          onPage={(p) => { state.layoutPage = p; state.pickingCopiesFor = null }}
+        />
         {state.confirmClear && (() => {
           const item = elements.find((el) => el.id === state.confirmClear)
           return item ? (
@@ -1658,8 +1872,21 @@ function UploadButton() {
   )
 }
 
+const MEDIA_FILTERS: Array<{ id: 'all' | 'model' | 'image' | 'sound'; label: string; width: number }> = [
+  { id: 'all', label: 'All', width: 38 },
+  { id: 'model', label: '3D', width: 36 },
+  { id: 'image', label: 'Img', width: 40 },
+  { id: 'sound', label: 'Snd', width: 40 },
+]
+
 function AssetBrowserPanel() {
   const editable = canEdit()
+  const filtered = state.mediaFilter === 'all'
+    ? state.media
+    : state.media.filter((a) => a.kind === state.mediaFilter)
+  const slice = paginate(filtered, state.mediaPage, 15)
+  if (slice.page !== state.mediaPage) state.mediaPage = slice.page
+
   return (
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
       <PanelHeader title="Scene Library" subtitle="This scene's models, images and sounds"
@@ -1675,7 +1902,21 @@ function AssetBrowserPanel() {
           <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
             <EditMessage />
             {state.media.length > 0 && (
-              <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'flex-end', margin: { bottom: 4 } }}>
+              <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 6 } }}>
+                <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+                  {MEDIA_FILTERS.map((f, i) => (
+                    <UiEntity key={f.id} uiTransform={{ margin: { left: i === 0 ? 0 : 3 } }}>
+                      <Button
+                        label={f.label}
+                        color={state.mediaFilter === f.id ? C.accent : C.bgCard}
+                        width={f.width}
+                        height={24}
+                        fontSize={10}
+                        onPress={() => { state.mediaFilter = f.id; state.mediaPage = 0 }}
+                      />
+                    </UiEntity>
+                  ))}
+                </UiEntity>
                 <UploadButton />
               </UiEntity>
             )}
@@ -1688,13 +1929,24 @@ function AssetBrowserPanel() {
                   </UiEntity>
                 )}
               </UiEntity>
+            ) : filtered.length === 0 ? (
+              <UiEntity uiTransform={{ width: '100%', padding: 14, flexDirection: 'column', alignItems: 'center' }}>
+                <Label value="No items match this filter" fontSize={11} color={C.textDim} uiTransform={{ margin: { bottom: 6 } }} />
+                <Button label="Show all" width={82} height={24} fontSize={10} onPress={() => { state.mediaFilter = 'all'; state.mediaPage = 0 }} />
+              </UiEntity>
             ) : (
-              state.media.slice(0, 10).map((asset) => <MediaRow key={asset.id} asset={asset} />)
+              <UiEntity uiTransform={{ width: '100%', maxHeight: 340, flexDirection: 'column', overflow: 'scroll' }}>
+                {slice.items.map((asset) => <MediaRow key={asset.id} asset={asset} />)}
+              </UiEntity>
             )}
-            {state.media.length > 10 && (
-              <Label value={`+${state.media.length - 10} more — place them from the dashboard`} fontSize={10} color={C.textMuted}
-                uiTransform={{ height: 20 }} />
-            )}
+            <PaginationBar
+              page={slice.page}
+              totalPages={slice.totalPages}
+              start={slice.start}
+              end={slice.end}
+              total={slice.total}
+              onPage={(p) => { state.mediaPage = p }}
+            />
           </UiEntity>
         )}
         {state.budgetUsage && state.budgetLimits && (
@@ -3343,6 +3595,17 @@ export class DclHUDRenderer implements HUDRenderer {
     if (state.confirmClear && !list.some((el) => el.id === state.confirmClear && el.copies > 0)) state.confirmClear = null
     if (state.clicking && !list.some((el) => el.id === state.clicking!.elementId)) state.clicking = null
     if (state.framing && !list.some((el) => el.id === state.framing!.elementId)) state.framing = null
+    if (state.pickingCopiesFor && !list.some((el) => el.id === state.pickingCopiesFor && el.copies > 0)) state.pickingCopiesFor = null
+  }
+
+  closePanel(): void {
+    state.activePanel = null
+    state.confirmDelete = null
+    state.confirmClear = null
+    state.clicking = null
+    state.framing = null
+    state.pickingCopiesFor = null
+    onPanelChanged?.(null)
   }
 
   /** A frame was saved (LIV-129): close the editor; or it was refused: say why there. */

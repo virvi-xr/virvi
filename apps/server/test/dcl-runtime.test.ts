@@ -12,7 +12,15 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(36)
+    expect(DCL_RUNTIME_VERSION).toBe(37)
+  })
+
+  it('carries scrollable paginated HUD Scene Library & Layout item selection and zero XHR calls (v37)', async () => {
+    const src = Buffer.from((await runtimeFiles(37)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('layout_select')
+    expect(src).toContain('Click an item name to select & move it')
+    expect(src).toContain('Select copy (')
+    expect(src).not.toContain('new XMLHttpRequest')
   })
 
   it('carries automatic Animator playback for embedded GLB animations and zero XHR calls (v36)', async () => {

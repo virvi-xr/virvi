@@ -17,6 +17,7 @@ export interface DclEditModeState {
   active: boolean
   mode: TransformMode
   lock: MoveLock
+  selectedSk: string | null
   selectedName: string | null
   canDuplicate: boolean
   dirty: boolean
@@ -108,6 +109,7 @@ export class DclEditMode implements EditHost {
       active: this._active,
       mode: this.session.mode,
       lock: this.session.lock,
+      selectedSk: sel ? sel.sk : null,
       selectedName: sel ? sel.name || sel.element : null,
       canDuplicate: Boolean(sel && (sel.element === 'model' || sel.element === 'image' || sel.element === 'sound')),
       dirty: this.session.dirty,
@@ -126,6 +128,19 @@ export class DclEditMode implements EditHost {
     this.scan()
     this.input.start()
     this.changed()
+  }
+
+  /** Programmatically selects a placed instance by sk (e.g. from the Layout panel), entering edit mode if needed. */
+  selectBySk(sk: string): boolean {
+    const wasActive = this._active
+    if (!wasActive) this.enter()
+    else this.scan()
+    if (this.session.selected?.sk === sk) return true
+    if (this.selectSk(sk)) return true
+    // Unsaved changes on another item opened the Save / Revert prompt targeting `sk`.
+    if (this.prompt && this.pending === sk) return true
+    if (!wasActive) this.exit()
+    return false
   }
 
   /** Refused while there are unsaved changes (sets `prompt`). */

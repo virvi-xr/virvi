@@ -46,7 +46,7 @@ import { editFallbacks, offImageChoices, screensFromPreset, withFallbacks, withL
 /** A non-empty string from a HUD action's data, or undefined. */
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
 import type { HUDMediaItem } from './DclHUDRenderer.js'
-import { toLayoutItem, withCopies, clearedMessage, duplicatedMessage, type HUDLayoutItem } from './layout.js'
+import { toLayoutItem, withCopies, clearedMessage, duplicatedMessage, nearestInstanceId, type HUDLayoutItem } from './layout.js'
 import { withFrame } from './frames.js'
 import { startSceneRaffles } from './raffle/connect.js'
 import { startSceneOpenMic } from './open-mic/connect.js'
@@ -586,14 +586,17 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
               ? { audioSrc: asset.url, volume: 1, loop: true, sourceType: 1 }
               : { modelSrc: asset.url },
       })
+      let createdInstance: any = null
       try {
-        await virvi.httpClient.createInstance(element.id, { ...where, enabled: true })
+        const res = await virvi.httpClient.createInstance(element.id, { ...where, enabled: true })
+        createdInstance = res?.instance ?? null
       } catch (err) {
         // Don't leave an element with no instance behind (best effort)
         await virvi.httpClient.deleteElement(element.id).catch(() => {})
         throw err
       }
-      layout = [...layout.filter((el) => el.id !== element.id), { ...toLayoutItem(element), copies: 1 }]
+      const placedItem = toLayoutItem({ ...element, instances: createdInstance ? [createdInstance] : [] })
+      layout = [...layout.filter((el) => el.id !== element.id), { ...placedItem, copies: Math.max(1, placedItem.copies) }]
       renderer?.setLayout(layout)
       if (kind === 'image' || kind === 'sound') {
         renderer?.setEditMessage(`Placed ${asset.name}`)
@@ -1181,6 +1184,42 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
         return
       }
 
+      if (action === 'layout_select') {
+        if (!edits() || !editMode) return
+        const elementId = str(data?.elementId)
+        let targetSk = str(data?.instanceId)
+        let item = elementId ? layout.find((el) => el.id === elementId) : undefined
+        if (!targetSk && item) {
+          let instances = item.instances ?? []
+          if (instances.length === 0 && item.copies > 0) {
+            const preset = await activePreset().catch(() => null)
+            const fresh = preset?.elements?.find((el: any) => el.id === item!.id)
+            if (fresh) {
+              const updated = toLayoutItem(fresh, item)
+              layout = layout.map((el) => (el.id === updated.id ? updated : el))
+              renderer?.setLayout(layout)
+              item = updated
+              instances = updated.instances ?? []
+            }
+          }
+          const playerPos = Transform.getOrNull(engine.PlayerEntity)?.position ?? null
+          targetSk = nearestInstanceId(instances, playerPos) ?? instances[0]?.id
+        }
+        if (!targetSk) {
+          renderer?.setEditMessage('No placed copies of this item to select', true)
+          return
+        }
+        if (editMode.selectBySk(targetSk)) {
+          renderer?.setEditMessage(null)
+          renderer?.closePanel()
+        } else if (item && !item.enabled) {
+          renderer?.setEditMessage('Show this item first to select it in the scene', true)
+        } else {
+          renderer?.setEditMessage("Couldn't select this copy — it may be hidden or still loading", true)
+        }
+        return
+      }
+
       if (action !== 'media_place' && action !== 'layout_toggle' && action !== 'layout_duplicate' && action !== 'layout_delete' && action !== 'layout_clear' && action !== 'layout_click' && action !== 'layout_frame') return
       if (busy) return
       busy = true
@@ -1203,12 +1242,17 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
           const item = layout.find((el) => el.id === id)
           const kind: 'image' | 'model' | 'sound' = item?.type === 'image' ? 'image' : item?.type === 'sound' ? 'sound' : 'model'
           const where = placementInFrontOfPlayer(kind)
-          await virvi.httpClient.duplicateElement(id, {
+          const dupRes = await virvi.httpClient.duplicateElement(id, {
             mode: 'instance',
             position: where.position,
             rotation: where.rotation,
           })
-          layout = withCopies(layout, id, (item?.copies ?? 0) + 1)
+          const created = dupRes?.instance
+          layout = withCopies(layout, id, (item?.copies ?? 0) + 1).map((el) => {
+            if (el.id !== id || !created?.id) return el
+            const extra = toLayoutItem({ id: el.id, name: el.name, type: el.type, enabled: el.enabled, instances: [created] }).instances ?? []
+            return { ...el, instances: [...(el.instances ?? []), ...extra] }
+          })
           renderer?.setLayout(layout)
           renderer?.setEditMessage(duplicatedMessage(item?.name ?? ''))
         }

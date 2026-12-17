@@ -10,6 +10,7 @@ export interface EditModeHUDState {
   active: boolean
   mode: TransformMode
   lock: MoveLock
+  selectedSk: string | null
   selectedName: string | null
   canDuplicate: boolean
   dirty: boolean
@@ -20,7 +21,7 @@ export interface EditModeHUDState {
 }
 
 export const NO_EDIT_MODE: EditModeHUDState = {
-  active: false, mode: 'move', lock: 'free', selectedName: null, canDuplicate: false, dirty: false, message: null, prompt: false, saving: false, values: null,
+  active: false, mode: 'move', lock: 'free', selectedSk: null, selectedName: null, canDuplicate: false, dirty: false, message: null, prompt: false, saving: false, values: null,
 }
 
 const BG = Color4.create(0.06, 0.06, 0.1, 0.96)
