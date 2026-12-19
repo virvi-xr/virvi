@@ -936,6 +936,11 @@ export const config = {
   statusChecksEnabled: env('STATUS_CHECKS') !== 'false',
   // Telling scene owners in the bell when their scene's HUD is behind (LIV-30); disabled in tests
   hudNoticesEnabled: env('HUD_NOTICES') !== 'false',
+  // Operator continuity check-in ("dead man's switch") background sweep; disabled in tests
+  continuityWatchdogEnabled: env('CONTINUITY_WATCHDOG') !== 'false',
+  // Optional Discord webhook for dead man's switch alerts and recovery notices (never logged, never returned)
+  continuityDiscordWebhookUrl: env('DISCORD_CONTINUITY_WEBHOOK') || null,
+  continuityRepoUrl: env('CONTINUITY_REPO_URL') || 'https://github.com/virvi-xr/virvi',
   /** LIV-39: the webhook retry and event-start sweep (WEBHOOKS=false turns it off; tests run deliveries directly). */
   webhooksEnabled: env('WEBHOOKS') !== 'false',
   // Filing to Linear is off until both are set. Env only: never logged, never returned

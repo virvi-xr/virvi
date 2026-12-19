@@ -32,6 +32,7 @@ import { startGiveawayJob } from './giveaways/job.js'
 import { startProofWelcomeDropJobs } from './proof/welcome-drop/job.js'
 import { BEAT_JOB_EVERY_MS } from '@virvixr/shared'
 import { startStatusJobs } from './status/checks.js'
+import { startContinuityJobs } from './continuity/watchdog.js'
 import { startHudNoticeJobs } from './scenes/hud-notices.js'
 import { startWebhookJobs } from './webhooks/webhooks.js'
 import { startOutsideStreamSweep } from './streaming/community-live.js'
@@ -152,6 +153,7 @@ async function main() {
   console.log('[virvi-server] Analytics jobs started')
   startErrorJobs()
   startStatusJobs()
+  startContinuityJobs()
   startHudNoticeJobs()
   startWebhookJobs()
   startContractJobs()

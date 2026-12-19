@@ -42,6 +42,7 @@ import { venueTopic, publishSceneTouched, STREAMS_TOPIC, type VenueEvent, type S
 import { normalizeUrl, withLiveStatus, withLiveVideo } from '../streaming/live-status.js'
 import { recordKeyTimes, recordStreamReport } from '../streaming/dcl-stream.js'
 import { userNoticeTopic, type InWorldNoticeEvent } from '../notifications/notifications.js'
+import { getActiveInWorldContinuityNotice } from '../continuity/watchdog.js'
 import { withCaptions, withCaptionsVideo } from '../media/captions.js'
 import { applyScreenStream, fallbackIds, resolveScreenStreams, sceneMaxRating, withStreamFallbackVideo, withStreamFallbacks } from '../streaming/fallback.js'
 import { withKioskElement, withKioskPreset } from '../giveaways/kiosk.js'
@@ -704,11 +705,14 @@ export class VirviSceneRoom extends Room {
   async onJoin(client: Client, options: JoinOptions) {
     const requested = options.clientType || 'analytics'
     let canHost = false
+    let isSceneOwnerOrAdmin = false
     try {
       const access = await this.getAccess(client)
-      canHost = isFullAccess(access) || access.level === 'editor' || access.level === 'tenant'
+      isSceneOwnerOrAdmin = isFullAccess(access)
+      canHost = isSceneOwnerOrAdmin || access.level === 'editor' || access.level === 'tenant'
     } catch {
       canHost = false
+      isSceneOwnerOrAdmin = false
     }
     const clientType = requested === 'host' && canHost ? 'host' : 'analytics'
     const actor = client.auth as Actor
@@ -767,7 +771,15 @@ export class VirviSceneRoom extends Room {
     await this.sendGiveawayAvailable(client)
     await this.markBeatLive(client, actor)
     // LIV-30: a signed-in visitor's in-world notices reach them here
-    if (actor.userId && actor.verified) this.listenForNotices(client, actor.userId)
+    if (actor.userId && actor.verified) {
+      this.listenForNotices(client, actor.userId)
+      if (isSceneOwnerOrAdmin) {
+        const continuityNotice = await getActiveInWorldContinuityNotice()
+        if (continuityNotice) {
+          try { client.send('virvi_notice', continuityNotice) } catch { /* left */ }
+        }
+      }
+    }
   }
 
   private listenForNotices(client: Client, userId: string) {

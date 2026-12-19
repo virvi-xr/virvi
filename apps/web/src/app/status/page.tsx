@@ -4,6 +4,7 @@ import { API_URL } from '@/lib/config'
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { dayBar, formatUptime, type ComponentState, type StatusPage } from '@/lib/status'
+import { fetchPublicContinuityStatus, type PublicContinuityStatus } from '@/lib/continuity'
 
 const DOT: Record<ComponentState, string> = { up: 'bg-emerald-400', degraded: 'bg-amber-400', down: 'bg-red-500', unknown: 'bg-gray-500' }
 const BAR = { none: 'bg-gray-800', up: 'bg-emerald-500/80', degraded: 'bg-amber-400/90', down: 'bg-red-500/90' } as const
@@ -35,9 +36,13 @@ export default function StatusPageView() {
   const { t, formatDate, formatDateTime } = useI18n()
   const [page, setPage] = useState<StatusPage | null>(null)
   const [failed, setFailed] = useState(false)
+  const [continuity, setContinuity] = useState<PublicContinuityStatus | null>(null)
 
   useEffect(() => {
-    const load = () => fetch(`${API_URL}/api/status`).then((r) => (r.ok ? r.json() : Promise.reject())).then((p) => { setPage(p); setFailed(false) }, () => setFailed(true))
+    const load = () => {
+      fetch(`${API_URL}/api/status`).then((r) => (r.ok ? r.json() : Promise.reject())).then((p) => { setPage(p); setFailed(false) }, () => setFailed(true))
+      void fetchPublicContinuityStatus().then((c) => { if (c) setContinuity(c) })
+    }
     load()
     const timer = setInterval(load, 60_000)
     return () => clearInterval(timer)
@@ -58,6 +63,53 @@ export default function StatusPageView() {
             {failed ? t('status.unreachable') : page ? t(localizedHeadlineKey(page)) : t('status.checking')}
           </p>
         </section>
+
+        {continuity && continuity.enabled && (
+          <section
+            aria-label="Operator continuity check-in"
+            className={`mt-4 rounded-lg border p-5 ${
+              continuity.warningActive
+                ? 'border-amber-500/50 bg-amber-950/30 text-amber-100'
+                : 'border-gray-800 bg-gray-900 text-gray-300'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden
+                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${continuity.warningActive ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                />
+                <h2 className="text-sm font-semibold text-white">
+                  {continuity.warningActive
+                    ? `Operator Continuity Warning — No admin check-in for ${continuity.daysSinceCheckIn} days`
+                    : 'Operator Continuity Check-in Active'}
+                </h2>
+              </div>
+              <span className="text-xs text-gray-400">
+                Last check-in: {formatDate(continuity.lastCheckInAt, { month: 'short', day: 'numeric', year: 'numeric' })}
+              </span>
+            </div>
+            {continuity.warningActive ? (
+              <div className="mt-2 space-y-2 text-sm text-amber-100/90">
+                <p>
+                  No Virvi administrator has checked in for over {continuity.warningAfterDays} days. Hosted Virvi may be at risk of going unmaintained or offline.
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
+                  <a href="/settings/" className="underline underline-offset-2 hover:text-white">Export your data</a>
+                  <a href="/docs/dashboard/export-your-data/" className="underline underline-offset-2 hover:text-white">Export guide</a>
+                  <a href="/docs/self-hosting/overview/" className="underline underline-offset-2 hover:text-white">Self-host Virvi</a>
+                  <a href="/docs/self-hosting/disaster-recovery-drill/" className="underline underline-offset-2 hover:text-white">Disaster recovery drill</a>
+                  <a href="/continuity/" className="underline underline-offset-2 hover:text-white">Continuity policy</a>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-1.5 text-xs text-gray-400">
+                An administrator checks in weekly. If no check-in is recorded for {continuity.warningAfterDays} days, Virvi automatically warns users with export and self-hosting instructions.{' '}
+                <a href="/continuity/" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Continuity policy</a>
+              </p>
+            )}
+          </section>
+        )}
 
         {page?.incidents.filter((i) => !i.resolvedAt).map((i) => <Incident key={i.id} incident={i} open formatDateTime={formatDateTime} />)}
 

@@ -5851,3 +5851,26 @@ export const dclItemHolderSnapshotEntries = pgTable('dcl_item_holder_snapshot_en
   snapshotWalletUq: uniqueIndex('dcl_item_holder_snapshot_entries_uq').on(t.snapshotId, t.wallet),
   snapshotRankIdx: index('dcl_item_holder_snapshot_entries_rank_idx').on(t.snapshotId, t.rank),
 }))
+
+/**
+ * Operator Continuity Check-in ("dead man's switch").
+ * Single-row table (`id = 'singleton'`) tracking the last fresh admin sign-in or explicit
+ * admin check-in, weekly reminder cadence, and 30-day public continuity warning state.
+ */
+export const operatorContinuityState = pgTable('operator_continuity_state', {
+  id: text('id').primaryKey(),
+  enabled: boolean('enabled').notNull().default(true),
+  lastCheckInAt: timestamp('last_check_in_at', { withTimezone: true }).notNull().defaultNow(),
+  lastCheckInBy: uuid('last_check_in_by').references(() => users.id, { onDelete: 'set null' }),
+  lastCheckInMethod: text('last_check_in_method').notNull().default('bootstrap'),
+  lastCheckInNote: text('last_check_in_note'),
+  reminderDays: integer('reminder_days').notNull().default(7),
+  warningDays: integer('warning_days').notNull().default(30),
+  lastAdminReminderAt: timestamp('last_admin_reminder_at', { withTimezone: true }),
+  reminderCount: integer('reminder_count').notNull().default(0),
+  warningTriggeredAt: timestamp('warning_triggered_at', { withTimezone: true }),
+  userWarningEmailsSentAt: timestamp('user_warning_emails_sent_at', { withTimezone: true }),
+  discordAlertSentAt: timestamp('discord_alert_sent_at', { withTimezone: true }),
+  hudAlertSentAt: timestamp('hud_alert_sent_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})

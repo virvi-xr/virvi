@@ -2093,6 +2093,26 @@ function useRealApi() {
       apiFetch<{ reports: AdminArReport[] }>(`/api/admin/ar-reports?status=${status}`),
     setAdminArReportStatus: (id: string, status: 'open' | 'resolved') =>
       apiFetch<{ report: { id: string; status: string } }>(`/api/admin/ar-reports/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+    getAdminContinuity: () =>
+      apiFetch<import('./continuity').AdminContinuityStatus>('/api/admin/continuity'),
+    recordAdminContinuityCheckIn: (note?: string) =>
+      apiFetch<import('./continuity').AdminContinuityStatus>('/api/admin/continuity/check-in', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ note }),
+      }),
+    updateAdminContinuitySettings: (patch: { enabled?: boolean; reminderDays?: number; warningDays?: number }) =>
+      apiFetch<import('./continuity').AdminContinuityStatus>('/api/admin/continuity/settings', {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(patch),
+      }),
+    sendAdminContinuityTestReminder: () =>
+      apiFetch<{ sent: boolean; to: string | null }>('/api/admin/continuity/test-reminder', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
     getAdminAdReport: (id: string) => apiFetch<AdReport>(`/api/admin/ads/${id}/report`),
     /** Lists all 3D models and media linked in a scene's library/storage. */
     getSceneLibrary: (sceneId: string) =>

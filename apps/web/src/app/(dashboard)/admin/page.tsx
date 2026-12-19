@@ -18,6 +18,7 @@ import { adminPrivacyLabel, adminTermsLabel } from '@/lib/privacy'
 import { useI18n } from '@/lib/i18n/context'
 import CommunityStreamsReview from './CommunityStreamsReview'
 import PlatformsReview from './PlatformsReview'
+import ContinuitySwitch from './ContinuitySwitch'
 
 type Tab = 'users' | 'orgs'
 
@@ -213,6 +214,9 @@ export default function AdminPage() {
           </>
         ) : null}
       </div>
+
+      {/* Operator Continuity Check-in ("dead man's switch") */}
+      <ContinuitySwitch />
 
       {/* Space reports */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-3">

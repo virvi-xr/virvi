@@ -127,6 +127,7 @@ import resoniteRoutes from './routes/resonite.js'
 import interactivePackRoutes from './routes/interactive-packs.js'
 import passkeyAuthRoutes from './routes/passkey-auth.js'
 import adminBeatRoutes from './routes/admin-beats.js'
+import continuityRoutes from './routes/continuity.js'
 import { recordServerResponse } from './errors/record.js'
 import { errorUserHash } from './errors/user-hash.js'
 import { db } from './db/connection.js'
@@ -476,6 +477,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(interactivePackRoutes)
   await app.register(passkeyAuthRoutes)
   await app.register(adminBeatRoutes)
+  await app.register(continuityRoutes)
 
   // GET /api/instance (mode, version, branding) and the admin branding routes
   await app.register(brandingRoutes, { version: SERVER_VERSION })
