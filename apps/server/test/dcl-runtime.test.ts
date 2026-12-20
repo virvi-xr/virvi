@@ -12,7 +12,16 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(38)
+    expect(DCL_RUNTIME_VERSION).toBe(39)
+  })
+
+  it('ships the large World analytics and setup fix (v39, @virvixr/dcl 2.31.0)', async () => {
+    const src = Buffer.from((await runtimeFiles(39)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('"2.31.0"')
+    expect(src).toContain('maxSceneParcels')
+    expect(src).toContain('/api/setup/status')
+    expect(src).toContain('/api/analytics/consent')
+    expect(src).not.toContain('new XMLHttpRequest')
   })
 
   it('uses DCL-font-safe Needs sync status glyph without tofu box ⟳ and zero XHR calls (v38)', async () => {
