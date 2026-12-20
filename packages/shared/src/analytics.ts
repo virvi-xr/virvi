@@ -13,6 +13,7 @@ export const ANALYTICS_EVENT_TYPES = [
 export type AnalyticsEventType = (typeof ANALYTICS_EVENT_TYPES)[number]
 
 export const ANALYTICS_LIMITS = {
+  maxSceneParcels: 400,
   maxBatchEvents: 100,
   maxEventBytes: 2048,
   maxBodyBytes: 256 * 1024,
@@ -106,8 +107,8 @@ function checkScene(s: unknown): AnalyticsSceneRef | string {
     return 'scene.baseParcel must look like "x,y"'
   }
   if (s.parcels !== undefined) {
-    if (!Array.isArray(s.parcels) || s.parcels.length > 400 || !s.parcels.every((p) => typeof p === 'string' && PARCEL_RE.test(p))) {
-      return 'scene.parcels must be up to 400 "x,y" strings'
+    if (!Array.isArray(s.parcels) || s.parcels.length > ANALYTICS_LIMITS.maxSceneParcels || !s.parcels.every((p) => typeof p === 'string' && PARCEL_RE.test(p))) {
+      return `scene.parcels must be up to ${ANALYTICS_LIMITS.maxSceneParcels} "x,y" strings`
     }
   }
   if (s.entityId !== undefined && !str(s.entityId, 200)) return 'scene.entityId must be a string'

@@ -11,6 +11,11 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.31.0 — 2026-12-20
+
+- **Analytics in large Worlds:** Worlds with more than 400 parcels can now submit privacy choices, report visits after consent and complete setup. The SDK still checks the full parcel map when a visitor moves through the World.
+- **Library and Layout controls:** browse the library by page and select a copy from Layout to edit it in the scene.
+
 ## 2.30.0 — 2026-12-16
 
 - **Automatic playback for embedded GLB animations:** models with embedded animations now attach Decentraland's `Animator` component automatically (playing and looping every clip on placed and live-spawned copies), paired with automatic Decentraland compatibility sanitization for multi-target `CUBICSPLINE` morph animations on deploy.

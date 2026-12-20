@@ -20,7 +20,7 @@ import {
 } from '@dcl/sdk/ecs'
 import { Vector3, Color4 } from '@dcl/sdk/math'
 import { AnalyticsConsent, Collector, createTransport, resolveApiUrl } from '@virvixr/core'
-import { PARCEL_RE, type AnalyticsProbe, type AnalyticsSceneRef, type Vec3, DCL_HUD_VERSION } from '@virvixr/shared'
+import { ANALYTICS_LIMITS, PARCEL_RE, type AnalyticsProbe, type AnalyticsSceneRef, type Vec3, DCL_HUD_VERSION } from '@virvixr/shared'
 import { DclAdapter } from './DclAdapter'
 import { resolveTargetLabel } from './target-label'
 import { soundTransitions } from './sound-events'
@@ -171,6 +171,14 @@ export class DclAnalyticsProbe implements AnalyticsProbe {
   }
 }
 
+/** Worlds are keyed by name. Omit oversized optional parcel lists only on the wire.
+ * The local probe needs every parcel, including those beyond the API limit. */
+export function sceneRefForApi(location: AnalyticsSceneRef): AnalyticsSceneRef {
+  if (!location.isWorld || !Array.isArray(location.parcels) || location.parcels.length <= ANALYTICS_LIMITS.maxSceneParcels) return location
+  const { parcels, ...ref } = location
+  return ref
+}
+
 export async function getAnalyticsSceneRef(): Promise<AnalyticsSceneRef> {
   const { getSceneInformation, getRealm } = await import('~system/Runtime' as any)
   const [info, realm] = await Promise.all([getSceneInformation({}), getRealm({})])
@@ -220,7 +228,8 @@ export async function stopVirviAnalytics(): Promise<void> {
 async function start(opts: { env?: 'dev' | 'staging' | 'prod'; apiUrl?: string; adapter?: DclAdapter; sceneId?: string }): Promise<Collector | null> {
   try {
     const adapter = opts.adapter ?? new DclAdapter()
-    const [user, env, scene] = await Promise.all([adapter.getPlatformUser(), adapter.getEnvironment(), getAnalyticsSceneRef()])
+    const [user, env, location] = await Promise.all([adapter.getPlatformUser(), adapter.getEnvironment(), getAnalyticsSceneRef()])
+    const scene = sceneRefForApi(location)
     const random = Math.random
     const visitorId = user.walletAddress || user.id || `guest-${Math.floor(random() * 1e12).toString(36)}`
     const apiUrl = resolveApiUrl(opts)
@@ -238,7 +247,7 @@ async function start(opts: { env?: 'dev' | 'staging' | 'prod'; apiUrl?: string; 
     })
     const collector = new Collector({
       apiUrl,
-      probe: new DclAnalyticsProbe(scene),
+      probe: new DclAnalyticsProbe(location),
       transport,
       scene,
       visitor: { visitorId, isGuest: user.isGuest, displayName: user.displayName },
