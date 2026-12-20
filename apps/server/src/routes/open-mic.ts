@@ -65,16 +65,22 @@ function fail(reply: FastifyReply, err: unknown) {
 }
 
 /**
- * Allows full Virvi account sessions AND scene-bound in-world HUD passes (Decentraland & Hyperfy),
- * while still refusing API keys, guest/trial tokens, and studio/AR passes. `authenticate` already
- * enforces that a scene pass's `sceneId` matches the route's `sceneFrom`.
+ * Allows full Virvi account sessions, API keys (read-only on GET, full on writes), and scene-bound
+ * in-world HUD passes (Decentraland & Hyperfy), while still refusing guest/trial tokens and studio/AR passes.
+ * `authenticate` already enforces that a scene pass's `sceneId` matches the route's `sceneFrom`.
  */
 async function requireOpenMicCaller(request: FastifyRequest, reply: FastifyReply) {
   const u = request.user
-  if (!u || u.viaApiKey || u.readOnlyKey || u.guest || u.trial) {
+  if (!u || u.guest || u.trial) {
     return reply.status(403).send({
       error: 'account_session_required',
-      message: 'Open Mic requires a signed-in Virvi account or in-world HUD session.',
+      message: 'Open Mic requires a signed-in Virvi account, API key, or in-world HUD session.',
+    })
+  }
+  if (u.readOnlyKey && request.method !== 'GET' && request.method !== 'HEAD') {
+    return reply.status(403).send({
+      error: 'read_only_key',
+      message: 'A read-only API key cannot create or control Open Mic sessions.',
     })
   }
   const isAccount = u.kind === 'account' && !u.via
@@ -83,7 +89,7 @@ async function requireOpenMicCaller(request: FastifyRequest, reply: FastifyReply
   if (!isAccount && !isInWorldHudPass) {
     return reply.status(403).send({
       error: 'account_session_required',
-      message: 'Open Mic requires a signed-in Virvi account or in-world HUD session.',
+      message: 'Open Mic requires a signed-in Virvi account, API key, or in-world HUD session.',
     })
   }
 }

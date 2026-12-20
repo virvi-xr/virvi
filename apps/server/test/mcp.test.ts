@@ -300,7 +300,13 @@ describe('MCP resources and prompts (LIV-170)', () => {
   it('offers starter prompts that fill in their arguments', async () => {
     const key = (await app.inject({ method: 'POST', url: '/api/keys', headers: { authorization: `Bearer ${tokenFor(await createUser())}` }, payload: { name: 'a' } })).json().key
     const prompts = (await rpc(key, 'prompts/list')).result.prompts
-    expect(prompts.map((p: any) => p.name)).toEqual(['set_up_an_event', 'build_a_gallery', 'weekly_report'])
+    expect(prompts.map((p: any) => p.name)).toEqual([
+      'set_up_an_event',
+      'build_a_gallery',
+      'weekly_report',
+      'set_up_city_zoning',
+      'book_a_venue_show',
+    ])
     const got = (await rpc(key, 'prompts/get', { name: 'weekly_report', arguments: { scene: 'Club' } })).result
     expect(got.messages[0]).toMatchObject({ role: 'user', content: { type: 'text' } })
     expect(got.messages[0].content.text).toContain('"Club"')
@@ -315,7 +321,7 @@ describe('MCP resources and prompts (LIV-170)', () => {
     const offered = new Set(toolsFor(false).map((t) => t.name))
     const { TOOLS } = await import('../src/assistant/tools/index.js')
     for (const p of PROMPTS) {
-      const text = p.text({ event: 'x', scene: 'y', where: 'z' })
+      const text = p.text({ event: 'x', scene: 'y', where: 'z', plan: 'add two galleries', when: 'Friday 8pm UTC', venue: 'Main Stage' })
       for (const [, name] of text.matchAll(/\b([a-z]+(?:_[a-z]+)+)\b/g)) {
         if (name in TOOLS || /^(list|get|create|add|link|update|remove)_/.test(name)) expect(offered.has(name), `${p.name}: ${name}`).toBe(true)
       }

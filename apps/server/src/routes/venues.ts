@@ -37,10 +37,16 @@ export default async function venueRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
   app.addHook('preHandler', async (request, reply) => {
     const u = request.user
-    if (!u || u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind === 'scene') {
+    if (!u || u.kind !== 'account' || u.trial || u.guest || Boolean(u.via)) {
       return reply.status(403).send({
-        error: 'api_key_not_allowed',
-        message: 'Venue and booking management requires a signed-in dashboard session',
+        error: 'account_required',
+        message: 'Venue and booking management requires a signed-in Virvi account or API key',
+      })
+    }
+    if (u.readOnlyKey && request.method !== 'GET' && request.method !== 'HEAD') {
+      return reply.status(403).send({
+        error: 'read_only_key',
+        message: 'A read-only API key cannot create or modify venues, bookings, or crew grants',
       })
     }
   })

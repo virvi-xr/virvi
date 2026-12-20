@@ -37,23 +37,26 @@ The tools are the same ones the dashboard's [Assistant](/docs/dashboard/assistan
 
 | Area | Read | Change (full-access keys) |
 |------|------|---------------------------|
-| Scenes | `list_scenes`, `get_scene`, `get_scene_publishing`, `get_scene_performance`, `get_scene_activity`, `get_scene_errors` | `create_scene`, `update_scene` |
-| Presets and schedules | `get_preset_schedules` | `create_preset`, `rename_preset`, `activate_preset`, `create_preset_schedule`, `update_preset_schedule` |
-| Items and placements | `list_scene_library`, `list_scene_streams` | `create_element`, `update_element`, `set_element_live`, `add_instance`, `update_instance`, `remove_instance`, `add_to_library`, `rename_library_item` |
+| Scenes | `list_scenes`, `get_scene`, `get_scene_publishing`, `get_scene_performance`, `get_scene_activity`, `get_scene_errors` | `create_scene`, `update_scene`, `shift_scene_layout` |
+| Presets and schedules | `get_preset_schedules` | `create_preset`, `rename_preset`, `activate_preset`, `delete_preset`, `create_preset_schedule`, `update_preset_schedule` |
+| Items and placements | `list_scene_library`, `list_scene_streams` | `create_element`, `update_element`, `duplicate_element`, `delete_element`, `set_element_live`, `add_instance`, `update_instance`, `duplicate_instance`, `remove_instance`, `add_to_library`, `batch_link_scene_models`, `rename_library_item` |
+| Venues and bookings | `list_public_venues`, `get_venue_availability`, `get_scene_venue`, `list_my_venue_bookings`, `list_booking_grants` | `create_venue`, `update_venue`, `book_venue`, `cancel_venue_booking`, `add_booking_grant`, `update_booking_grant`, `revoke_booking_grant` |
+| Virvi City buildings and zoning | `list_city_buildings`, `list_scene_city_buildings`, `list_my_city_leases` | `create_city_building`, `update_city_building`, `delete_city_building`, `lease_city_building`, `renew_city_lease`, `release_city_lease`, `restore_city_archive` |
+| Open Mic stages | `list_scene_open_mic`, `get_open_mic_console` | `create_open_mic_series`, `update_open_mic_session_status`, `control_open_mic_timer`, `delete_open_mic_series` |
 | Scene rules (widgets, timed and click) | `list_rules` | `create_rule`, `update_rule` |
 | Scene code (being tried out by Virvi first) | `read_scene_code` | `write_scene_code` |
 | Events and shows | `list_events`, `get_event`, `list_showings`, `list_shows`, `get_show` | `create_event`, `update_event`, `link_event_scene`, `create_showing`, `start_show`, `attach_to_show`, `close_show` |
-| Media and Design Studio | `list_media`, `list_designs`, `get_design`, `get_studio_usage`, `get_finalize_quote` | `create_design` |
+| Media, folders and Design Studio | `list_media`, `list_library_folders`, `list_designs`, `get_design`, `get_studio_usage`, `get_finalize_quote` | `create_library_folder`, `update_library_folder`, `delete_library_folder`, `move_library_items`, `create_design` |
 | Rewards | `list_scene_raffles`, `get_beat` | `create_beat_draft`, `create_giveaway` |
 | Ad campaigns | `get_ad_inventory`, `list_ad_campaigns` | `create_ad_campaign_checkout`, `pause_ad_campaign`, `resume_ad_campaign` |
 | Analytics and account | `list_analytics_locations`, `get_analytics_summary`, `get_plan`, `list_orgs`, `list_scene_collaborators`, `get_deploy_status`, `explain_deploy_failure`, `search_help` | |
 
-What costs money or shows something publicly isn't offered through MCP: sending Studio prompts, finalizing, paying for a BEAT, creating or changing raffles, redeploying, and inviting collaborators. Do those in the dashboard, where you confirm them. `create_ad_campaign_checkout` only creates an unpaid draft and returns a Stripe Checkout URL for you to review and pay in your browser (it never charges automatically). `remove_instance` can't be undone, so the agent is told to check with you first. Other people's emails and wallets are hidden in results, as they are for the Assistant.
+What costs money or shows something publicly isn't offered through MCP: sending Studio prompts, finalizing, paying for a BEAT, creating or changing raffles, redeploying, and inviting collaborators. Do those in the dashboard, where you confirm them. Paid checkout tools (`create_ad_campaign_checkout`, paid `lease_city_building` and `renew_city_lease`) only create an unpaid checkout link and return a Stripe Checkout URL for you to review and pay in your browser (they never charge automatically). Destructive tools (`remove_instance`, `delete_element`, `delete_preset`, `delete_city_building`, `cancel_venue_booking`, `revoke_booking_grant`, `release_city_lease`, `delete_library_folder`, `delete_open_mic_series`) are marked destructive so the agent checks with you first. Other people's emails and wallets are hidden in results, as they are for the Assistant.
 
 The server also offers:
 
 - **Resources:** each of your scenes as `virvi://scene/<id>`, its current presets, elements and placements, which an agent can attach as context, and `virvi://guide`, a short note on how Virvi's scenes work.
-- **Prompts:** starter workflows your agent may show in its prompt menu: **Set up an event** (create it, link a scene and schedule a preset), **Build a gallery from my media** and **Weekly report for a scene**.
+- **Prompts:** starter workflows your agent may show in its prompt menu: **Set up an event**, **Build a gallery from my media**, **Weekly report for a scene**, **Set up city buildings and zoning areas**, and **Book a venue and set up a show**.
 
 More tools (uploads, the Design Studio's prompts) come later.
 

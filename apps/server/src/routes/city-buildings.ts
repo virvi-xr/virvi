@@ -49,15 +49,34 @@ function handleCityError(reply: FastifyReply, err: unknown) {
 }
 
 export default async function cityBuildingRoutes(app: FastifyInstance) {
-  const requireInteractiveAccount = async (
-    request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string; viaApiKey?: boolean; readOnlyKey?: boolean } },
+  const requireAccount = async (
+    request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string } },
     reply: FastifyReply,
   ) => {
     const u = request.user
-    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
+    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via) {
       return reply.status(403).send({
         error: 'account_required',
-        message: 'Sign in with a Virvi account to claim or manage Virvi City buildings.',
+        message: 'Sign in with a Virvi account or API key to view Virvi City leases.',
+      })
+    }
+  }
+
+  const requireWritableAccount = async (
+    request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string; readOnlyKey?: boolean } },
+    reply: FastifyReply,
+  ) => {
+    const u = request.user
+    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via) {
+      return reply.status(403).send({
+        error: 'account_required',
+        message: 'Sign in with a Virvi account or full API key to claim or manage Virvi City buildings.',
+      })
+    }
+    if (u.readOnlyKey) {
+      return reply.status(403).send({
+        error: 'read_only_key',
+        message: 'A read-only API key cannot create, modify, or lease Virvi City buildings.',
       })
     }
   }
@@ -108,7 +127,7 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
   // Owner / co-host: create a zoned building in a scene
   app.post<{ Params: { sceneId: string }; Body: CreateCityBuildingInput }>(
     '/api/scenes/:sceneId/city-buildings',
-    { preHandler: [authenticate, requireInteractiveAccount] },
+    { preHandler: [authenticate, requireWritableAccount] },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store')
       const { sceneId } = request.params
@@ -147,7 +166,7 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
   // Owner / co-host: delete an unleased building
   app.delete<{ Params: { id: string } }>(
     '/api/city/buildings/:id',
-    { preHandler: [authenticate, requireInteractiveAccount] },
+    { preHandler: [authenticate, requireWritableAccount] },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store')
       const { id } = request.params
@@ -168,7 +187,7 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
   app.get(
     '/api/city/my-leases',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireAccount],
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
@@ -181,7 +200,7 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>(
     '/api/city/buildings/:id/lease',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireWritableAccount],
       config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
@@ -199,7 +218,7 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>(
     '/api/city/leases/:id/renew',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireWritableAccount],
       config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
@@ -216,7 +235,7 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>(
     '/api/city/leases/:id/release',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireWritableAccount],
       config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
@@ -248,7 +267,7 @@ export default async function cityBuildingRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string; archiveId: string } }>(
     '/api/city/leases/:id/restore-archive/:archiveId',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireWritableAccount],
       config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
     },
     async (request, reply) => {

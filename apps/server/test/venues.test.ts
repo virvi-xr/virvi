@@ -497,9 +497,14 @@ describe('/api/venues', () => {
     expect(listRes.statusCode).toBe(200)
     expect(listRes.headers['cache-control']).toBe('private, no-store')
 
-    const apiHeaders = { authorization: `Bearer ${tokenFor(s.admin, { viaApiKey: true })}` }
-    expect((await app.inject({ method: 'GET', url: '/api/venues', headers: apiHeaders })).statusCode).toBe(403)
-    expect((await app.inject({ method: 'GET', url: '/api/venues/bookings/mine', headers: apiHeaders })).statusCode).toBe(403)
-    expect((await app.inject({ method: 'POST', url: `/api/venues/${s.venue.id}/book`, headers: apiHeaders, payload: {} })).statusCode).toBe(403)
+    const roHeaders = { authorization: `Bearer ${tokenFor(s.admin, { viaApiKey: true, readOnlyKey: true })}` }
+    expect((await app.inject({ method: 'GET', url: '/api/venues', headers: roHeaders })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'GET', url: '/api/venues/bookings/mine', headers: roHeaders })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'POST', url: `/api/venues/${s.venue.id}/book`, headers: roHeaders, payload: {} })).statusCode).toBe(403)
+
+    const scenePassHeaders = { authorization: `Bearer ${tokenFor(s.admin, { kind: 'scene', sceneId: s.scene.id })}` }
+    expect((await app.inject({ method: 'GET', url: '/api/venues', headers: scenePassHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: '/api/venues/bookings/mine', headers: scenePassHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/venues/${s.venue.id}/book`, headers: scenePassHeaders, payload: {} })).statusCode).toBe(403)
   })
 })
