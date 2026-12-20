@@ -4,6 +4,7 @@
  * that's behind is missing.
  */
 export const DCL_CHANGELOG: readonly { version: string; highlights: readonly string[] }[] = [
+  { version: '2.31.0', highlights: ['Analytics in large Worlds', 'Library and Layout controls'] },
   { version: '2.30.0', highlights: ['Automatic playback for embedded GLB animations'] },
   { version: '2.29.0', highlights: ['Vertical height bounds for city zones'] },
   { version: '2.28.0', highlights: ['In-world city zones overlay and reconfiguration'] },

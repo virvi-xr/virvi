@@ -24,7 +24,7 @@ import type { SetupStatus, SceneLibraryItem } from '@virvixr/client'
 import type { VirviConnectionState } from '@virvixr/core'
 import { engine, Transform } from '@dcl/sdk/ecs'
 import { DclAdapter } from './DclAdapter'
-import { startVirviAnalytics, getAnalyticsSceneRef } from './analytics.js'
+import { startVirviAnalytics, getAnalyticsSceneRef, sceneRefForApi } from './analytics.js'
 import { DclHUDRenderer, setSceneActionHandler } from './DclHUDRenderer.js'
 import { widgetRows, withWidgetValue } from './widgets.js'
 import { DclEditMode } from './transform/edit-mode.js'
@@ -1478,7 +1478,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
   // createVirvi never blocks the creator's scene code: it resolves right after the first status probe,
   // and connecting, setup and directory retries all continue in the background.
   try {
-    const sceneRef = await getAnalyticsSceneRef()
+    const sceneRef = sceneRefForApi(await getAnalyticsSceneRef())
     const user = await adapter.getPlatformUser()
     const probe = new VirviHttpClient(resolveApiUrl(config ?? {}))
 
