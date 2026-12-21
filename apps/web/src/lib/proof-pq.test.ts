@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { bytesToBase64Url } from '@virvixr/proof-verify'
 import {
   extractPrfOutputFromAssertion,
+  findWrappingCredentialInOptions,
   stripPrfFromAssertion,
   withPrfEvalExtension,
   withPrfRegistrationExtension,
@@ -21,6 +22,28 @@ describe('WebAuthn PRF helpers for ML-DSA pairing', () => {
     expect(ArrayBuffer.isView(first)).toBe(true)
     expect(first).toBeInstanceOf(Uint8Array)
     expect(Array.from(first as Uint8Array)).toEqual(Array.from(rawSalt))
+  })
+
+  it('pins allowCredentials to wrappingCredentialId when multiple passkeys exist on an identity', () => {
+    const saltB64Url = bytesToBase64Url(new Uint8Array(32).fill(7))
+    const options = {
+      challenge: 'abc',
+      rpId: 'virvi.io',
+      allowCredentials: [
+        { id: 'cred-other', type: 'public-key' as const },
+        { id: 'cred-wrapper', type: 'public-key' as const },
+      ],
+    }
+
+    expect(findWrappingCredentialInOptions(options, 'cred-wrapper')).toBe('present')
+    expect(findWrappingCredentialInOptions(options, 'cred-revoked')).toBe('missing')
+    expect(findWrappingCredentialInOptions(options, undefined)).toBe('unpinned')
+
+    const pinned = withPrfEvalExtension(options, saltB64Url, 'cred-wrapper')
+    expect(pinned.allowCredentials).toEqual([{ id: 'cred-wrapper', type: 'public-key' }])
+
+    const unpinned = withPrfEvalExtension(options, saltB64Url)
+    expect(unpinned.allowCredentials).toHaveLength(2)
   })
 
   it('adds extensions.prf = {} on passkey registration without dropping existing extensions', () => {

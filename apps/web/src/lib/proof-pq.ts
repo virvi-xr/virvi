@@ -146,7 +146,11 @@ export async function unwrapSeedWithPrf(vault: PqEncryptedSeedVault, prfOutput: 
   const ct = base64UrlToBytes(vault.ciphertext)
   const aesKey = await deriveAesKeyFromPrfOutput(prfOutput, salt)
   try {
-    const plain = await subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ct)
+    const plain = await subtle.decrypt(
+      { name: 'AES-GCM', iv: toArrayBufferView(iv) },
+      aesKey,
+      toArrayBufferView(ct),
+    )
     const seed = new Uint8Array(plain)
     if (seed.byteLength !== 32) {
       zeroizeBytes(seed)
@@ -167,7 +171,11 @@ export async function unwrapSeedWithPassphrase(vault: PqEncryptedSeedVault, pass
   const iterations = vault.iterations ?? DEFAULT_PBKDF2_ITERATIONS
   const aesKey = await deriveAesKeyFromPassphrase(passphrase, salt, iterations)
   try {
-    const plain = await subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ct)
+    const plain = await subtle.decrypt(
+      { name: 'AES-GCM', iv: toArrayBufferView(iv) },
+      aesKey,
+      toArrayBufferView(ct),
+    )
     const seed = new Uint8Array(plain)
     if (seed.byteLength !== 32) {
       zeroizeBytes(seed)
@@ -180,7 +188,25 @@ export async function unwrapSeedWithPassphrase(vault: PqEncryptedSeedVault, pass
 }
 
 /**
+ * Checks whether a PRF vault's `wrappingCredentialId` is present in the server's `allowCredentials` list.
+ * - `'unpinned'`: no `wrappingCredentialId` saved on the vault, or server sent an empty/absent `allowCredentials` list.
+ * - `'present'`: the wrapping passkey is active and present in `allowCredentials` (and can be pinned).
+ * - `'missing'`: `allowCredentials` is non-empty but does NOT include `wrappingCredentialId` (e.g. passkey was revoked).
+ */
+export function findWrappingCredentialInOptions(
+  options: PublicKeyCredentialRequestOptionsJSON,
+  wrappingCredentialId?: string,
+): 'unpinned' | 'present' | 'missing' {
+  if (!wrappingCredentialId || !options.allowCredentials?.length) return 'unpinned'
+  return options.allowCredentials.some((c) => c.id === wrappingCredentialId) ? 'present' : 'missing'
+}
+
+/**
  * Attaches the WebAuthn PRF `eval.first` salt extension to a WebAuthn authentication request.
+ *
+ * When `wrappingCredentialId` is supplied and present in `options.allowCredentials`, narrows
+ * `allowCredentials` to that single passkey so browsers/OS pickers with multiple passkeys always
+ * evaluate PRF against the exact passkey that wrapped the post-quantum seed.
  *
  * `@simplewebauthn/browser` spreads `optionsJSON` directly into `navigator.credentials.get({ publicKey })` without
  * decoding `extensions.prf.eval.first`, while the WebAuthn WebIDL requires `BufferSource` (`ArrayBuffer` or
@@ -189,11 +215,19 @@ export async function unwrapSeedWithPassphrase(vault: PqEncryptedSeedVault, pass
 export function withPrfEvalExtension(
   options: PublicKeyCredentialRequestOptionsJSON,
   saltBase64Url: string,
+  wrappingCredentialId?: string,
 ): PublicKeyCredentialRequestOptionsJSON {
   const existingExt = (options.extensions ?? {}) as Record<string, unknown>
   const first = toArrayBufferView(base64UrlToBytes(saltBase64Url))
+  const pinnedAllowCredentials =
+    wrappingCredentialId && options.allowCredentials?.length
+      ? options.allowCredentials.filter((c) => c.id === wrappingCredentialId)
+      : null
   return {
     ...options,
+    ...(pinnedAllowCredentials && pinnedAllowCredentials.length > 0
+      ? { allowCredentials: pinnedAllowCredentials }
+      : {}),
     extensions: {
       ...existingExt,
       prf: {

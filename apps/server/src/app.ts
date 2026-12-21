@@ -710,6 +710,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       if (h === 'index.txt') return reply.sendFile('proof/index.txt')
       if (h === 'manage') return reply.sendFile('proof/manage/index.html')
       if (h === 'verify') return reply.sendFile('proof/verify/index.html')
+      if (h === 'welcome-drop') return reply.sendFile('proof/welcome-drop/index.html')
       if (h.length > 64) return reply.sendFile('proof/_/index.html')
       const file = resolve(dashboardPath, 'proof/_/index.html')
       const card = existsSync(file) ? await loadProofOgCardInput(h).catch(() => null) : null

@@ -22,6 +22,7 @@ import { safeApiPath } from './safe-url'
 import {
   PROOF_V2_RECOVERY_DOMAIN,
   extractPrfOutputFromAssertion,
+  findWrappingCredentialInOptions,
   generatePrfSalt,
   loadLocalPqVault,
   saveLocalPqVault,
@@ -661,13 +662,27 @@ async function completeV2SigningClientSide(params: {
     if (!params.started.options) {
       throw new Error('Server did not return WebAuthn authentication options for hybrid signing')
     }
-    // 1-tap hybrid UX: if the PQ vault is PRF-wrapped, request PRF evaluation on the exact same WebAuthn prompt!
+    // 1-tap hybrid UX: if the PQ vault is PRF-wrapped, pin allowCredentials to the exact wrapping passkey
+    // so multi-passkey identities never accidentally evaluate PRF against a different passkey.
+    if (
+      vault.kdf === 'webauthn-prf-hkdf-sha384' &&
+      findWrappingCredentialInOptions(params.started.options, vault.wrappingCredentialId) === 'missing'
+    ) {
+      throw new Error(
+        'The passkey that originally protected this post-quantum key is no longer active on this identity. Revoke this post-quantum key and enroll a new one (or use Passphrase protection so any passkey can sign).',
+      )
+    }
     const requestOptions =
       vault.kdf === 'webauthn-prf-hkdf-sha384'
-        ? withPrfEvalExtension(params.started.options, vault.salt)
+        ? withPrfEvalExtension(params.started.options, vault.salt, vault.wrappingCredentialId)
         : params.started.options
     assertion = await startAuthentication({ optionsJSON: requestOptions })
     if (vault.kdf === 'webauthn-prf-hkdf-sha384') {
+      if (vault.wrappingCredentialId && assertion.id !== vault.wrappingCredentialId) {
+        throw new Error(
+          'A different passkey was used than the one that wrapped this post-quantum key. Use the original passkey, or enroll a new post-quantum key (use Passphrase protection to sign across multiple passkeys/devices).',
+        )
+      }
       prfOutput = extractPrfOutputFromAssertion(assertion)
       assertion = stripPrfFromAssertion(assertion)
     }
