@@ -1,4 +1,5 @@
 'use client'
+import { bookingPresetHref } from '@/lib/booking-preset'
 import { venueErrorText } from '@/lib/venue-errors'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -67,7 +68,7 @@ export function RentableVenuesShowcase({
   const [formError, setFormError] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState<{
     venueName: string
-    sceneId: string
+    bookingId: string | null
     bookingTitle: string
     startsAt: string
     endsAt: string
@@ -162,7 +163,7 @@ export function RentableVenuesShowcase({
       })
       setConfirmed({
         venueName: activeVenue.name,
-        sceneId: activeVenue.sceneId,
+        bookingId: res.hostGrant?.scopes?.includes('screens') === false ? null : res.booking.id,
         bookingTitle: res.booking.title,
         startsAt: res.booking.startsAt,
         endsAt: res.booking.endsAt,
@@ -325,6 +326,11 @@ export function RentableVenuesShowcase({
             {t('cities.bookedSummary', { range: formatSlotRange(confirmed.startsAt, confirmed.endsAt, zone) })}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
+            {confirmed.bookingId && (
+              <Link href={bookingPresetHref(confirmed.bookingId)} className="inline-flex items-center gap-1 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover">
+                {t('bookingPreset.edit')} <ArrowUpRightIcon size={12} />
+              </Link>
+            )}
             {confirmed.eventId && (
               <>
                 <Link href={eventOverviewHref(confirmed.eventId)} className="inline-flex items-center gap-1 rounded-md bg-emerald-600/30 px-3 py-1.5 text-xs font-medium text-white ring-1 ring-emerald-400/40 hover:bg-emerald-600/45">
@@ -335,9 +341,6 @@ export function RentableVenuesShowcase({
                 </Link>
               </>
             )}
-            <Link href={`/scenes?id=${encodeURIComponent(confirmed.sceneId)}`} className="inline-flex items-center gap-1 rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-100 hover:bg-gray-800">
-              {t('cities.configureSpace')} <ArrowUpRightIcon size={12} />
-            </Link>
           </div>
         </div>
       )}

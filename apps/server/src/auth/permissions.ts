@@ -87,6 +87,43 @@ export function bookingWindowAt(b: { startsAt: Date; endsAt: Date }, rules: Venu
   return null
 }
 
+/** Use the same verified identity, booking status and grant lifetime for scene and booking-specific access. */
+export function activeGrantWhere(actor: Actor, at: Date) {
+  if (!actor.userId || !actor.verified || actor.trial) return sql`false`
+  const subject = actor.wallet
+    ? or(eq(accessGrants.userId, actor.userId), eq(accessGrants.walletAddress, actor.wallet))
+    : eq(accessGrants.userId, actor.userId)
+  return and(
+    isNull(accessGrants.revokedAt),
+    lte(accessGrants.validFrom, at),
+    gt(accessGrants.validUntil, at),
+    inArray(bookings.status, ['confirmed', 'live']),
+    subject,
+  )
+}
+
+export function accessFromGrant(row: {
+  grant: typeof accessGrants.$inferSelect
+  booking: typeof bookings.$inferSelect
+  venue: typeof venues.$inferSelect
+}, at: Date): SceneAccess {
+  const window = bookingWindowAt(row.booking, row.venue.rules, at)
+  if (!window) return NONE
+  return {
+    level: 'grant',
+    scopes: new Set(row.grant.scopes),
+    booking: {
+      bookingId: row.booking.id,
+      grantId: row.grant.id,
+      role: row.grant.role,
+      bookingPresetId: row.booking.bookingPresetId,
+      window,
+      validUntil: row.grant.validUntil,
+      rentableElementIds: new Set(row.venue.rentableElementIds),
+    },
+  }
+}
+
 /**
  * What `actor` may do in the scene. A deleted scene (LIV-83) gives no access to anyone, admins included: only the
  * delete routes' own check (scenes/deleted.ts mayManageDeletion) reaches it, to restore or purge it.
@@ -120,46 +157,19 @@ export async function getSceneAccess(actor: Actor, sceneId: string, at = new Dat
   // A tenant (LIV-32): stronger than a booking grant or viewing; a malformed stored area limits them to nothing
   if (tenant) return { level: 'tenant', scopes: new Set(), booking: null, areas }
 
-  const subject = actor.wallet
-    ? or(eq(accessGrants.userId, actor.userId), eq(accessGrants.walletAddress, actor.wallet))
-    : eq(accessGrants.userId, actor.userId)
-
   // Prefer a booking that is live, then the soonest one.
   const [row] = await db
     .select({ grant: accessGrants, booking: bookings, venue: venues })
     .from(accessGrants)
     .innerJoin(bookings, eq(accessGrants.bookingId, bookings.id))
     .innerJoin(venues, eq(bookings.venueId, venues.id))
-    .where(
-      and(
-        eq(accessGrants.sceneId, sceneId),
-        isNull(accessGrants.revokedAt),
-        lte(accessGrants.validFrom, at),
-        gt(accessGrants.validUntil, at),
-        inArray(bookings.status, ['confirmed', 'live']),
-        subject,
-      ),
-    )
+    .where(and(eq(accessGrants.sceneId, sceneId), activeGrantWhere(actor, at)))
     .orderBy(desc(sql`(${bookings.status} = 'live')`), asc(bookings.startsAt))
     .limit(1)
 
   if (row) {
-    const window = bookingWindowAt(row.booking, row.venue.rules, at)
-    if (window) {
-      return {
-        level: 'grant',
-        scopes: new Set(row.grant.scopes),
-        booking: {
-          bookingId: row.booking.id,
-          grantId: row.grant.id,
-          role: row.grant.role,
-          bookingPresetId: row.booking.bookingPresetId,
-          window,
-          validUntil: row.grant.validUntil,
-          rentableElementIds: new Set(row.venue.rentableElementIds),
-        },
-      }
-    }
+    const access = accessFromGrant(row, at)
+    if (access.booking) return access
   }
 
   if (collab || role === 'viewer') return { level: 'viewer', scopes: new Set<SceneScope>(['analytics.view']), booking: null }
@@ -168,24 +178,11 @@ export async function getSceneAccess(actor: Actor, sceneId: string, at = new Dat
 
 /** The actor's active grant for one specific booking, or null. */
 export async function getBookingGrant(actor: Actor, bookingId: string, at = new Date()) {
-  if (!actor.userId || !actor.verified) return null
-  const subject = actor.wallet
-    ? or(eq(accessGrants.userId, actor.userId), eq(accessGrants.walletAddress, actor.wallet))
-    : eq(accessGrants.userId, actor.userId)
   const [row] = await db
     .select({ grant: accessGrants })
     .from(accessGrants)
     .innerJoin(bookings, eq(accessGrants.bookingId, bookings.id))
-    .where(
-      and(
-        eq(accessGrants.bookingId, bookingId),
-        isNull(accessGrants.revokedAt),
-        lte(accessGrants.validFrom, at),
-        gt(accessGrants.validUntil, at),
-        inArray(bookings.status, ['confirmed', 'live']),
-        subject,
-      ),
-    )
+    .where(and(eq(accessGrants.bookingId, bookingId), activeGrantWhere(actor, at)))
     .limit(1)
   return row?.grant ?? null
 }

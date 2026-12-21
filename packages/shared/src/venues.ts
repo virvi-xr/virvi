@@ -1,3 +1,5 @@
+import { isDclStream } from './dcl-stream.js'
+
 export const VENUE_SCOPES = [
   'screens',
   'playlist',
@@ -68,4 +70,20 @@ export function isVenueScope(s: unknown): s is VenueScope {
 
 export function isVenueRole(s: unknown): s is VenueRole {
   return typeof s === 'string' && (VENUE_ROLES as readonly string[]).includes(s)
+}
+
+// The shared package has no DOM or Node types. Both the dashboard and the API have WHATWG URL.
+declare const URL: new (source: string) => { username: string; password: string }
+
+/** Booking media is a public HTTPS URL, or Decentraland's built-in feed for a video screen. */
+export function validBookingSource(type: 'video' | 'image', source: string): boolean {
+  if (source.length > 4096) return false
+  if (type === 'video' && isDclStream(source)) return true
+  if (!/^https:\/\/[^/]/i.test(source) || /[\s\x00-\x1f\x7f\\]/.test(source)) return false
+  try {
+    const url = new URL(source)
+    return !url.username && !url.password
+  } catch {
+    return false
+  }
 }

@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { sql } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { bookings, scenes, scenePresets } from '../src/db/schema.js'
-import { createVenue, createBooking, addGrant } from '../src/venues/service.js'
+import { accessGrants, bookings, scenes, scenePresets } from '../src/db/schema.js'
+import { createVenue, createBooking, cancelBooking, addGrant } from '../src/venues/service.js'
 import { runLifecycleSweep } from '../src/venues/lifecycle.js'
 import { initBus } from '../src/realtime/bus.js'
 import { resetDb } from './helpers/db.js'
@@ -75,6 +75,52 @@ describe('runLifecycleSweep', () => {
     expect(published).toEqual(
       expect.arrayContaining([{ type: 'booking_ended', sceneId: s.scene.id, bookingId: s.booking.id, reason: 'expired' }]),
     )
+  })
+
+  it('canceling the active booking restores the default and revokes access', async () => {
+    const s = await seed()
+    await runLifecycleSweep(new Date(s.booking.startsAt.getTime() - 60 * M))
+    published.length = 0
+    await cancelBooking(s.booking.id)
+    expect(await statusOf(s.booking.id)).toBe('canceled')
+    expect(await activePreset(s.scene.id)).toBe(s.preset.id)
+    const grant = await db.query.accessGrants.findFirst({ where: eq(accessGrants.bookingId, s.booking.id) })
+    expect(grant?.revokedAt).toBeInstanceOf(Date)
+    expect(published.filter((e) => e.type)).toEqual([
+      { type: 'preset_changed', sceneId: s.scene.id, presetId: s.preset.id },
+      { type: 'booking_ended', sceneId: s.scene.id, bookingId: s.booking.id, reason: 'canceled' },
+    ])
+  })
+
+  it('canceling after an owner switch leaves the selected preset in place', async () => {
+    const s = await seed()
+    await runLifecycleSweep(new Date(s.booking.startsAt.getTime() - 60 * M))
+    const [other] = await db.insert(scenePresets).values({ sceneId: s.scene.id, name: 'Intermission' }).returning()
+    await db.update(scenes).set({ activePresetId: other.id }).where(eq(scenes.id, s.scene.id))
+    published.length = 0
+    await cancelBooking(s.booking.id)
+    expect(await activePreset(s.scene.id)).toBe(other.id)
+    expect(published).toEqual([{ type: 'booking_ended', sceneId: s.scene.id, bookingId: s.booking.id, reason: 'canceled' }])
+  })
+
+  it('a failed commit rolls back cancellation and grant revocation without publishing', async () => {
+    const s = await seed()
+    await runLifecycleSweep(new Date(s.booking.startsAt.getTime() - 60 * M))
+    published.length = 0
+    await db.execute(sql`CREATE FUNCTION virvi_fail_cancel() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$ LANGUAGE plpgsql`)
+    await db.execute(sql`CREATE CONSTRAINT TRIGGER virvi_fail_cancel AFTER UPDATE ON scenes
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION virvi_fail_cancel()`)
+    try {
+      await expect(cancelBooking(s.booking.id)).rejects.toThrow()
+      expect(await statusOf(s.booking.id)).toBe('live')
+      expect(await activePreset(s.scene.id)).toBe(s.booking.bookingPresetId)
+      const grant = await db.query.accessGrants.findFirst({ where: eq(accessGrants.bookingId, s.booking.id) })
+      expect(grant?.revokedAt).toBeNull()
+      expect(published).toEqual([])
+    } finally {
+      await db.execute(sql`DROP TRIGGER virvi_fail_cancel ON scenes`)
+      await db.execute(sql`DROP FUNCTION virvi_fail_cancel()`)
+    }
   })
 
   it('a booking that was never swept live still ends cleanly', async () => {

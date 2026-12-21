@@ -62,3 +62,21 @@ describe('a booking just made shows as reserved', () => {
     expect(showcase).toContain('await loadVenues(true)')
   })
 })
+
+describe('host access to a booking preset', () => {
+  it('links both confirmations directly to the booking even without a linked event', () => {
+    for (const file of ['VenueBookingPage', 'RentableVenuesShowcase']) {
+      const page = source(`../../components/cities/${file}.tsx`)
+      expect(page).toContain('res.booking.id')
+      expect(page).toContain('bookingPresetHref(confirmed.bookingId)')
+      expect(page.indexOf('bookingPresetHref(confirmed.bookingId)')).toBeLessThan(page.indexOf('{confirmed.eventId &&'))
+    }
+  })
+  it('routes each screen grant to its own editor from My bookings', () => {
+    const page = source('../(dashboard)/virvi-cities/page.tsx')
+    expect(page).toContain("b.scopes.includes('screens')")
+    expect(page).toContain('bookingPresetHref(b.id)')
+    expect(page).toContain("useSearchParams().get('booking')")
+    expect(page).toContain('<BookingPresetEditor ')
+  })
+})

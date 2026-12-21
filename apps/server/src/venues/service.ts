@@ -515,23 +515,31 @@ export async function getBookingWithVenue(bookingId: string) {
 }
 
 export async function cancelBooking(bookingId: string) {
-  const booking = await getBookingWithVenue(bookingId)
-  const [updated] = await db
-    .update(bookings)
-    .set({ status: 'canceled', updatedAt: new Date() })
-    .where(and(eq(bookings.id, bookingId), inArray(bookings.status, ['pending', 'confirmed', 'live'])))
-    .returning()
-  if (!updated) throw new VenueError(409, `Booking is already ${booking.status}`)
-  await db
-    .update(accessGrants)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(accessGrants.bookingId, bookingId), isNull(accessGrants.revokedAt)))
-  const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, booking.venue.sceneId) })
-  if (scene && booking.bookingPresetId && scene.activePresetId === booking.bookingPresetId) {
-    await db.update(scenes).set({ activePresetId: booking.venue.defaultPresetId, updatedAt: new Date() }).where(eq(scenes.id, scene.id))
-    await publishVenueEvent({ type: 'preset_changed', sceneId: scene.id, presetId: booking.venue.defaultPresetId })
-  }
-  await publishVenueEvent({ type: 'booking_ended', sceneId: booking.venue.sceneId, bookingId, reason: 'canceled' })
+  const { venue, status } = await getBookingWithVenue(bookingId)
+  const now = new Date()
+  const { updated, reverted } = await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(bookings)
+      .set({ status: 'canceled', updatedAt: now })
+      .where(and(eq(bookings.id, bookingId), inArray(bookings.status, ['pending', 'confirmed', 'live'])))
+      .returning()
+    if (!updated) throw new VenueError(409, `Booking is already ${status}`)
+    await tx
+      .update(accessGrants)
+      .set({ revokedAt: now })
+      .where(and(eq(accessGrants.bookingId, bookingId), isNull(accessGrants.revokedAt)))
+
+    // As on expiry, only restore the default if this booking still controls the scene.
+    if (!updated.bookingPresetId) return { updated, reverted: false }
+    const restored = await tx
+      .update(scenes)
+      .set({ activePresetId: venue.defaultPresetId, updatedAt: now })
+      .where(and(eq(scenes.id, venue.sceneId), eq(scenes.activePresetId, updated.bookingPresetId)))
+      .returning({ id: scenes.id })
+    return { updated, reverted: restored.length > 0 }
+  })
+  if (reverted) await publishVenueEvent({ type: 'preset_changed', sceneId: venue.sceneId, presetId: venue.defaultPresetId })
+  await publishVenueEvent({ type: 'booking_ended', sceneId: venue.sceneId, bookingId, reason: 'canceled' })
   return updated
 }
 

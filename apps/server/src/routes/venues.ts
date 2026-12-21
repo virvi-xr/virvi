@@ -9,6 +9,8 @@ import { isSceneDeleted, liveSceneIds } from '../scenes/live.js'
 import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getBookingGrant, getSceneAccess, isFullAccess, isHostAccess } from '../auth/permissions.js'
+import { getBookingPreset, updateBookingMedia } from '../venues/booking-preset.js'
+import { elementChanged } from './scenes.js'
 import { isUuid } from '../auth/scene-from.js'
 import {
   type CreateVenueInput,
@@ -227,6 +229,31 @@ export default async function venueRoutes(app: FastifyInstance) {
         }
 
         return reply.status(201).send({ ...result, event: linkedEvent })
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
+
+  app.get<{ Params: { bookingId: string } }>('/api/venues/bookings/:bookingId/preset', async (request, reply) => {
+    try {
+      return reply.send({ preset: await getBookingPreset(actorOf(request), request.params.bookingId) })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  app.patch<{ Params: { bookingId: string; elementId: string } }>(
+    '/api/venues/bookings/:bookingId/preset/:elementId',
+    async (request, reply) => {
+      try {
+        const { bookingId, elementId } = request.params
+        const { sceneId, presetId, element, changed } = await updateBookingMedia(actorOf(request), bookingId, elementId, request.body)
+        await elementChanged(
+          { sceneId, presetId, elementId: element.id, elementType: element.type, deleted: false },
+          { user: request.user, action: 'element.updated', name: element.name, detail: { changed: changed.map((key) => `properties.${key}`) } },
+        )
+        return reply.send({ element })
       } catch (err) {
         return fail(reply, err)
       }

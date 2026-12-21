@@ -271,7 +271,7 @@ export const EVENTS_BEATS_CITIES_ES_MESSAGES = {
   'cities.bookingSelected': 'Reserva seleccionada',
   'cities.reportSpace': 'Reportar espacio',
   'cities.bookedTitle': 'Reservado {venue}: {title}',
-  'cities.bookedSummary': 'El acceso de anfitrión y un clon dedicado del preset quedan listos para {range}.',
+  'cities.bookedSummary': 'Tu reserva es para {range} y tiene su propio preset.',
   'cities.openEvent': 'Abrir evento y publicar en Qué hay hoy',
   'cities.openLiveConsole': 'Abrir consola en vivo',
   'cities.configureSpace': 'Configurar espacio y preset',

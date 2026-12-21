@@ -1,6 +1,7 @@
 'use client'
 // Dashboard Virvi City showcase & booking workspace (IA-6 / LIV-265).
 import { roleKey } from '@/lib/venue-crew'
+import { bookingPresetHref } from '@/lib/booking-preset'
 import { venueErrorText } from '@/lib/venue-errors'
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -12,6 +13,7 @@ import { bookingStatusKey, formatSlotRange, parseCityQuery, type MyVenueBooking 
 import { CityList } from '@/components/cities/CityList'
 import { CityBuildingsShowcase } from '@/components/cities/CityBuildingsShowcase'
 import { RentableVenuesShowcase } from '@/components/cities/RentableVenuesShowcase'
+import { BookingPresetEditor } from '@/components/cities/BookingPresetEditor'
 import { BookingCrewPanel } from '@/components/cities/BookingCrewPanel'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Badge, ConfirmAction, PageHeader, Skeleton } from '@/components/ui'
@@ -25,6 +27,13 @@ export default function VirviCitiesPage() {
 }
 
 function VirviCitiesContent() {
+  const bookingId = useSearchParams().get('booking')?.trim()
+  const { user } = useAuth()
+  if (bookingId) return <BookingPresetEditor key={`${user?.id}:${bookingId}`} bookingId={bookingId} />
+  return <CitiesDashboard />
+}
+
+function CitiesDashboard() {
   const { t } = useI18n()
   const { token, user } = useAuth()
   const api = useApi()
@@ -93,7 +102,7 @@ function VirviCitiesContent() {
 
       {/* Active & upcoming bookings */}
       {!user?.trial && (
-        <section aria-label={t('virviCities.bookingsAria')} className="space-y-3">
+        <section id="bookings" aria-label={t('virviCities.bookingsAria')} className="space-y-3">
           <h2 className="text-lg font-semibold text-white">{t('virviCities.bookingsTitle')}</h2>
           {cancelError && <p role="alert" className="text-sm text-red-400">{cancelError}</p>}
           {bookings === null ? (
@@ -118,6 +127,14 @@ function VirviCitiesContent() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {b.scopes.includes('screens') && (
+                      <Link
+                        href={bookingPresetHref(b.id)}
+                        className="rounded-md bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700"
+                      >
+                        {t('bookingPreset.edit')}
+                      </Link>
+                    )}
                     {b.venue?.sceneId && (
                       <Link
                         href={`/scenes?id=${encodeURIComponent(b.venue.sceneId)}`}

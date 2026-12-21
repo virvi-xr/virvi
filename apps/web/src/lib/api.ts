@@ -2402,6 +2402,14 @@ function useRealApi() {
       }),
     cancelVenueBooking: (bookingId: string) =>
       apiFetch<{ booking: any }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/cancel`, { method: 'POST', userAction: true }),
+    getBookingPreset: (bookingId: string) =>
+      apiFetch<{ preset: import('./booking-preset').BookingPreset }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/preset`, { cache: 'no-store' }),
+    updateBookingElement: (bookingId: string, elementId: string, patch: import('./booking-preset').BookingElementPatch) =>
+      apiFetch<{ element: import('./booking-preset').BookingElement }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/preset/${encodeURIComponent(elementId)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(patch),
+      }),
     // A booking's crew (LIV-341)
     getBookingCrew: (bookingId: string) =>
       apiFetch<{ grants: import('./venue-crew').BookingGrant[] }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/grants`),

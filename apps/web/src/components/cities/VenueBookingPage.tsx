@@ -1,6 +1,7 @@
 'use client'
 // virvi.io/venues/<link name>: one venue, shareable. Anyone can see where it is live and when it is reserved;
 // a signed-in account books it here.
+import { bookingPresetHref } from '@/lib/booking-preset'
 import { venueErrorText } from '@/lib/venue-errors'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -46,7 +47,7 @@ export function VenueBookingPage() {
   const [createEvent, setCreateEvent] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-  const [confirmed, setConfirmed] = useState<{ title: string; startsAt: string; endsAt: string; eventId: string | null } | null>(null)
+  const [confirmed, setConfirmed] = useState<{ bookingId: string | null; title: string; startsAt: string; endsAt: string; eventId: string | null } | null>(null)
   // Times typed in the form are in the visitor's own time zone; the venue's time is shown next to them.
   const [zone] = useState(browserTimeZone)
 
@@ -150,6 +151,7 @@ export function VenueBookingPage() {
         createEvent,
       })
       setConfirmed({
+        bookingId: res.hostGrant?.scopes?.includes('screens') === false ? null : res.booking.id,
         title: res.booking.title,
         startsAt: res.booking.startsAt,
         endsAt: res.booking.endsAt,
@@ -267,6 +269,11 @@ export function VenueBookingPage() {
                   {t('cities.bookedSummary', { range: formatSlotRange(confirmed.startsAt, confirmed.endsAt, zone) })}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
+                  {confirmed.bookingId && (
+                    <Link href={bookingPresetHref(confirmed.bookingId)} className="inline-flex items-center gap-1 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover">
+                      {t('bookingPreset.edit')} <ArrowUpRightIcon size={12} />
+                    </Link>
+                  )}
                   {confirmed.eventId && (
                     <>
                       <Link href={eventOverviewHref(confirmed.eventId)} className="inline-flex items-center gap-1 rounded-md bg-emerald-600/30 px-3 py-1.5 text-xs font-medium text-white ring-1 ring-emerald-400/40 hover:bg-emerald-600/45">
@@ -277,7 +284,7 @@ export function VenueBookingPage() {
                       </Link>
                     </>
                   )}
-                  <Link href="/virvi-cities" className="inline-flex items-center gap-1 rounded-md bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-100 hover:bg-gray-800">
+                  <Link href="/virvi-cities/#bookings" className="inline-flex items-center gap-1 rounded-md bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-100 hover:bg-gray-800">
                     {t('venuePage.myBookings')} <ArrowUpRightIcon size={12} />
                   </Link>
                 </div>

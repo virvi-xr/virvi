@@ -270,7 +270,7 @@ export const EVENTS_BEATS_CITIES_EN_MESSAGES = {
   'cities.bookingSelected': 'Booking selected',
   'cities.reportSpace': 'Report space',
   'cities.bookedTitle': 'Booked {venue}: {title}',
-  'cities.bookedSummary': 'Host access and a dedicated preset clone are provisioned for {range}.',
+  'cities.bookedSummary': 'You’re hosting {range}. Your booking has its own preset.',
   'cities.openEvent': "Open Event & List on What's On",
   'cities.openLiveConsole': 'Open Live Console',
   'cities.configureSpace': 'Configure Space & Preset',
