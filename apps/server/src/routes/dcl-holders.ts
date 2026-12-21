@@ -14,13 +14,16 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
-  parseDclItemInput,
+  HOLDERS_COLLECTION_ITEM_ID,
+  normalizeHoldersNetwork,
+  parseNftLookupInput,
   type DclCreatorCollectionsResponse,
   type DclHistoryHoldingFilter,
   type DclHistoryResponse,
   type DclHoldersResponse,
   type DclHoldersSort,
   type DclItemRefreshResponse,
+  type HoldersNetwork,
 } from '@virvixr/shared'
 import { verifiedWalletsOf } from '../analytics/claims.js'
 import { authenticate } from '../middleware/auth.js'
@@ -77,18 +80,38 @@ function requireDashboardAccount(request: FastifyRequest, reply: FastifyReply): 
 
 function parseItemParams(
   params: { contractAddress?: string; itemId?: string },
+  rawNetwork: unknown,
   reply: FastifyReply,
-): { contractAddress: string; itemId: string } | null {
+): { network: HoldersNetwork; contractAddress: string; itemId: string } | null {
+  let network: HoldersNetwork = 'MATIC'
+  if (rawNetwork !== undefined && rawNetwork !== null && rawNetwork !== '') {
+    const parsedNet = typeof rawNetwork === 'string' ? normalizeHoldersNetwork(rawNetwork) : null
+    if (!parsedNet) {
+      reply.status(400).send({
+        error: 'invalid_network',
+        message: 'Unsupported network. Use MATIC, POLYGON, ETHEREUM, BASE, ARBITRUM, or OPTIMISM.',
+      })
+      return null
+    }
+    network = parsedNet
+  }
   const contractAddress = normalizeAddress(params.contractAddress)
   const itemId = String(params.itemId ?? '').trim()
-  if (!contractAddress || !DECIMAL_UINT_RE.test(itemId)) {
+  const validItemId =
+    network === 'MATIC'
+      ? DECIMAL_UINT_RE.test(itemId)
+      : itemId === HOLDERS_COLLECTION_ITEM_ID || DECIMAL_UINT_RE.test(itemId)
+  if (!contractAddress || !validItemId) {
     reply.status(400).send({
       error: 'invalid_item_id',
-      message: 'Invalid Decentraland Polygon contract address or item ID.',
+      message:
+        network === 'MATIC'
+          ? 'Invalid Decentraland Polygon contract address or item ID.'
+          : 'Invalid NFT contract address or token ID.',
     })
     return null
   }
-  return { contractAddress, itemId }
+  return { network, contractAddress, itemId }
 }
 
 function handleHoldersError(err: unknown, request: FastifyRequest, reply: FastifyReply) {
@@ -213,10 +236,11 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
   )
 
   /**
-   * GET /api/dcl/items/resolve?url=... (or ?input=...)
-   * Parses a Decentraland Marketplace URL, Polygon v2 item URN, or contract:itemId shorthand.
+   * GET /api/dcl/items/resolve?url=... (or ?input=...&network=...&tokenId=...)
+   * Parses a Decentraland Marketplace URL / Polygon v2 URN, OpenSea URL, block explorer URL,
+   * or EVM NFT contract address (with optional chain & tokenId).
    */
-  app.get<{ Querystring: { url?: string; input?: string } }>(
+  app.get<{ Querystring: { url?: string; input?: string; network?: string; tokenId?: string } }>(
     '/api/dcl/items/resolve',
     {
       preHandler: [authenticate],
@@ -225,11 +249,22 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
     async (request, reply) => {
       if (!requireDashboardAccount(request, reply)) return
       const raw = request.query.input ?? request.query.url ?? ''
-      const parsed = parseDclItemInput(raw)
+      const preferredNetwork = request.query.network ? normalizeHoldersNetwork(request.query.network) : null
+      if (request.query.network && !preferredNetwork) {
+        return reply.status(400).send({
+          error: 'invalid_network',
+          message: 'Unsupported network.',
+        })
+      }
+      const parsed = parseNftLookupInput(raw, {
+        preferredNetwork,
+        tokenIdOverride: request.query.tokenId,
+      })
       if (!parsed) {
         return reply.status(400).send({
           error: 'invalid_item_url',
-          message: 'Enter a valid Decentraland Marketplace item URL, Polygon v2 item URN, or contract:itemId.',
+          message:
+            'Enter a valid Decentraland Marketplace URL/URN, OpenSea URL, block explorer link, or 0x NFT contract address.',
         })
       }
       return reply.send(parsed)
@@ -242,7 +277,7 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
    */
   app.get<{
     Params: { contractAddress: string; itemId: string }
-    Querystring: { search?: string; minQuantity?: string; sort?: string; page?: string; limit?: string }
+    Querystring: { network?: string; search?: string; minQuantity?: string; sort?: string; page?: string; limit?: string }
   }>(
     '/api/dcl/items/:contractAddress/:itemId/holders',
     {
@@ -251,7 +286,7 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       if (!requireDashboardAccount(request, reply)) return
-      const parsed = parseItemParams(request.params, reply)
+      const parsed = parseItemParams(request.params, request.query.network, reply)
       if (!parsed) return
 
       const q = request.query
@@ -269,11 +304,15 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
       }
 
       try {
-        const result = await syncDclItem(parsed.contractAddress, parsed.itemId, { allowAsync: true })
+        const result = await syncDclItem(parsed.contractAddress, parsed.itemId, {
+          network: parsed.network,
+          allowAsync: true,
+        })
         const [access, proofMap] = await Promise.all([
           resolveCreatorAccess(request.user.id, {
             creator: result.summary.creator,
             managers: result.summary.managers,
+            network: parsed.network,
           }),
           resolvePublicProofHandles(result.holders.map((h) => h.wallet)),
         ])
@@ -322,18 +361,22 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       if (!requireDashboardAccount(request, reply)) return
-      const parsed = parseItemParams(request.params, reply)
+      const parsed = parseItemParams(request.params, request.query.network, reply)
       if (!parsed) return
 
       const filters = parseHistoryQuery(request.query, reply)
       if (!filters) return
 
       try {
-        const result = await syncDclItem(parsed.contractAddress, parsed.itemId, { allowAsync: true })
+        const result = await syncDclItem(parsed.contractAddress, parsed.itemId, {
+          network: parsed.network,
+          allowAsync: true,
+        })
         const [access, proofMap] = await Promise.all([
           resolveCreatorAccess(request.user.id, {
             creator: result.summary.creator,
             managers: result.summary.managers,
+            network: parsed.network,
           }),
           resolvePublicProofHandles(result.events.map((e) => e.buyer)),
         ])
@@ -368,7 +411,11 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
    * POST /api/dcl/items/:contractAddress/:itemId/refresh
    * Triggers a manual re-sync subject to per-item cooldown (`429 refresh_cooldown`).
    */
-  app.post<{ Params: { contractAddress: string; itemId: string } }>(
+  app.post<{
+    Params: { contractAddress: string; itemId: string }
+    Querystring: { network?: string }
+    Body: { network?: string } | null
+  }>(
     '/api/dcl/items/:contractAddress/:itemId/refresh',
     {
       preHandler: [authenticate],
@@ -376,17 +423,20 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       if (!requireDashboardAccount(request, reply)) return
-      const parsed = parseItemParams(request.params, reply)
+      const rawNet = request.query?.network ?? (request.body && typeof request.body === 'object' ? request.body.network : undefined)
+      const parsed = parseItemParams(request.params, rawNet, reply)
       if (!parsed) return
 
       try {
         const result = await syncDclItem(parsed.contractAddress, parsed.itemId, {
+          network: parsed.network,
           force: true,
           allowAsync: true,
         })
         const access = await resolveCreatorAccess(request.user.id, {
           creator: result.summary.creator,
           managers: result.summary.managers,
+          network: parsed.network,
         })
 
         if (result.syncStatus === 'syncing' && result.retryAfterSeconds) {
@@ -421,7 +471,7 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       if (!requireDashboardAccount(request, reply)) return
-      const parsed = parseItemParams(request.params, reply)
+      const parsed = parseItemParams(request.params, request.query.network, reply)
       if (!parsed) return
 
       const q = request.query
@@ -453,10 +503,14 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
       }
 
       try {
-        const result = await syncDclItem(parsed.contractAddress, parsed.itemId, { allowAsync: true })
+        const result = await syncDclItem(parsed.contractAddress, parsed.itemId, {
+          network: parsed.network,
+          allowAsync: true,
+        })
         const access = await resolveCreatorAccess(request.user.id, {
           creator: result.summary.creator,
           managers: result.summary.managers,
+          network: parsed.network,
         })
 
         // Confirmed policy: CSV export is gated to verified on-chain creator or managers
@@ -532,6 +586,7 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
    */
   app.post<{
     Params: { contractAddress: string; itemId: string }
+    Querystring: { network?: string }
     Body: Record<string, unknown>
   }>(
     '/api/dcl/items/:contractAddress/:itemId/snapshots',
@@ -541,10 +596,9 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       if (!requireDashboardAccount(request, reply)) return
-      const parsed = parseItemParams(request.params, reply)
-      if (!parsed) return
-
       const b = (request.body && typeof request.body === 'object' ? request.body : {}) as Record<string, unknown>
+      const parsed = parseItemParams(request.params, b.network ?? request.query?.network, reply)
+      if (!parsed) return
       const viewRaw = typeof b.view === 'string' && b.view.trim() ? b.view.trim() : 'history'
       if (viewRaw !== 'holders' && viewRaw !== 'history') {
         return reply.status(400).send({ error: 'invalid_view', message: '"view" must be holders or history.' })
@@ -599,6 +653,7 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
 
       try {
         const snapshot = await createHolderSnapshot(request.user.id, parsed.contractAddress, parsed.itemId, {
+          network: parsed.network,
           view: viewRaw,
           title,
           isPublic,
@@ -618,7 +673,7 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
    * GET /api/dcl/snapshots
    * Lists the signed-in creator's active (non-revoked) allowlist snapshots.
    */
-  app.get<{ Querystring: { contractAddress?: string; itemId?: string } }>(
+  app.get<{ Querystring: { network?: string; contractAddress?: string; itemId?: string } }>(
     '/api/dcl/snapshots',
     {
       preHandler: [authenticate],
@@ -628,6 +683,7 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
       if (!requireDashboardAccount(request, reply)) return
       try {
         const snapshots = await listCreatorSnapshots(request.user.id, {
+          network: request.query.network,
           contractAddress: request.query.contractAddress,
           itemId: request.query.itemId,
         })

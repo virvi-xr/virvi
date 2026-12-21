@@ -9,10 +9,18 @@
  */
 
 import { and, asc, eq, inArray } from 'drizzle-orm'
+import {
+  HOLDERS_COLLECTION_ITEM_ID,
+  isEvmNftNetwork,
+  normalizeHoldersNetwork,
+  type EvmNftNetwork,
+  type HoldersNetwork,
+} from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { dclItemEvents, dclItemHolderSyncs, dclItemTokens, dclProfileCache } from '../db/schema.js'
 import { readBoundedResponseBytes } from '../net/public-agent.js'
+import { fetchAndReconcileEvmCollection, fetchEvmCollectionMetadata } from './evm-sync.js'
 import {
   aggregateHolders,
   annotateEventsWithHolding,
@@ -65,6 +73,8 @@ export class DclHoldersError extends Error {
 }
 
 export interface SyncItemOptions {
+  /** Target network (`MATIC` for Decentraland Polygon v2; `POLYGON` / `ETHEREUM` / `BASE` / `ARBITRUM` / `OPTIMISM` for generic EVM NFTs). */
+  network?: HoldersNetwork
   /** Force a fresh upstream sync (subject to cooldown unless bypassCooldown is true). */
   force?: boolean
   /** Bypass the manual refresh cooldown (used in tests/admin jobs). */
@@ -569,6 +579,11 @@ function toSummary(row: typeof dclItemHolderSyncs.$inferSelect): DclItemSummary 
   }
 }
 
+function isValidItemIdForNetwork(itemId: string, network: HoldersNetwork): boolean {
+  if (network === 'MATIC') return DECIMAL_UINT_RE.test(itemId)
+  return itemId === HOLDERS_COLLECTION_ITEM_ID || DECIMAL_UINT_RE.test(itemId)
+}
+
 /**
  * Loads the currently persisted snapshot (tokens + reconciled events + cached DCL profiles) from Postgres.
  */
@@ -576,17 +591,19 @@ export async function getCachedItemSnapshot(
   rawContract: string,
   rawItemId: string,
   now = new Date(),
+  rawNetwork: HoldersNetwork = 'MATIC',
 ): Promise<DclItemSyncResult | null> {
+  const network = normalizeHoldersNetwork(rawNetwork) ?? 'MATIC'
   const contractAddress = normalizeAddress(rawContract)
   const itemId = String(rawItemId ?? '').trim()
-  if (!contractAddress || !DECIMAL_UINT_RE.test(itemId)) return null
+  if (!contractAddress || !isValidItemIdForNetwork(itemId, network)) return null
 
   const [syncRow] = await db
     .select()
     .from(dclItemHolderSyncs)
     .where(
       and(
-        eq(dclItemHolderSyncs.network, 'MATIC'),
+        eq(dclItemHolderSyncs.network, network),
         eq(dclItemHolderSyncs.contractAddress, contractAddress),
         eq(dclItemHolderSyncs.itemId, itemId),
       ),
@@ -712,6 +729,7 @@ async function executeSync(
             syncId,
             tokenId: t.tokenId,
             issuedId: t.issuedId,
+            quantity: t.quantity ?? 1,
             currentOwner: t.currentOwner,
             isBurned: t.isBurned,
             mintedAt: t.mintedAt,
@@ -793,20 +811,147 @@ async function executeSync(
   }
 }
 
+async function executeEvmSync(
+  syncId: string,
+  network: EvmNftNetwork,
+  contractAddress: string,
+  itemId: string,
+  opts: { cacheTtlMs: number; pageDelayMs: number; now: Date },
+): Promise<DclItemSyncResult> {
+  const { cacheTtlMs, pageDelayMs, now } = opts
+  try {
+    const payload = await fetchAndReconcileEvmCollection(fetchImpl, network, contractAddress, itemId, {
+      pageDelayMs,
+    })
+    if (!payload) {
+      throw new DclHoldersError(
+        502,
+        'evm_indexer_unavailable',
+        'Unable to load NFT collection transfer/holder data right now. Please try again shortly.',
+      )
+    }
+    if (payload.meta.isErc20) {
+      throw new DclHoldersError(
+        400,
+        'not_an_nft_contract',
+        'This contract is an ERC-20 fungible token, not an ERC-721 or ERC-1155 NFT collection.',
+      )
+    }
+
+    // Batch-resolve Decentraland profile names for all active holders & recipients
+    const walletsToResolve = new Set<string>()
+    for (const t of payload.tokens) if (!t.isBurned) walletsToResolve.add(t.currentOwner)
+    for (const e of payload.events) walletsToResolve.add(e.buyerOrRecipient)
+    const { profilesUnavailable } = await resolveAndCacheDclProfiles([...walletsToResolve], now)
+
+    const syncedAt = new Date(now.getTime())
+    const expiresAt = new Date(now.getTime() + cacheTtlMs)
+    const finalStatus: 'ready' | 'partial' =
+      profilesUnavailable || payload.historyIncomplete ? 'partial' : 'ready'
+
+    await db.transaction(async (tx) => {
+      await tx.delete(dclItemTokens).where(eq(dclItemTokens.syncId, syncId))
+      const TOKEN_CHUNK = 500
+      for (let i = 0; i < payload.tokens.length; i += TOKEN_CHUNK) {
+        const chunk = payload.tokens.slice(i, i + TOKEN_CHUNK)
+        await tx.insert(dclItemTokens).values(
+          chunk.map((t) => ({
+            syncId,
+            tokenId: t.tokenId,
+            issuedId: t.issuedId,
+            quantity: t.quantity ?? 1,
+            currentOwner: t.currentOwner,
+            isBurned: t.isBurned,
+            mintedAt: t.mintedAt,
+            transferredAt: t.transferredAt,
+            soldAt: t.soldAt,
+          })),
+        )
+      }
+
+      // Replace events for generic EVM collections so re-syncs always reflect clean transfer history
+      await tx.delete(dclItemEvents).where(eq(dclItemEvents.syncId, syncId))
+      const EVENT_CHUNK = 500
+      for (let i = 0; i < payload.events.length; i += EVENT_CHUNK) {
+        const chunk = payload.events.slice(i, i + EVENT_CHUNK)
+        await tx
+          .insert(dclItemEvents)
+          .values(
+            chunk.map((ev) => ({
+              syncId,
+              eventKey: ev.eventKey,
+              tokenId: ev.tokenId,
+              issuedId: ev.issuedId,
+              eventType: ev.eventType,
+              buyerOrRecipient: ev.buyerOrRecipient,
+              sellerOrMinter: ev.sellerOrMinter,
+              priceWeiMana: ev.priceWeiMana,
+              txHash: ev.txHash,
+              occurredAt: ev.occurredAt,
+              source: ev.source,
+            })),
+          )
+          .onConflictDoNothing()
+      }
+
+      await tx
+        .update(dclItemHolderSyncs)
+        .set({
+          collectionName: payload.meta.collectionName,
+          itemName: payload.meta.itemName,
+          category: payload.meta.standard,
+          rarity: null,
+          thumbnail: payload.meta.thumbnail,
+          creator: payload.meta.creator,
+          managers: [],
+          maxSupply: null,
+          totalMinted: payload.totalMinted,
+          burnedCount: payload.burnedCount,
+          status: finalStatus,
+          profilesUnavailable,
+          salesUnavailable: payload.historyIncomplete,
+          lastIssuedId: 0,
+          syncedAt,
+          expiresAt,
+          lastError: null,
+          updatedAt: syncedAt,
+        })
+        .where(eq(dclItemHolderSyncs.id, syncId))
+    })
+
+    const snap = await getCachedItemSnapshot(contractAddress, itemId, syncedAt, network)
+    if (!snap) throw new DclHoldersError(500, 'snapshot_missing', 'Synced NFT snapshot could not be loaded.')
+    return snap
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Sync failed'
+    await db
+      .update(dclItemHolderSyncs)
+      .set({
+        status: 'failed',
+        lastError: msg.slice(0, 400),
+        updatedAt: new Date(),
+      })
+      .where(eq(dclItemHolderSyncs.id, syncId))
+    throw err
+  }
+}
+
 /**
- * Ensures a Polygon v2 Decentraland item's holders & chronological purchase/mint ledger are synced
- * and cached in Postgres. Deduplicates concurrent calls via a single-flight lock, enforces manual
- * refresh cooldowns, and switches to async background syncing for large-supply items (>1,000 minted).
+ * Ensures a Decentraland Polygon v2 item OR any EVM ERC-721 / ERC-1155 NFT collection's holders &
+ * chronological acquisition ledger are synced and cached in Postgres. Deduplicates concurrent calls
+ * via a single-flight lock, enforces manual refresh cooldowns, and switches to async background
+ * syncing for large-supply items/collections (>1,000 minted).
  */
 export async function syncDclItem(
   rawContract: string,
   rawItemId: string,
   opts: SyncItemOptions = {},
 ): Promise<DclItemSyncResult> {
+  const network: HoldersNetwork = normalizeHoldersNetwork(opts.network) ?? 'MATIC'
   const contractAddress = normalizeAddress(rawContract)
   const itemId = String(rawItemId ?? '').trim()
-  if (!contractAddress || !DECIMAL_UINT_RE.test(itemId)) {
-    throw new DclHoldersError(400, 'invalid_item_id', 'Invalid Decentraland contract address or item ID.')
+  if (!contractAddress || !isValidItemIdForNetwork(itemId, network)) {
+    throw new DclHoldersError(400, 'invalid_item_id', 'Invalid contract address or item ID.')
   }
 
   const now = opts.now ?? new Date()
@@ -814,13 +959,13 @@ export async function syncDclItem(
   const refreshCooldownMs = opts.refreshCooldownMs ?? DEFAULT_REFRESH_COOLDOWN_MS
   const inlineThreshold = opts.inlineThreshold ?? DEFAULT_INLINE_SUPPLY_THRESHOLD
   const pageDelayMs = opts.pageDelayMs ?? paceDelayOverrideMs ?? PAGE_PACE_DELAY_MS
-  const key = itemKey(contractAddress, itemId)
+  const key = itemKey(contractAddress, itemId, network)
 
-  // Single-flight deduplication: share an already-running sync for the same item
+  // Single-flight deduplication: share an already-running sync for the same item/collection
   const running = inFlightSyncs.get(key)
   if (running) {
     if (opts.allowAsync) {
-      const current = await getCachedItemSnapshot(contractAddress, itemId, now)
+      const current = await getCachedItemSnapshot(contractAddress, itemId, now, network)
       if (current) {
         return { ...current, syncStatus: 'syncing', retryAfterSeconds: 5 }
       }
@@ -832,7 +977,7 @@ export async function syncDclItem(
   // never race past `inFlightSyncs.get(key)` and run duplicate metadata/DB syncs.
   let handedOffToBackground = false
   const work: Promise<DclItemSyncResult> = (async () => {
-    const existing = await getCachedItemSnapshot(contractAddress, itemId, now)
+    const existing = await getCachedItemSnapshot(contractAddress, itemId, now, network)
 
     if (existing && !opts.force && !existing.stale && (existing.syncStatus === 'ready' || existing.syncStatus === 'partial')) {
       return existing
@@ -860,6 +1005,85 @@ export async function syncDclItem(
       }
     }
 
+    // ── Generic EVM ERC-721 / ERC-1155 NFT collection branch ──
+    if (isEvmNftNetwork(network)) {
+      const meta = await fetchEvmCollectionMetadata(fetchImpl, network, contractAddress, itemId)
+      if (!meta) {
+        throw new DclHoldersError(404, 'item_not_found', 'NFT contract not found on that network.')
+      }
+      if (meta.isErc20) {
+        throw new DclHoldersError(
+          400,
+          'not_an_nft_contract',
+          'This contract is an ERC-20 fungible token, not an ERC-721 or ERC-1155 NFT collection.',
+        )
+      }
+
+      const [syncRow] = await db
+        .insert(dclItemHolderSyncs)
+        .values({
+          network,
+          contractAddress,
+          itemId,
+          collectionName: meta.collectionName,
+          itemName: meta.itemName,
+          category: meta.standard,
+          rarity: null,
+          thumbnail: meta.thumbnail,
+          creator: meta.creator,
+          managers: [],
+          maxSupply: null,
+          status: 'syncing',
+          lastRefreshRequestedAt: opts.force ? now : null,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [dclItemHolderSyncs.network, dclItemHolderSyncs.contractAddress, dclItemHolderSyncs.itemId],
+          set: {
+            collectionName: meta.collectionName,
+            itemName: meta.itemName,
+            category: meta.standard,
+            rarity: null,
+            thumbnail: meta.thumbnail,
+            creator: meta.creator,
+            managers: [],
+            maxSupply: null,
+            status: 'syncing',
+            ...(opts.force ? { lastRefreshRequestedAt: now } : {}),
+            updatedAt: now,
+          },
+        })
+        .returning()
+
+      const execPromise = executeEvmSync(syncRow.id, network, contractAddress, itemId, {
+        cacheTtlMs,
+        pageDelayMs,
+        now,
+      })
+
+      const estimatedSupply = meta.totalSupply ?? meta.holdersCount ?? existing?.summary.totalMinted ?? 0
+      if (opts.allowAsync && estimatedSupply > inlineThreshold) {
+        handedOffToBackground = true
+        const bg = execPromise.finally(() => {
+          if (inFlightSyncs.get(key) === bg) inFlightSyncs.delete(key)
+        })
+        inFlightSyncs.set(key, bg)
+        bg.catch(() => {})
+        return {
+          syncStatus: 'syncing' as const,
+          stale: existing ? existing.stale : true,
+          retryAfterSeconds: 5,
+          summary: toSummary(syncRow),
+          holders: existing?.holders ?? [],
+          totalActiveTokens: existing?.totalActiveTokens ?? 0,
+          events: existing?.events ?? [],
+        }
+      }
+
+      return execPromise
+    }
+
+    // ── Decentraland Polygon v2 branch (MATIC) ──
     const meta = await fetchItemMetadata(contractAddress, itemId)
     if (!meta) {
       throw new DclHoldersError(404, 'item_not_found', 'Decentraland Polygon item not found.')

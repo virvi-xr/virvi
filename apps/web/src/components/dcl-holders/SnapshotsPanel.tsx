@@ -6,14 +6,21 @@ import type {
   DclHolderSnapshotDto,
   DclHolderSnapshotPublicMode,
   DclItemSummaryDto,
+  HoldersNetwork,
 } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import type { GiveawaySummary } from '@/lib/drops'
-import type { HistoryFilterState, HoldersFilterState } from '@/lib/dcl-holders'
+import {
+  HOLDERS_COLLECTION_ITEM_ID,
+  shortAddress,
+  type HistoryFilterState,
+  type HoldersFilterState,
+} from '@/lib/dcl-holders'
 import { ArrowUpRightIcon, CopyIcon } from '@/components/icons'
 
 interface SnapshotsPanelProps {
+  network: HoldersNetwork
   contractAddress: string
   itemId: string
   summary: DclItemSummaryDto
@@ -28,6 +35,7 @@ interface SnapshotsPanelProps {
 }
 
 export function SnapshotsPanel({
+  network,
   contractAddress,
   itemId,
   summary,
@@ -61,12 +69,12 @@ export function SnapshotsPanel({
 
   const loadSnapshots = useCallback(async () => {
     try {
-      const res = await api.listDclHolderSnapshots({ contractAddress, itemId })
+      const res = await api.listDclHolderSnapshots({ network, contractAddress, itemId })
       setSnapshots(res.snapshots)
     } catch {
       // Non-blocking
     }
-  }, [api, contractAddress, itemId])
+  }, [api, network, contractAddress, itemId])
 
   useEffect(() => {
     if (!summary.canExport) return
@@ -92,7 +100,10 @@ export function SnapshotsPanel({
   // Prefill snapshot title whenever the create form opens
   useEffect(() => {
     if (!createOpen) return
-    const itemName = summary.itemName ?? `Item #${itemId}`
+    const itemName =
+      summary.itemName ??
+      summary.collectionName ??
+      (itemId === HOLDERS_COLLECTION_ITEM_ID ? shortAddress(contractAddress) : `Item #${itemId}`)
     const defaultTitle =
       activeTab === 'history' && historyFilters.firstN.trim()
         ? `${itemName} — First ${historyFilters.firstN.trim()} buyers`
@@ -102,7 +113,7 @@ export function SnapshotsPanel({
     setTitle(defaultTitle)
     setIsPublic(false)
     setPublicMode('checker')
-  }, [createOpen, summary.itemName, itemId, activeTab, historyFilters.firstN])
+  }, [createOpen, summary.itemName, summary.collectionName, contractAddress, itemId, activeTab, historyFilters.firstN])
 
   if (!summary.canExport) return null
 
@@ -136,7 +147,7 @@ export function SnapshotsPanel({
               dedupeBuyers: historyFilters.dedupeBuyers,
               search: historyFilters.search,
             }
-      const res = await api.createDclHolderSnapshot(contractAddress, itemId, body)
+      const res = await api.createDclHolderSnapshot(contractAddress, itemId, body, network)
       setSnapshots((prev) => [res.snapshot, ...prev])
       onCloseCreate()
       onFlashNotice(

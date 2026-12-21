@@ -24,7 +24,7 @@ export const DCL_KNOWN_STORE_MINTERS: ReadonlySet<string> = new Set([
 ])
 
 export type DclItemEventType = 'primary_sale' | 'creator_mint' | 'airdrop_mint' | 'secondary_sale'
-export type DclItemEventSource = 'marketplace_api' | 'subgraph'
+export type DclItemEventSource = 'marketplace_api' | 'subgraph' | 'etherscan' | 'blockscout'
 
 export interface RawSubgraphNft {
   tokenId: string
@@ -63,6 +63,8 @@ export interface RawMarketplaceSale {
 export interface ReconciledToken {
   tokenId: string
   issuedId: number
+  /** Number of copies represented by this row (1 for ERC-721 / DCL v2; exact balance for ERC-1155). */
+  quantity?: number
   currentOwner: string
   isBurned: boolean
   mintedAt: Date | null
@@ -362,30 +364,35 @@ export function reconcileItemData(input: {
  * Aggregates active (non-burned) tokens by current owner wallet with Decentraland profile metadata.
  */
 export function aggregateHolders(
-  tokens: ReadonlyArray<Pick<ReconciledToken, 'issuedId' | 'currentOwner' | 'isBurned' | 'mintedAt' | 'transferredAt'>>,
+  tokens: ReadonlyArray<Pick<ReconciledToken, 'issuedId' | 'quantity' | 'currentOwner' | 'isBurned' | 'mintedAt' | 'transferredAt'>>,
   profiles: ReadonlyMap<string, DclProfileInfo>,
 ): { holders: AggregatedHolder[]; totalActiveTokens: number; burnedCount: number } {
   const byOwner = new Map<
     string,
-    { issuedIds: number[]; firstMs: number | null; latestMs: number | null }
+    { quantity: number; issuedIds: number[]; seenIssued: Set<number>; firstMs: number | null; latestMs: number | null }
   >()
   let totalActiveTokens = 0
   let burnedCount = 0
 
   for (const t of tokens) {
+    const qty = typeof t.quantity === 'number' && Number.isSafeInteger(t.quantity) && t.quantity > 0 ? t.quantity : 1
     if (t.isBurned || isBurnAddress(t.currentOwner)) {
-      burnedCount++
+      burnedCount += qty
       continue
     }
-    totalActiveTokens++
+    totalActiveTokens += qty
     const owner = t.currentOwner.toLowerCase()
     const acq = (t.transferredAt ?? t.mintedAt)?.getTime() ?? null
     let rec = byOwner.get(owner)
     if (!rec) {
-      rec = { issuedIds: [], firstMs: acq, latestMs: acq }
+      rec = { quantity: 0, issuedIds: [], seenIssued: new Set(), firstMs: acq, latestMs: acq }
       byOwner.set(owner, rec)
     }
-    rec.issuedIds.push(t.issuedId)
+    rec.quantity += qty
+    if (t.issuedId > 0 && !rec.seenIssued.has(t.issuedId)) {
+      rec.seenIssued.add(t.issuedId)
+      rec.issuedIds.push(t.issuedId)
+    }
     if (acq !== null) {
       if (rec.firstMs === null || acq < rec.firstMs) rec.firstMs = acq
       if (rec.latestMs === null || acq > rec.latestMs) rec.latestMs = acq
@@ -400,7 +407,7 @@ export function aggregateHolders(
       wallet,
       dclName: p?.dclName ?? null,
       hasClaimedName: p?.hasClaimedName ?? false,
-      quantity: rec.issuedIds.length,
+      quantity: rec.quantity,
       issuedIds: rec.issuedIds,
       firstAcquiredAt: rec.firstMs !== null ? new Date(rec.firstMs).toISOString() : null,
       latestAcquiredAt: rec.latestMs !== null ? new Date(rec.latestMs).toISOString() : null,
@@ -417,21 +424,34 @@ export function aggregateHolders(
  */
 export function annotateEventsWithHolding(
   events: ReadonlyArray<ReconciledEvent>,
-  tokens: ReadonlyArray<Pick<ReconciledToken, 'tokenId' | 'currentOwner' | 'isBurned'>>,
+  tokens: ReadonlyArray<Pick<ReconciledToken, 'tokenId' | 'quantity' | 'currentOwner' | 'isBurned'>>,
   profiles: ReadonlyMap<string, DclProfileInfo>,
 ): AnnotatedHistoryEvent[] {
   const ownerByToken = new Map<string, { owner: string; isBurned: boolean }>()
+  // For ERC-1155 rows (`tokenId` stored as `${rawTokenId}:${owner}`), track active `(rawTokenId, owner)` pairs.
+  const erc1155Active = new Set<string>()
   const activeHolders = new Set<string>()
   for (const t of tokens) {
     const owner = t.currentOwner.toLowerCase()
-    const burned = t.isBurned || isBurnAddress(owner)
-    ownerByToken.set(t.tokenId, { owner, isBurned: burned })
-    if (!burned) activeHolders.add(owner)
+    const qty = typeof t.quantity === 'number' && Number.isSafeInteger(t.quantity) ? t.quantity : 1
+    const burned = t.isBurned || isBurnAddress(owner) || qty <= 0
+    if (t.tokenId.includes(':')) {
+      if (!burned) {
+        const sep = t.tokenId.indexOf(':')
+        const rawTok = t.tokenId.slice(0, sep)
+        erc1155Active.add(`${rawTok}:${owner}`)
+        activeHolders.add(owner)
+      }
+    } else {
+      ownerByToken.set(t.tokenId, { owner, isBurned: burned })
+      if (!burned) activeHolders.add(owner)
+    }
   }
 
   return events.map((ev) => {
     const buyer = ev.buyerOrRecipient.toLowerCase()
     const tok = ownerByToken.get(ev.tokenId)
+    const holdsErc1155 = erc1155Active.has(`${ev.tokenId}:${buyer}`)
     const p = profiles.get(buyer)
     return {
       eventKey: ev.eventKey,
@@ -447,9 +467,9 @@ export function annotateEventsWithHolding(
       txHash: ev.txHash,
       occurredAt: ev.occurredAt.toISOString(),
       source: ev.source,
-      stillHoldingToken: Boolean(tok && !tok.isBurned && tok.owner === buyer),
+      stillHoldingToken: holdsErc1155 || Boolean(tok && !tok.isBurned && tok.owner === buyer),
       stillHoldingAny: activeHolders.has(buyer),
-      currentOwner: tok?.owner ?? null,
+      currentOwner: tok?.owner ?? (holdsErc1155 ? buyer : null),
     }
   })
 }

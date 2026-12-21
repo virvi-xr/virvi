@@ -27,17 +27,24 @@ import {
   DEFAULT_HOLDERS_FILTERS,
   dclMarketplaceItemUrl,
   eventTypeLabelKey,
+  explorerAddressUrl,
+  explorerTokenUrl,
+  explorerTxUrl,
   extractUniqueWalletsFromHistory,
   extractUniqueWalletsFromHolders,
+  getHoldersNetworkInfo,
   groupCreatorItemsByCollection,
+  HOLDERS_COLLECTION_ITEM_ID,
+  HOLDERS_NETWORK_LIST,
+  isEvmNftNetwork,
   itemHoldersErrorKey,
-  parseDclItemInput,
-  polygonscanAddressUrl,
-  polygonscanTxUrl,
+  normalizeHoldersNetwork,
+  parseNftLookupInput,
   rarityBadgeClass,
   shortAddress,
   type HistoryFilterState,
   type HoldersFilterState,
+  type HoldersNetwork,
 } from '@/lib/dcl-holders'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
@@ -48,6 +55,7 @@ import { SnapshotsPanel } from '@/components/dcl-holders/SnapshotsPanel'
 type ActiveTab = 'holders' | 'history'
 
 interface SelectedItem {
+  network: HoldersNetwork
   contractAddress: string
   itemId: string
 }
@@ -63,9 +71,11 @@ export default function ItemHoldersPage() {
   const [collections, setCollections] = useState<DclCreatorCollectionsResponse | null>(null)
   const [collectionsLoading, setCollectionsLoading] = useState(false)
 
-  // Selected item + direct URL/URN lookup input
+  // Selected item/collection + direct URL/URN/contract lookup input
   const [selected, setSelected] = useState<SelectedItem | null>(null)
+  const [networkChoice, setNetworkChoice] = useState<'AUTO' | HoldersNetwork>('AUTO')
   const [urlInput, setUrlInput] = useState('')
+  const [tokenIdInput, setTokenIdInput] = useState('')
   const [urlError, setUrlError] = useState<string | null>(null)
 
   // Active tab + filters
@@ -96,18 +106,23 @@ export default function ItemHoldersPage() {
 
   useEffect(() => () => clearPoll(), [clearPoll])
 
-  // Read optional initial item from query string (?contract=0x...&item=0 or ?url=...)
+  // Read optional initial item/collection from query string (?network=POLYGON&contract=0x...&item=all or ?url=...)
   useEffect(() => {
     if (typeof window === 'undefined') return
     const sp = new URLSearchParams(window.location.search)
+    const directNet = normalizeHoldersNetwork(sp.get('network'))
     const directContract = sp.get('contract')
     const directItem = sp.get('item')
-    const rawUrl = sp.get('url') || (directContract && directItem ? `${directContract}:${directItem}` : '')
+    const rawUrl = sp.get('url') || (directContract ? (directItem ? `${directContract}:${directItem}` : directContract) : '')
     if (rawUrl) {
-      const parsed = parseDclItemInput(rawUrl)
+      const parsed = parseNftLookupInput(rawUrl, { preferredNetwork: directNet })
       if (parsed) {
-        setSelected({ contractAddress: parsed.contractAddress, itemId: parsed.itemId })
+        setSelected({ network: parsed.network, contractAddress: parsed.contractAddress, itemId: parsed.itemId })
         setUrlInput(rawUrl)
+        if (parsed.network !== 'MATIC') {
+          setNetworkChoice(parsed.network)
+          if (parsed.itemId !== HOLDERS_COLLECTION_ITEM_ID) setTokenIdInput(parsed.itemId)
+        }
       }
     }
   }, [])
@@ -148,14 +163,14 @@ export default function ItemHoldersPage() {
 
     try {
       if (tab === 'holders') {
-        const res = await api.getDclItemHolders(selected.contractAddress, selected.itemId, holdersFilters)
+        const res = await api.getDclItemHolders(selected.contractAddress, selected.itemId, holdersFilters, selected.network)
         setHoldersData(res)
         if (res.syncStatus === 'syncing') {
           const delayMs = Math.max(3, res.retryAfterSeconds ?? 5) * 1000
           pollTimerRef.current = setTimeout(() => { fetchCurrentView(true) }, delayMs)
         }
       } else {
-        const res = await api.getDclItemHistory(selected.contractAddress, selected.itemId, historyFilters)
+        const res = await api.getDclItemHistory(selected.contractAddress, selected.itemId, historyFilters, selected.network)
         setHistoryData(res)
         if (res.syncStatus === 'syncing') {
           const delayMs = Math.max(3, res.retryAfterSeconds ?? 5) * 1000
@@ -189,8 +204,8 @@ export default function ItemHoldersPage() {
   const syncStatus = tab === 'holders' ? holdersData?.syncStatus : historyData?.syncStatus
   const retryAfterSeconds = (tab === 'holders' ? holdersData?.retryAfterSeconds : historyData?.retryAfterSeconds) ?? 5
 
-  const selectItem = useCallback((contractAddress: string, itemId: string) => {
-    setSelected({ contractAddress, itemId })
+  const selectItem = useCallback((network: HoldersNetwork, contractAddress: string, itemId: string) => {
+    setSelected({ network, contractAddress, itemId })
     setHoldersData(null)
     setHistoryData(null)
     setHoldersFilters(DEFAULT_HOLDERS_FILTERS)
@@ -205,19 +220,25 @@ export default function ItemHoldersPage() {
     if (!value) return
     const [contractAddress, itemId] = value.split(':')
     if (contractAddress && itemId) {
+      setNetworkChoice('MATIC')
+      setTokenIdInput('')
       setUrlInput(dclMarketplaceItemUrl(contractAddress, itemId))
-      selectItem(contractAddress, itemId)
+      selectItem('MATIC', contractAddress, itemId)
     }
   }
 
   const handleLookupSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    const parsed = parseDclItemInput(urlInput)
+    const preferredNetwork = networkChoice === 'AUTO' ? null : networkChoice
+    const parsed = parseNftLookupInput(urlInput, {
+      preferredNetwork,
+      tokenIdOverride: tokenIdInput.trim() || null,
+    })
     if (!parsed) {
       setUrlError(t('itemHolders.errInvalidItem'))
       return
     }
-    selectItem(parsed.contractAddress, parsed.itemId)
+    selectItem(parsed.network, parsed.contractAddress, parsed.itemId)
   }
 
   const handleRefresh = async () => {
@@ -226,7 +247,7 @@ export default function ItemHoldersPage() {
     setLoadError(null)
     setNotice(null)
     try {
-      await api.refreshDclItem(selected.contractAddress, selected.itemId)
+      await api.refreshDclItem(selected.contractAddress, selected.itemId, selected.network)
       await fetchCurrentView(false)
     } catch (err: any) {
       setLoadError(formatApiError(err))
@@ -278,6 +299,7 @@ export default function ItemHoldersPage() {
         tab,
         holdersFilters,
         historyFilters,
+        selected.network,
       )
       const objectUrl = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -294,9 +316,15 @@ export default function ItemHoldersPage() {
     }
   }
 
-  const selectedDropdownValue = selected ? `${selected.contractAddress}:${selected.itemId}` : ''
+  const selectedDropdownValue = selected && selected.network === 'MATIC' ? `${selected.contractAddress}:${selected.itemId}` : ''
   const activeCount = tab === 'holders' ? (holdersData?.total ?? 0) : (historyData?.total ?? 0)
   const safeThumb = safeHttpUrl(summary?.thumbnail)
+  const activeNetwork = selected?.network ?? 'MATIC'
+  const activeNetworkInfo = getHoldersNetworkInfo(activeNetwork)
+  const isGenericNft = isEvmNftNetwork(activeNetwork)
+  const showTokenIdInput =
+    networkChoice !== 'MATIC' &&
+    (networkChoice !== 'AUTO' || /^0x[0-9a-f]{40}$/i.test(urlInput.trim()))
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -374,12 +402,32 @@ export default function ItemHoldersPage() {
             )}
           </div>
 
-          {/* Direct Marketplace URL / URN / contract:itemId lookup */}
-          <form onSubmit={handleLookupSubmit} className="space-y-1.5">
+          {/* Direct Marketplace URL / URN / OpenSea / Explorer / 0x NFT Contract lookup */}
+          <form onSubmit={handleLookupSubmit} className="space-y-2">
             <label htmlFor="dcl-item-url-input" className="block text-xs font-medium text-gray-300">
               {t('itemHolders.urlLabel')}
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <label htmlFor="nft-network-select" className="sr-only">
+                {t('itemHolders.networkLabel')}
+              </label>
+              <select
+                id="nft-network-select"
+                value={networkChoice}
+                onChange={(e) => {
+                  const next = e.target.value as 'AUTO' | HoldersNetwork
+                  setNetworkChoice(next)
+                  if (urlError) setUrlError(null)
+                }}
+                className="rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-sm text-white focus:border-accent focus:outline-none"
+              >
+                <option value="AUTO">{t('itemHolders.networkAuto')}</option>
+                {HOLDERS_NETWORK_LIST.map((net) => (
+                  <option key={net.id} value={net.id}>
+                    {net.label}
+                  </option>
+                ))}
+              </select>
               <input
                 id="dcl-item-url-input"
                 type="text"
@@ -389,7 +437,7 @@ export default function ItemHoldersPage() {
                   if (urlError) setUrlError(null)
                 }}
                 placeholder={t('itemHolders.urlPlaceholder')}
-                className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-accent focus:outline-none"
+                className="min-w-[180px] flex-1 rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-accent focus:outline-none"
               />
               <button
                 type="submit"
@@ -398,6 +446,25 @@ export default function ItemHoldersPage() {
                 {t('itemHolders.lookupButton')}
               </button>
             </div>
+            {showTokenIdInput && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="nft-token-id-input" className="shrink-0 text-xs text-gray-400">
+                  {t('itemHolders.tokenIdLabel')}
+                </label>
+                <input
+                  id="nft-token-id-input"
+                  type="text"
+                  inputMode="numeric"
+                  value={tokenIdInput}
+                  onChange={(e) => {
+                    setTokenIdInput(e.target.value)
+                    if (urlError) setUrlError(null)
+                  }}
+                  placeholder={t('itemHolders.tokenIdPlaceholder')}
+                  className="min-w-0 flex-1 rounded-lg border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:border-accent focus:outline-none"
+                />
+              </div>
+            )}
             {urlError && (
               <p role="alert" className="text-xs text-red-400">{urlError}</p>
             )}
@@ -448,16 +515,34 @@ export default function ItemHoldersPage() {
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-lg font-semibold text-white">
-                      {summary.itemName ?? `Item #${summary.itemId}`}
+                      {summary.itemName ??
+                        summary.collectionName ??
+                        (summary.itemId === HOLDERS_COLLECTION_ITEM_ID
+                          ? shortAddress(summary.contractAddress)
+                          : `Item #${summary.itemId}`)}
                     </h2>
+                    <span className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
+                      {activeNetworkInfo.shortLabel}
+                    </span>
                     {summary.rarity && (
                       <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${rarityBadgeClass(summary.rarity)}`}>
                         {summary.rarity}
                       </span>
                     )}
                     {summary.category && (
-                      <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-xs capitalize text-gray-300">
-                        {summary.category}
+                      <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-xs uppercase text-gray-300">
+                        {summary.category === 'erc721'
+                          ? 'ERC-721'
+                          : summary.category === 'erc1155'
+                            ? 'ERC-1155'
+                            : summary.category}
+                      </span>
+                    )}
+                    {isGenericNft && (
+                      <span className="rounded-full border border-gray-700 bg-gray-800/80 px-2.5 py-0.5 text-xs text-gray-300">
+                        {summary.itemId === HOLDERS_COLLECTION_ITEM_ID
+                          ? t('itemHolders.wholeCollectionBadge')
+                          : t('itemHolders.tokenIdBadge', { tokenId: summary.itemId })}
                       </span>
                     )}
                     <span
@@ -471,12 +556,15 @@ export default function ItemHoldersPage() {
                         ? t('itemHolders.roleCreator')
                         : summary.accessRole === 'manager'
                           ? t('itemHolders.roleManager')
-                          : t('itemHolders.roleViewer')}
+                          : isGenericNft && summary.canExport
+                            ? t('itemHolders.roleNftAllowlist')
+                            : t('itemHolders.roleViewer')}
                     </span>
                   </div>
                   <p className="text-xs text-gray-400">
-                    {summary.collectionName ? `${summary.collectionName} · ` : ''}
-                    <span className="font-mono">{shortAddress(summary.contractAddress)}</span> #{summary.itemId}
+                    {summary.collectionName && summary.collectionName !== summary.itemName ? `${summary.collectionName} · ` : ''}
+                    <span className="font-mono">{shortAddress(summary.contractAddress)}</span>
+                    {summary.itemId !== HOLDERS_COLLECTION_ITEM_ID ? ` #${summary.itemId}` : ''}
                     {summary.syncedAt ? ` · ${t('itemHolders.lastSynced', { time: formatDateTime(summary.syncedAt) })}` : ''}
                   </p>
                 </div>
@@ -484,12 +572,18 @@ export default function ItemHoldersPage() {
 
               <div className="flex flex-wrap items-center gap-2">
                 <a
-                  href={dclMarketplaceItemUrl(summary.contractAddress, summary.itemId)}
+                  href={
+                    isGenericNft
+                      ? explorerTokenUrl(activeNetwork, summary.contractAddress, summary.itemId)
+                      : dclMarketplaceItemUrl(summary.contractAddress, summary.itemId)
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white"
                 >
-                  {t('itemHolders.viewOnMarketplace')}
+                  {isGenericNft
+                    ? t('itemHolders.viewOnExplorer', { explorer: activeNetworkInfo.explorerName })
+                    : t('itemHolders.viewOnMarketplace')}
                   <ArrowUpRightIcon size={14} />
                 </a>
                 <button
@@ -522,9 +616,11 @@ export default function ItemHoldersPage() {
                 </p>
               </div>
               <div className="rounded-lg border border-gray-800 bg-gray-950/70 px-3 py-2.5">
-                <p className="text-xs text-gray-400">{t('itemHolders.statPrimarySales')}</p>
+                <p className="text-xs text-gray-400">
+                  {isGenericNft ? t('itemHolders.statMints') : t('itemHolders.statPrimarySales')}
+                </p>
                 <p className="mt-0.5 text-lg font-semibold tabular-nums text-white">
-                  {formatNumber(summary.totalPrimarySales)}
+                  {formatNumber(isGenericNft ? summary.totalMints : summary.totalPrimarySales)}
                 </p>
               </div>
               <div className="rounded-lg border border-gray-800 bg-gray-950/70 px-3 py-2.5">
@@ -549,7 +645,7 @@ export default function ItemHoldersPage() {
           )}
           {summary.salesUnavailable && (
             <div role="status" className="rounded-lg border border-amber-700/60 bg-amber-950/30 px-4 py-2.5 text-sm text-amber-200">
-              {t('itemHolders.salesUnavailableBanner')}
+              {isGenericNft ? t('itemHolders.historyTruncatedBanner') : t('itemHolders.salesUnavailableBanner')}
             </div>
           )}
 
@@ -582,7 +678,7 @@ export default function ItemHoldersPage() {
                     : 'bg-gray-900 text-gray-300 hover:bg-gray-800 hover:text-white'
                 }`}
               >
-                {t('itemHolders.tabHistory')}
+                {isGenericNft ? t('itemHolders.tabHistoryNft') : t('itemHolders.tabHistory')}
               </button>
             </div>
 
@@ -621,6 +717,7 @@ export default function ItemHoldersPage() {
           </div>
 
           <SnapshotsPanel
+            network={selected.network}
             contractAddress={selected.contractAddress}
             itemId={selected.itemId}
             summary={summary}
@@ -701,7 +798,9 @@ export default function ItemHoldersPage() {
                           <th scope="col" className="px-4 py-3">{t('itemHolders.colIdentity')}</th>
                           <th scope="col" className="px-4 py-3">{t('itemHolders.colWallet')}</th>
                           <th scope="col" className="px-4 py-3 text-right">{t('itemHolders.colQuantity')}</th>
-                          <th scope="col" className="px-4 py-3">{t('itemHolders.colIssuedIds')}</th>
+                          <th scope="col" className="px-4 py-3">
+                            {isGenericNft ? t('itemHolders.colTokenIds') : t('itemHolders.colIssuedIds')}
+                          </th>
                           <th scope="col" className="px-4 py-3">{t('itemHolders.colFirstAcquired')}</th>
                         </tr>
                       </thead>
@@ -747,10 +846,10 @@ export default function ItemHoldersPage() {
                                     {copiedKey === h.wallet ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
                                   </button>
                                   <a
-                                    href={polygonscanAddressUrl(h.wallet)}
+                                    href={explorerAddressUrl(activeNetwork, h.wallet)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    aria-label={`Polygonscan ${h.wallet}`}
+                                    aria-label={`${activeNetworkInfo.explorerName} ${h.wallet}`}
                                     className="rounded p-1 text-gray-400 hover:bg-gray-800 hover:text-white"
                                   >
                                     <ArrowUpRightIcon size={13} />
@@ -762,9 +861,13 @@ export default function ItemHoldersPage() {
                               </td>
                               <td className="px-4 py-3 font-mono text-xs text-gray-300">
                                 <div className="flex flex-wrap items-center gap-1">
-                                  {shownIds.map((id) => (
-                                    <span key={id} className="rounded bg-gray-800 px-1.5 py-0.5">#{id}</span>
-                                  ))}
+                                  {shownIds.length > 0 ? (
+                                    shownIds.map((id) => (
+                                      <span key={id} className="rounded bg-gray-800 px-1.5 py-0.5">#{id}</span>
+                                    ))
+                                  ) : (
+                                    <span className="text-gray-500">—</span>
+                                  )}
                                   {remaining > 0 && (
                                     <button
                                       type="button"
@@ -992,7 +1095,9 @@ export default function ItemHoldersPage() {
                         <tr>
                           <th scope="col" className="px-3 py-3">{t('itemHolders.colRank')}</th>
                           <th scope="col" className="px-4 py-3">{t('itemHolders.colBuyer')}</th>
-                          <th scope="col" className="px-3 py-3">{t('itemHolders.colIssuedIds')}</th>
+                          <th scope="col" className="px-3 py-3">
+                            {isGenericNft ? t('itemHolders.colTokenIds') : t('itemHolders.colIssuedIds')}
+                          </th>
                           <th scope="col" className="px-4 py-3">{t('itemHolders.colDate')}</th>
                           <th scope="col" className="px-4 py-3">{t('itemHolders.colPrice')}</th>
                           <th scope="col" className="px-3 py-3">{t('itemHolders.colType')}</th>
@@ -1042,10 +1147,10 @@ export default function ItemHoldersPage() {
                                       {copiedKey === ev.buyer ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
                                     </button>
                                     <a
-                                      href={polygonscanAddressUrl(ev.buyer)}
+                                      href={explorerAddressUrl(activeNetwork, ev.buyer)}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      aria-label={`Polygonscan ${ev.buyer}`}
+                                      aria-label={`${activeNetworkInfo.explorerName} ${ev.buyer}`}
                                       className="rounded p-0.5 text-gray-400 hover:bg-gray-800 hover:text-white"
                                     >
                                       <ArrowUpRightIcon size={12} />
@@ -1054,7 +1159,7 @@ export default function ItemHoldersPage() {
                                 </div>
                               </td>
                               <td className="px-3 py-3 font-mono text-xs text-gray-300">
-                                #{ev.issuedId}
+                                {ev.issuedId > 0 ? `#${ev.issuedId}` : ev.tokenId ? `#${ev.tokenId.slice(0, 8)}…` : '—'}
                               </td>
                               <td className="px-4 py-3 text-xs text-gray-300" title={ev.occurredAt}>
                                 {formatDateTime(ev.occurredAt)}
@@ -1062,6 +1167,8 @@ export default function ItemHoldersPage() {
                               <td className="px-4 py-3 text-xs font-medium text-white">
                                 {ev.priceMana ? (
                                   <span className="tabular-nums">{t('itemHolders.manaUnit', { amount: ev.priceMana })}</span>
+                                ) : isGenericNft ? (
+                                  <span className="text-gray-500">—</span>
                                 ) : (
                                   <span className="rounded bg-gray-800 px-2 py-0.5 text-gray-300">
                                     {t('itemHolders.freeMintPrice')}
@@ -1069,7 +1176,9 @@ export default function ItemHoldersPage() {
                                 )}
                               </td>
                               <td className="px-3 py-3 text-xs text-gray-300">
-                                {t(eventTypeLabelKey(ev.eventType))}
+                                {isGenericNft && ev.eventType === 'secondary_sale'
+                                  ? t('itemHolders.eventTransfer')
+                                  : t(eventTypeLabelKey(ev.eventType))}
                               </td>
                               <td className="px-3 py-3">
                                 <span
@@ -1087,10 +1196,10 @@ export default function ItemHoldersPage() {
                               <td className="px-3 py-3 text-xs">
                                 {ev.txHash ? (
                                   <a
-                                    href={polygonscanTxUrl(ev.txHash)}
+                                    href={explorerTxUrl(activeNetwork, ev.txHash)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    aria-label={`Polygonscan tx ${ev.txHash}`}
+                                    aria-label={`${activeNetworkInfo.explorerName} tx ${ev.txHash}`}
                                     className="inline-flex items-center gap-0.5 font-mono text-accent hover:underline"
                                   >
                                     {ev.txHash.slice(0, 6)}…

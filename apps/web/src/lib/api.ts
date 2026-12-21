@@ -23,8 +23,10 @@ import type {
   DclHoldersResponse,
   DclItemRefreshResponse,
   EditArea,
+  HoldersNetwork,
   InteractivePackManifest,
   ParsedDclItemRef,
+  ParsedNftLookupRef,
   Plot,
   PlotResizePlan,
   PrivacyButtonConfig,
@@ -895,46 +897,67 @@ function useRealApi() {
     getSceneRoles: (sceneId: string) =>
       apiFetch<{ host: { userId: string; displayName: string | null; wallets: string[] }; roles: { wallet: string; role: 'cohost' | 'editor' | 'viewer'; area: EditArea | null; userId: string | null; displayName: string | null; createdAt: string }[] }>(`/api/scenes/${sceneId}/roles`),
     getCollection: () => apiFetch<Collection>('/api/collection'),
-    // Decentraland Item Holders & Buyers Lookup (LIV-324)
+    // Item Holders & Buyers Lookup (Decentraland Polygon v2 + EVM ERC-721 / ERC-1155 NFT collections)
     getDclCreatorCollections: () => apiFetch<DclCreatorCollectionsResponse>('/api/dcl/creator/collections'),
-    resolveDclItem: (input: string) =>
-      apiFetch<ParsedDclItemRef>(`/api/dcl/items/resolve?input=${encodeURIComponent(input)}`),
-    getDclItemHolders: (contractAddress: string, itemId: string, filters: Partial<HoldersFilterState> = {}) =>
+    resolveDclItem: (input: string, network?: string, tokenId?: string) => {
+      const sp = new URLSearchParams({ input })
+      if (network) sp.set('network', network)
+      if (tokenId) sp.set('tokenId', tokenId)
+      return apiFetch<ParsedNftLookupRef>(`/api/dcl/items/resolve?${sp.toString()}`)
+    },
+    getDclItemHolders: (
+      contractAddress: string,
+      itemId: string,
+      filters: Partial<HoldersFilterState> = {},
+      network?: HoldersNetwork,
+    ) =>
       apiFetch<DclHoldersResponse>(
-        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/holders${buildHoldersQueryString(filters)}`,
+        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/holders${buildHoldersQueryString(filters, network)}`,
       ),
-    getDclItemHistory: (contractAddress: string, itemId: string, filters: Partial<HistoryFilterState> = {}) =>
+    getDclItemHistory: (
+      contractAddress: string,
+      itemId: string,
+      filters: Partial<HistoryFilterState> = {},
+      network?: HoldersNetwork,
+    ) =>
       apiFetch<DclHistoryResponse>(
-        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/history${buildHistoryQueryString(filters)}`,
+        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/history${buildHistoryQueryString(filters, network)}`,
       ),
-    refreshDclItem: (contractAddress: string, itemId: string) =>
-      apiFetch<DclItemRefreshResponse>(
-        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/refresh`,
-        { method: 'POST', userAction: true, body: '{}' },
-      ),
+    refreshDclItem: (contractAddress: string, itemId: string, network?: HoldersNetwork) => {
+      const qs = network && network !== 'MATIC' ? `?network=${encodeURIComponent(network)}` : ''
+      return apiFetch<DclItemRefreshResponse>(
+        `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/refresh${qs}`,
+        { method: 'POST', userAction: true, body: JSON.stringify(network && network !== 'MATIC' ? { network } : {}) },
+      )
+    },
     downloadDclItemCsv: (
       contractAddress: string,
       itemId: string,
       view: 'holders' | 'history',
       holdersFilters: HoldersFilterState,
       historyFilters: HistoryFilterState,
+      network?: HoldersNetwork,
     ) =>
       downloadBlob(
-        buildExportCsvPath(contractAddress, itemId, view, holdersFilters, historyFilters),
-        `dcl-item-${itemId}-${view}.csv`,
+        buildExportCsvPath(contractAddress, itemId, view, holdersFilters, historyFilters, network),
+        `nft-${itemId}-${view}.csv`,
       ),
-    // Decentraland Item Holders Phase 2: Allowlist Snapshots & Shareable Eligibility (LIV-332)
+    // Item Holders Allowlist Snapshots & Shareable Eligibility (LIV-332)
     createDclHolderSnapshot: (
       contractAddress: string,
       itemId: string,
       body: Record<string, unknown>,
-    ) =>
-      apiFetch<{ snapshot: DclHolderSnapshotDto }>(
+      network?: HoldersNetwork,
+    ) => {
+      const payload = network && network !== 'MATIC' ? { ...body, network } : body
+      return apiFetch<{ snapshot: DclHolderSnapshotDto }>(
         `/api/dcl/items/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}/snapshots`,
-        { method: 'POST', userAction: true, body: JSON.stringify(body) },
-      ),
-    listDclHolderSnapshots: (opts?: { contractAddress?: string; itemId?: string }) => {
+        { method: 'POST', userAction: true, body: JSON.stringify(payload) },
+      )
+    },
+    listDclHolderSnapshots: (opts?: { network?: string; contractAddress?: string; itemId?: string }) => {
       const sp = new URLSearchParams()
+      if (opts?.network) sp.set('network', opts.network)
       if (opts?.contractAddress) sp.set('contractAddress', opts.contractAddress)
       if (opts?.itemId) sp.set('itemId', opts.itemId)
       const qs = sp.toString()

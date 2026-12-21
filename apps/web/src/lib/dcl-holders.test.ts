@@ -5,11 +5,15 @@ import {
   buildHoldersQueryString,
   DEFAULT_HISTORY_FILTERS,
   DEFAULT_HOLDERS_FILTERS,
+  explorerAddressUrl,
+  explorerTokenUrl,
+  explorerTxUrl,
   extractUniqueWalletsFromHistory,
   extractUniqueWalletsFromHolders,
   groupCreatorItemsByCollection,
   itemHoldersErrorKey,
   parseDclItemInput,
+  parseNftLookupInput,
 } from './dcl-holders'
 
 const CONTRACT = '0x0b9833b12fc4344e760121e40274d25805c6eefa'
@@ -103,7 +107,92 @@ describe('dcl-holders UI helpers & URL parser (LIV-329, LIV-330, LIV-331)', () =
     expect(grouped[0].items).toHaveLength(2)
 
     expect(itemHoldersErrorKey('creator_wallet_required')).toBe('itemHolders.errCreatorWalletRequired')
+    expect(itemHoldersErrorKey('not_an_nft_contract')).toBe('itemHolders.errNotNftContract')
     expect(itemHoldersErrorKey('refresh_cooldown')).toBe('itemHolders.errRefreshCooldown')
     expect(itemHoldersErrorKey('unknown_code')).toBe('itemHolders.errGeneric')
+  })
+
+  it('parses generic EVM NFT collection URLs, OpenSea links, explorer links, and bare contracts', () => {
+    // OpenSea links
+    expect(parseNftLookupInput(`https://opensea.io/assets/ethereum/${CONTRACT}`)).toEqual({
+      network: 'ETHEREUM',
+      contractAddress: CONTRACT,
+      itemId: 'all',
+    })
+    expect(parseNftLookupInput(`https://opensea.io/assets/matic/${CONTRACT}/42`)).toEqual({
+      network: 'POLYGON',
+      contractAddress: CONTRACT,
+      itemId: '42',
+    })
+    expect(parseNftLookupInput(`https://opensea.io/item/base/${CONTRACT}/7`)).toEqual({
+      network: 'BASE',
+      contractAddress: CONTRACT,
+      itemId: '7',
+    })
+
+    // Explorer links
+    expect(parseNftLookupInput(`https://etherscan.io/token/${CONTRACT}`)).toEqual({
+      network: 'ETHEREUM',
+      contractAddress: CONTRACT,
+      itemId: 'all',
+    })
+    expect(parseNftLookupInput(`https://polygonscan.com/nft/${CONTRACT}/99`)).toEqual({
+      network: 'POLYGON',
+      contractAddress: CONTRACT,
+      itemId: '99',
+    })
+    expect(parseNftLookupInput(`https://basescan.org/address/${CONTRACT}`)).toEqual({
+      network: 'BASE',
+      contractAddress: CONTRACT,
+      itemId: 'all',
+    })
+    expect(parseNftLookupInput(`https://arbitrum.blockscout.com/token/${CONTRACT}/instance/5`)).toEqual({
+      network: 'ARBITRUM',
+      contractAddress: CONTRACT,
+      itemId: '5',
+    })
+    expect(parseNftLookupInput(`https://optimistic.etherscan.io/token/${CONTRACT}?a=12`)).toEqual({
+      network: 'OPTIMISM',
+      contractAddress: CONTRACT,
+      itemId: '12',
+    })
+
+    // Chain-prefixed and bare contract addresses
+    expect(parseNftLookupInput(`base:${CONTRACT}`)).toEqual({
+      network: 'BASE',
+      contractAddress: CONTRACT,
+      itemId: 'all',
+    })
+    expect(parseNftLookupInput(`eth:${CONTRACT}:3`)).toEqual({
+      network: 'ETHEREUM',
+      contractAddress: CONTRACT,
+      itemId: '3',
+    })
+    expect(parseNftLookupInput(CONTRACT, { preferredNetwork: 'ETHEREUM', tokenIdOverride: '1' })).toEqual({
+      network: 'ETHEREUM',
+      contractAddress: CONTRACT,
+      itemId: '1',
+    })
+    expect(parseNftLookupInput(CONTRACT)).toEqual({
+      network: 'POLYGON',
+      contractAddress: CONTRACT,
+      itemId: 'all',
+    })
+
+    // Security rejections
+    expect(parseNftLookupInput(`http://etherscan.io/token/${CONTRACT}`)).toBeNull()
+    expect(parseNftLookupInput(`https://evil.com/token/${CONTRACT}`)).toBeNull()
+    expect(parseNftLookupInput(`https://user:pass@etherscan.io/token/${CONTRACT}`)).toBeNull()
+    expect(parseNftLookupInput(CONTRACT, { tokenIdOverride: 'not-a-number' })).toBeNull()
+
+    // Multi-chain explorer helpers & query strings
+    expect(explorerTokenUrl('ETHEREUM', CONTRACT, 'all')).toBe(`https://etherscan.io/token/${CONTRACT}`)
+    expect(explorerTokenUrl('BASE', CONTRACT, '42')).toBe(`https://basescan.org/nft/${CONTRACT}/42`)
+    expect(explorerAddressUrl('ARBITRUM', CONTRACT)).toBe(`https://arbiscan.io/address/${CONTRACT}`)
+    expect(explorerTxUrl('OPTIMISM', '0xabc')).toBe('https://optimistic.etherscan.io/tx/0xabc')
+    expect(buildHoldersQueryString(DEFAULT_HOLDERS_FILTERS, 'BASE')).toBe('?network=BASE')
+    expect(
+      buildExportCsvPath(CONTRACT, 'all', 'holders', DEFAULT_HOLDERS_FILTERS, DEFAULT_HISTORY_FILTERS, 'ETHEREUM'),
+    ).toContain('network=ETHEREUM')
   })
 })

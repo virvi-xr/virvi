@@ -114,12 +114,16 @@ export function buildExportFilename(opts: {
   firstN?: number | null
   now?: Date
 }): string {
-  const rawSlug = (opts.itemName || `${opts.contractAddress.slice(0, 10)}-item-${opts.itemId}`)
+  const fallbackBase =
+    opts.itemId === 'all'
+      ? `${opts.contractAddress.slice(0, 10)}-collection`
+      : `${opts.contractAddress.slice(0, 10)}-item-${opts.itemId}`
+  const rawSlug = (opts.itemName || fallbackBase)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48)
-  const slug = rawSlug || `dcl-item-${opts.itemId}`
+  const slug = rawSlug || (opts.itemId === 'all' ? 'nft-collection' : `dcl-item-${opts.itemId}`)
   const dateStr = (opts.now ?? new Date()).toISOString().slice(0, 10)
   const suffix =
     opts.view === 'holders'

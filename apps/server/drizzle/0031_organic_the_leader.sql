@@ -1,0 +1,1 @@
+ALTER TABLE "dcl_item_tokens" ADD COLUMN "quantity" integer DEFAULT 1 NOT NULL;

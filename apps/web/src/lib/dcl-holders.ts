@@ -3,17 +3,35 @@
  */
 
 import {
+  getHoldersNetworkInfo,
+  HOLDERS_COLLECTION_ITEM_ID,
+  HOLDERS_NETWORK_LIST,
+  HOLDERS_NETWORKS,
+  isEvmNftNetwork,
+  normalizeHoldersNetwork,
   parseDclItemInput,
+  parseNftLookupInput,
   type DclCreatorCollectionItem,
   type DclHistoryEventDto,
   type DclHistoryHoldingFilter,
   type DclHolderRowDto,
   type DclHoldersSort,
   type DclItemEventType,
+  type HoldersNetwork,
 } from '@virvixr/shared'
 import type { MessageKey } from '@/lib/i18n/messages'
 
-export { parseDclItemInput }
+export {
+  getHoldersNetworkInfo,
+  HOLDERS_COLLECTION_ITEM_ID,
+  HOLDERS_NETWORK_LIST,
+  HOLDERS_NETWORKS,
+  isEvmNftNetwork,
+  normalizeHoldersNetwork,
+  parseDclItemInput,
+  parseNftLookupInput,
+}
+export type { HoldersNetwork }
 
 export interface HoldersFilterState {
   search: string
@@ -58,8 +76,12 @@ export const DEFAULT_HISTORY_FILTERS: HistoryFilterState = {
   limit: 50,
 }
 
-export function buildHoldersQueryString(f: Partial<HoldersFilterState>): string {
+export function buildHoldersQueryString(
+  f: Partial<HoldersFilterState>,
+  network?: HoldersNetwork | null,
+): string {
   const sp = new URLSearchParams()
+  if (network && network !== 'MATIC') sp.set('network', network)
   if (f.search?.trim()) sp.set('search', f.search.trim())
   if (f.minQuantity && f.minQuantity > 1) sp.set('minQuantity', String(f.minQuantity))
   if (f.sort && f.sort !== 'quantity_desc') sp.set('sort', f.sort)
@@ -69,8 +91,12 @@ export function buildHoldersQueryString(f: Partial<HoldersFilterState>): string 
   return s ? `?${s}` : ''
 }
 
-export function buildHistoryQueryString(f: Partial<HistoryFilterState>): string {
+export function buildHistoryQueryString(
+  f: Partial<HistoryFilterState>,
+  network?: HoldersNetwork | null,
+): string {
   const sp = new URLSearchParams()
+  if (network && network !== 'MATIC') sp.set('network', network)
   if (f.from?.trim()) sp.set('from', f.from.trim())
   if (f.to?.trim()) sp.set('to', f.to.trim())
   if (f.firstN?.trim() && /^\d+$/.test(f.firstN.trim()) && Number(f.firstN.trim()) > 0) {
@@ -93,8 +119,10 @@ export function buildExportCsvPath(
   view: 'holders' | 'history',
   holdersFilters: HoldersFilterState,
   historyFilters: HistoryFilterState,
+  network?: HoldersNetwork | null,
 ): string {
   const sp = new URLSearchParams()
+  if (network && network !== 'MATIC') sp.set('network', network)
   sp.set('view', view)
   if (view === 'holders') {
     if (holdersFilters.search.trim()) sp.set('search', holdersFilters.search.trim())
@@ -152,6 +180,28 @@ export function polygonscanTxUrl(txHash: string): string {
   return `https://polygonscan.com/tx/${encodeURIComponent(txHash)}`
 }
 
+export function explorerAddressUrl(network: string | null | undefined, addr: string): string {
+  const info = getHoldersNetworkInfo(network)
+  return `${info.explorerUrl}/address/${encodeURIComponent(addr)}`
+}
+
+export function explorerTxUrl(network: string | null | undefined, txHash: string): string {
+  const info = getHoldersNetworkInfo(network)
+  return `${info.explorerUrl}/tx/${encodeURIComponent(txHash)}`
+}
+
+export function explorerTokenUrl(
+  network: string | null | undefined,
+  contractAddress: string,
+  itemId?: string | null,
+): string {
+  const info = getHoldersNetworkInfo(network)
+  if (itemId && itemId !== HOLDERS_COLLECTION_ITEM_ID) {
+    return `${info.explorerUrl}/nft/${encodeURIComponent(contractAddress)}/${encodeURIComponent(itemId)}`
+  }
+  return `${info.explorerUrl}/token/${encodeURIComponent(contractAddress)}`
+}
+
 export function dclMarketplaceItemUrl(contractAddress: string, itemId: string): string {
   return `https://decentraland.org/marketplace/contracts/${encodeURIComponent(contractAddress)}/items/${encodeURIComponent(itemId)}`
 }
@@ -192,7 +242,10 @@ export function itemHoldersErrorKey(code: string | undefined): MessageKey {
   switch (code) {
     case 'invalid_item_id':
     case 'invalid_item_url':
+    case 'invalid_network':
       return 'itemHolders.errInvalidItem'
+    case 'not_an_nft_contract':
+      return 'itemHolders.errNotNftContract'
     case 'item_not_found':
       return 'itemHolders.errNotFound'
     case 'creator_wallet_required':

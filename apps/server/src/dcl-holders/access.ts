@@ -12,7 +12,7 @@
  */
 
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
-import type { DclItemAccessRole } from '@virvixr/shared'
+import { isEvmNftNetwork, type DclItemAccessRole, type HoldersNetwork } from '@virvixr/shared'
 import { verifiedWalletsOf } from '../analytics/claims.js'
 import { db } from '../db/connection.js'
 import { identities, identityBindings } from '../db/schema.js'
@@ -53,17 +53,24 @@ export function isDashboardAccountSession(user: AuthUser | undefined): boolean {
 /**
  * Checks whether any of the signed-in user's verified, non-blocked wallets matches the
  * collection's on-chain `creator` or `managers` list.
+ *
+ * For generic EVM NFT collections (`network !== 'MATIC'`), CSV export and allowlist snapshot
+ * creation are enabled for all signed-in dashboard accounts so creators can gate wearable drops
+ * or giveaways using any ERC-721 / ERC-1155 pass (including OpenSea/Thirdweb/Manifold/Safe or
+ * partner community collections). Decentraland Polygon v2 (`network === 'MATIC'`) retains strict
+ * on-chain creator/manager gating.
  */
 export async function resolveCreatorAccess(
   userId: string,
-  collection: { creator: string | null; managers: ReadonlyArray<string> },
+  collection: { creator: string | null; managers: ReadonlyArray<string>; network?: HoldersNetwork | string },
 ): Promise<CreatorAccessResult> {
+  const isGenericNft = isEvmNftNetwork(collection.network)
   const verifiedWallets = (await verifiedWalletsOf(userId))
     .map((w) => normalizeAddress(w))
     .filter((w): w is string => w !== null)
 
   if (verifiedWallets.length === 0) {
-    return { canExport: false, accessRole: 'viewer', verifiedWallets: [] }
+    return { canExport: isGenericNft, accessRole: 'viewer', verifiedWallets: [] }
   }
 
   const walletSet = new Set(verifiedWallets)
@@ -79,7 +86,7 @@ export async function resolveCreatorAccess(
     }
   }
 
-  return { canExport: false, accessRole: 'viewer', verifiedWallets }
+  return { canExport: isGenericNft, accessRole: 'viewer', verifiedWallets }
 }
 
 const PROOF_LOOKUP_CHUNK_SIZE = 500

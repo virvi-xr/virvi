@@ -5760,9 +5760,11 @@ export const dclItemHolderSyncs = pgTable('dcl_item_holder_syncs', {
 
 export const dclItemTokens = pgTable('dcl_item_tokens', {
   syncId: uuid('sync_id').notNull().references(() => dclItemHolderSyncs.id, { onDelete: 'cascade' }),
-  /** 256-bit ERC721CollectionV2 tokenId stored as exact decimal string (exceeds BIGINT for itemId >= 1). */
+  /** 256-bit ERC721 tokenId (or `<tokenId>:<owner>` for ERC-1155) stored as exact text. */
   tokenId: text('token_id').notNull(),
   issuedId: integer('issued_id').notNull(),
+  /** Number of copies represented by this row (always 1 for ERC-721 / DCL v2; exact balance for ERC-1155). */
+  quantity: integer('quantity').notNull().default(1),
   currentOwner: text('current_owner').notNull(),
   isBurned: boolean('is_burned').notNull().default(false),
   mintedAt: timestamp('minted_at', { withTimezone: true }),

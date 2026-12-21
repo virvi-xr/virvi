@@ -12,14 +12,17 @@
 
 import { randomBytes } from 'node:crypto'
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
-import type {
-  DclHolderSnapshotDto,
-  DclHolderSnapshotFilterSummary,
-  DclHolderSnapshotPublicMode,
-  DclPublicEligibilityCheckResponse,
-  DclPublicSnapshotDto,
-  DclPublicSnapshotEntryDto,
-  GiveawayAllowlistSnapshotSummary,
+import {
+  HOLDERS_COLLECTION_ITEM_ID,
+  normalizeHoldersNetwork,
+  type DclHolderSnapshotDto,
+  type DclHolderSnapshotFilterSummary,
+  type DclHolderSnapshotPublicMode,
+  type DclPublicEligibilityCheckResponse,
+  type DclPublicSnapshotDto,
+  type DclPublicSnapshotEntryDto,
+  type GiveawayAllowlistSnapshotSummary,
+  type HoldersNetwork,
 } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { dclItemHolderSnapshotEntries, dclItemHolderSnapshots } from '../db/schema.js'
@@ -81,6 +84,7 @@ function toCreatorDto(row: SnapshotRow): DclHolderSnapshotDto {
 }
 
 export interface CreateSnapshotInput {
+  network?: HoldersNetwork
   view: 'holders' | 'history'
   title?: string
   isPublic?: boolean
@@ -91,8 +95,9 @@ export interface CreateSnapshotInput {
 }
 
 /**
- * Freezes the active filtered holders or buyers list into an immutable snapshot for a
- * verified creator/manager wallet.
+ * Freezes the active filtered holders or buyers list into an immutable snapshot.
+ * Decentraland Polygon v2 (`MATIC`) requires a verified creator/manager wallet;
+ * generic EVM NFT collections allow any signed-in Virvi dashboard user.
  */
 export async function createHolderSnapshot(
   userId: string,
@@ -100,16 +105,22 @@ export async function createHolderSnapshot(
   rawItemId: string,
   input: CreateSnapshotInput,
 ): Promise<DclHolderSnapshotDto> {
+  const network: HoldersNetwork = normalizeHoldersNetwork(input.network) ?? 'MATIC'
   const contractAddress = normalizeAddress(rawContract)
   const itemId = String(rawItemId ?? '').trim()
-  if (!contractAddress || !DECIMAL_UINT_RE.test(itemId)) {
-    throw new DclHoldersError(400, 'invalid_item_id', 'Invalid Decentraland contract address or item ID.')
+  const validItemId =
+    network === 'MATIC'
+      ? DECIMAL_UINT_RE.test(itemId)
+      : itemId === HOLDERS_COLLECTION_ITEM_ID || DECIMAL_UINT_RE.test(itemId)
+  if (!contractAddress || !validItemId) {
+    throw new DclHoldersError(400, 'invalid_item_id', 'Invalid contract address or item ID.')
   }
 
-  const result = await syncDclItem(contractAddress, itemId, { allowAsync: true })
+  const result = await syncDclItem(contractAddress, itemId, { network, allowAsync: true })
   const access = await resolveCreatorAccess(userId, {
     creator: result.summary.creator,
     managers: result.summary.managers,
+    network,
   })
   if (!access.canExport) {
     throw new DclHoldersError(
@@ -186,7 +197,10 @@ export async function createHolderSnapshot(
     throw new DclHoldersError(400, 'empty_snapshot', 'No wallets match the current filters to save.')
   }
 
-  const itemLabel = result.summary.itemName ?? `Item #${itemId}`
+  const itemLabel =
+    result.summary.itemName ??
+    result.summary.collectionName ??
+    (itemId === HOLDERS_COLLECTION_ITEM_ID ? shortWallet(contractAddress) : `Item #${itemId}`)
   const defaultTitle =
     input.view === 'history' && input.historyFilters?.firstN
       ? `${itemLabel} — First ${input.historyFilters.firstN} buyers`
@@ -206,7 +220,7 @@ export async function createHolderSnapshot(
         creatorUserId: userId,
         slug: newSlug(),
         title,
-        network: 'MATIC',
+        network,
         contractAddress,
         itemId,
         itemName: result.summary.itemName,
@@ -248,18 +262,25 @@ export async function createHolderSnapshot(
 
 export async function listCreatorSnapshots(
   userId: string,
-  filter: { contractAddress?: string; itemId?: string } = {},
+  filter: { network?: string; contractAddress?: string; itemId?: string } = {},
 ): Promise<DclHolderSnapshotDto[]> {
   const conds = [
     eq(dclItemHolderSnapshots.creatorUserId, userId),
     isNull(dclItemHolderSnapshots.revokedAt),
   ]
+  if (filter.network) {
+    const normNet = normalizeHoldersNetwork(filter.network)
+    if (normNet) conds.push(eq(dclItemHolderSnapshots.network, normNet))
+  }
   if (filter.contractAddress) {
     const normalized = normalizeAddress(filter.contractAddress)
     if (normalized) conds.push(eq(dclItemHolderSnapshots.contractAddress, normalized))
   }
-  if (filter.itemId && DECIMAL_UINT_RE.test(filter.itemId.trim())) {
-    conds.push(eq(dclItemHolderSnapshots.itemId, filter.itemId.trim()))
+  if (filter.itemId) {
+    const trimmed = filter.itemId.trim()
+    if (trimmed === HOLDERS_COLLECTION_ITEM_ID || DECIMAL_UINT_RE.test(trimmed)) {
+      conds.push(eq(dclItemHolderSnapshots.itemId, trimmed))
+    }
   }
 
   const rows = await db

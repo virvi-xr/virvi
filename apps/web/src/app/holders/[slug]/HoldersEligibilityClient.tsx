@@ -5,7 +5,14 @@ import Link from 'next/link'
 import type { DclPublicEligibilityCheckResponse, DclPublicSnapshotDto } from '@virvixr/shared'
 import { API_URL } from '@/lib/config'
 import { useI18n } from '@/lib/i18n/context'
-import { dclMarketplaceItemUrl, shortAddress } from '@/lib/dcl-holders'
+import {
+  dclMarketplaceItemUrl,
+  explorerTokenUrl,
+  getHoldersNetworkInfo,
+  HOLDERS_COLLECTION_ITEM_ID,
+  isEvmNftNetwork,
+  shortAddress,
+} from '@/lib/dcl-holders'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { BrandMark } from '@/components/BrandMark'
 import { Skeleton, TableScroll } from '@/components/ui'
@@ -90,6 +97,15 @@ export function HoldersEligibilityClient() {
   }
 
   const safeThumb = safeHttpUrl(snapshot?.thumbnail)
+  const snapIsGenericNft = snapshot ? isEvmNftNetwork(snapshot.network) : false
+  const snapNetworkInfo = getHoldersNetworkInfo(snapshot?.network)
+  const snapDisplayItem = snapshot
+    ? snapshot.itemName ??
+      snapshot.collectionName ??
+      (snapshot.itemId === HOLDERS_COLLECTION_ITEM_ID
+        ? shortAddress(snapshot.contractAddress)
+        : `Item #${snapshot.itemId}`)
+    : ''
 
   return (
     <div className="min-h-screen bg-gray-950 text-gray-100">
@@ -139,10 +155,19 @@ export function HoldersEligibilityClient() {
                     </div>
                   )}
                   <div>
-                    <h1 className="text-xl font-semibold text-white">{snapshot.title}</h1>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1 className="text-xl font-semibold text-white">{snapshot.title}</h1>
+                      {snapIsGenericNft && (
+                        <span className="rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
+                          {snapNetworkInfo.shortLabel}
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-1 text-sm text-gray-300">
-                      {snapshot.itemName ?? `Item #${snapshot.itemId}`}
-                      {snapshot.collectionName ? ` · ${snapshot.collectionName}` : ''}
+                      {snapDisplayItem}
+                      {snapshot.collectionName && snapshot.collectionName !== snapDisplayItem
+                        ? ` · ${snapshot.collectionName}`
+                        : ''}
                     </p>
                     <p className="mt-1 text-xs text-gray-400">
                       {t('itemHolders.publicSnapshotMeta', {
@@ -153,12 +178,18 @@ export function HoldersEligibilityClient() {
                   </div>
                 </div>
                 <a
-                  href={dclMarketplaceItemUrl(snapshot.contractAddress, snapshot.itemId)}
+                  href={
+                    snapIsGenericNft
+                      ? explorerTokenUrl(snapshot.network, snapshot.contractAddress, snapshot.itemId)
+                      : dclMarketplaceItemUrl(snapshot.contractAddress, snapshot.itemId)
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white"
                 >
-                  {t('itemHolders.viewOnMarketplace')}
+                  {snapIsGenericNft
+                    ? t('itemHolders.viewOnExplorer', { explorer: snapNetworkInfo.explorerName })
+                    : t('itemHolders.viewOnMarketplace')}
                   <ArrowUpRightIcon size={14} />
                 </a>
               </div>
