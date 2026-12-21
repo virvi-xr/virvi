@@ -4,6 +4,14 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useI18n } from '@/lib/i18n/context'
+import { LanguagePicker } from '@/components/LanguagePicker'
+import {
+  fetchPublicWelcomeDropStatus,
+  interpolateWelcomeDrop,
+  resolveWelcomeDropLocale,
+  WELCOME_DROP_COPY,
+  type PublicWelcomeDropStatus,
+} from '@/lib/welcome-drop-copy'
 import {
   exportTrustBookJson,
   importTrustBookJson,
@@ -13,15 +21,21 @@ import {
 } from '@/lib/proof'
 
 export default function ProofLandingPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const router = useRouter()
   const [query, setQuery] = useState('')
   const [pinned, setPinned] = useState<PinnedIdentity[]>([])
   const [trustBookMsg, setTrustBookMsg] = useState<string | null>(null)
+  const [dropStatus, setDropStatus] = useState<PublicWelcomeDropStatus | null>(null)
 
   useEffect(() => {
     setPinned(loadPinnedIdentities())
+    void fetchPublicWelcomeDropStatus().then((s) => {
+      if (s) setDropStatus(s)
+    })
   }, [])
+
+  const dropCopy = WELCOME_DROP_COPY[resolveWelcomeDropLocale(null, locale)]
 
   function handleExportTrustBook() {
     const blob = new Blob([exportTrustBookJson()], { type: 'application/json' })
@@ -68,7 +82,8 @@ export default function ProofLandingPage() {
               {t('proof.nav.home')}
             </a>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <LanguagePicker compact id="proof-landing-lang" />
             <a
               href="/proof/verify/"
               className="rounded-lg border border-gray-700 bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800"
@@ -122,6 +137,57 @@ export default function ProofLandingPage() {
             </button>
           </form>
         </header>
+
+        {dropStatus?.enabled && (
+          <section
+            aria-label={dropCopy.badge}
+            className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-500/40 bg-emerald-950/30 p-5"
+          >
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+                  {dropCopy.badge}
+                </span>
+                <span className="rounded-full border border-gray-700 bg-gray-900/70 px-2.5 py-0.5 text-[11px] font-medium text-gray-200">
+                  {interpolateWelcomeDrop(
+                    (dropStatus.slotsRemaining ?? 0) > 0 ? dropCopy.spotsLeft : dropCopy.spotsFull,
+                    {
+                      amount: dropStatus.amountMana ?? 100,
+                      max: dropStatus.maxClaims ?? 50,
+                      remaining: dropStatus.slotsRemaining ?? 0,
+                    },
+                  )}
+                </span>
+              </div>
+              <h2 className="text-base font-semibold text-white">
+                {interpolateWelcomeDrop(dropCopy.promoBannerTitle, {
+                  amount: dropStatus.amountMana ?? 100,
+                  max: dropStatus.maxClaims ?? 50,
+                })}
+              </h2>
+              <p className="text-xs text-gray-300">
+                {interpolateWelcomeDrop(dropCopy.promoBannerBody, {
+                  amount: dropStatus.amountMana ?? 100,
+                  max: dropStatus.maxClaims ?? 50,
+                })}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/proof/welcome-drop/"
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-gray-950 hover:bg-emerald-400"
+              >
+                {dropCopy.ctaViewDetails}
+              </a>
+              <a
+                href="/proof/manage/"
+                className="rounded-lg border border-emerald-500/40 bg-gray-900/80 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-gray-800"
+              >
+                {dropCopy.ctaStart}
+              </a>
+            </div>
+          </section>
+        )}
 
         <section
           aria-labelledby="proof-explainer-heading"
