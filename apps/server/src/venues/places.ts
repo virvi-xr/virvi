@@ -8,7 +8,7 @@
  */
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { arFloors, arMarkers, arSpaces, dclWorldDestinations, hyperfyWorlds } from '../db/schema.js'
+import { analyticsScenes, arFloors, arMarkers, arSpaces, dclWorldDestinations, hyperfyWorlds, locationSetups, sceneDeployments } from '../db/schema.js'
 import { config } from '../config.js'
 
 export type ScenePlaceKind = 'dcl_world' | 'dcl_parcels' | 'hyperfy' | 'ar'
@@ -42,7 +42,7 @@ export async function livePlacesByScene(sceneIds: string[]): Promise<Map<string,
   for (const id of uniqueIds) result.set(id, [])
   if (uniqueIds.length === 0) return result
 
-  const [dclRows, hyperfyRows, arSpaceRows] = await Promise.all([
+  const [dclRows, sdkWorlds, hyperfyRows, arSpaceRows] = await Promise.all([
     db
       .select({
         sceneId: dclWorldDestinations.sceneId,
@@ -54,6 +54,33 @@ export async function livePlacesByScene(sceneIds: string[]): Promise<Map<string,
       .from(dclWorldDestinations)
       .where(and(inArray(dclWorldDestinations.sceneId, uniqueIds), eq(dclWorldDestinations.status, 'ok')))
       .orderBy(asc(dclWorldDestinations.createdAt)),
+    // Self-deployed Worlds have an active setup, not a managed destination. As in Sync,
+    // don't count a setup awaiting its first deploy, or override a managed World's status.
+    // afterDeploy also creates a setup. Match its entity against deployment history so a
+    // disconnected managed World stays disconnected without querying Worlds on public reads.
+    db
+      .select({
+        sceneId: locationSetups.virviSceneId,
+        worldName: analyticsScenes.worldName,
+        base: analyticsScenes.baseParcel,
+      })
+      .from(locationSetups)
+      .innerJoin(analyticsScenes, eq(analyticsScenes.id, locationSetups.analyticsSceneId))
+      .leftJoin(dclWorldDestinations, eq(dclWorldDestinations.worldName, analyticsScenes.worldName))
+      .leftJoin(sceneDeployments, and(
+        eq(sceneDeployments.platform, 'decentraland'),
+        eq(sceneDeployments.catalystEntityId, locationSetups.deploymentEntityId),
+      ))
+      .where(and(
+        inArray(locationSetups.virviSceneId, uniqueIds),
+        isNull(locationSetups.endedAt),
+        isNotNull(locationSetups.deploymentEntityId),
+        eq(analyticsScenes.kind, 'world'),
+        eq(analyticsScenes.isPreview, false),
+        isNull(dclWorldDestinations.id),
+        isNull(sceneDeployments.id),
+      ))
+      .orderBy(asc(locationSetups.startedAt)),
     db
       .select({
         sceneId: hyperfyWorlds.sceneId,
@@ -101,7 +128,9 @@ export async function livePlacesByScene(sceneIds: string[]): Promise<Map<string,
     }
   }
 
-  for (const row of dclRows) {
+  // SDK Worlds can span thousands of parcels. Only their name and base are needed.
+  const linkedWorlds = sdkWorlds.map((world) => ({ ...world, kind: 'world' as const, parcels: [] }))
+  for (const row of [...dclRows, ...linkedWorlds]) {
     const list = result.get(row.sceneId)
     if (!list) continue
     if (row.kind === 'world') {

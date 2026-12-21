@@ -8,11 +8,13 @@ import {
   dclWorldDestinations,
   hyperfyWorlds,
   sceneCollaborators,
+  sceneDeployments,
   scenePresets,
   sceneRoles,
   scenes,
   venues,
 } from '../src/db/schema.js'
+import { linkWorldLocation, unlinkLocationSetup } from '../src/setup/setups.js'
 import { livePlacesForScene } from '../src/venues/places.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, randomWallet, testApp, tokenFor } from './helpers/factories.js'
@@ -177,6 +179,52 @@ describe('LIV-291: Scene Venue tab, live places read, listing gate, owner-only a
     expect(pub.json().venues).toHaveLength(1)
     expect(pub.json().venues[0].places).toEqual(places)
     expect(pub.json().venues[0].platforms.sort()).toEqual(['ar', 'decentraland', 'hyperfy'])
+  })
+
+  it('lets a live SDK World appear in Venue settings and on the public booking page until unlinked', async () => {
+    const owner = await createUser()
+    const { scene } = await createScene(owner, 'SDK City')
+    const link = { world: 'sdkcity.dcl.eth', virviSceneId: scene.id, hostUserId: owner.id, title: scene.name }
+    await linkWorldLocation({ ...link, entityId: null })
+    expect(await livePlacesForScene(scene.id)).toEqual([])
+
+    const setup = await linkWorldLocation({ ...link, entityId: 'sdk-entity', base: '2,3' })
+    const places = [{
+      kind: 'dcl_world', label: link.world, detail: '2,3',
+      url: 'https://decentraland.org/play/?realm=sdkcity.dcl.eth',
+    }]
+    const settings = await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}/venue`, headers: as(owner) })
+    expect(settings.json().places).toEqual(places)
+    const created = await app.inject({
+      method: 'POST', url: '/api/venues', headers: as(owner),
+      payload: { sceneId: scene.id, name: 'SDK Gardens', slug: 'sdk-gardens', isListed: true },
+    })
+    expect(created.statusCode).toBe(201)
+    const page = await app.inject({ method: 'GET', url: '/api/public/venues/by-slug/sdk-gardens' })
+    expect(page.json().venue).toMatchObject({ platforms: ['decentraland'], places })
+
+    await unlinkLocationSetup(setup.id, scene.id)
+    expect(await livePlacesForScene(scene.id)).toEqual([])
+  })
+
+  it('does not duplicate managed Worlds or revive failed or disconnected destinations via their setups', async () => {
+    const owner = await createUser()
+    const { scene } = await createScene(owner, 'Managed World')
+    const link = { world: 'managed.dcl.eth', virviSceneId: scene.id, hostUserId: owner.id, title: scene.name, entityId: 'managed-entity' }
+    await linkWorldLocation(link)
+    const [dest] = await db.insert(dclWorldDestinations).values({
+      sceneId: scene.id, ownerUserId: owner.id, ownerWallet: randomWallet(), kind: 'world',
+      worldName: link.world, base: '0,0', parcels: ['0,0'], mode: 'virvi', status: 'ok',
+    }).returning()
+    expect(await livePlacesForScene(scene.id)).toHaveLength(1)
+    await db.update(dclWorldDestinations).set({ status: 'unreachable' }).where(eq(dclWorldDestinations.id, dest.id))
+    expect(await livePlacesForScene(scene.id)).toEqual([])
+    await db.insert(sceneDeployments).values({
+      sceneId: scene.id, platform: 'decentraland', status: 'deployed', deploymentType: 'world',
+      target: { world: link.world }, catalystEntityId: link.entityId, destinationId: dest.id,
+    })
+    await db.delete(dclWorldDestinations).where(eq(dclWorldDestinations.id, dest.id))
+    expect(await livePlacesForScene(scene.id)).toEqual([])
   })
 
   it('refuses to list a venue with no live places (both on create and on update), while allowing unlisted creation', async () => {
