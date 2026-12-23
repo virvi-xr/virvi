@@ -16,6 +16,11 @@ import { authenticate } from '../middleware/auth.js'
 import { validateHandle } from '../proof/handles.js'
 import { loadProofOgCardInput, renderProofOgCardPng } from '../proof/og-card.js'
 import {
+  renderProofLandingOgCardPng,
+  renderProofVerifyOgCardPng,
+  renderWelcomeDropOgCardPng,
+} from '../og/cards.js'
+import {
   getTransparencyCheckpoint,
   getTransparencyConsistencyProof,
   getTransparencyInclusionProof,
@@ -52,6 +57,7 @@ import {
   verifyOrgStatementServerAssisted,
 } from '../proof/orgs.js'
 import { getUserWelcomeDropStatus } from '../proof/welcome-drop/service.js'
+import { runWelcomeDropPrecheck, type WelcomeDropPrecheckRequest } from '../proof/welcome-drop/precheck.js'
 import {
   disarmDuressEvents,
   getDuressConfigForOwner,
@@ -1969,6 +1975,68 @@ export default async function proofRoutes(app: FastifyInstance) {
     async (_request, reply) => {
       const status = await getUserWelcomeDropStatus(null)
       return reply.send(status)
+    },
+  )
+
+  app.post(
+    '/welcome-drop/precheck',
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const body = (request.body ?? {}) as { kind?: unknown; value?: unknown }
+      const kind = body.kind
+      const value = typeof body.value === 'string' ? body.value.trim().slice(0, 200) : ''
+      if (kind !== 'wallet' && kind !== 'github' && kind !== 'domain' && kind !== 'discord_id') {
+        return reply.status(400).send({ error: 'Invalid precheck kind' })
+      }
+      if (!value) {
+        return reply.status(400).send({ error: 'Value is required' })
+      }
+      const result = await runWelcomeDropPrecheck({ kind, value } as WelcomeDropPrecheckRequest)
+      return reply.send(result)
+    },
+  )
+
+  app.get(
+    '/welcome-drop/og.png',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (_request, reply) => {
+      const status = await getUserWelcomeDropStatus(null).catch(() => ({ enabled: false as const }))
+      const png = await renderWelcomeDropOgCardPng({
+        enabled: status.enabled,
+        amountMana: (status.enabled ? status.amountMana : undefined) ?? 100,
+        maxClaims: (status.enabled ? status.maxClaims : undefined) ?? 50,
+        slotsClaimed: (status.enabled ? status.slotsClaimed : undefined) ?? 0,
+        slotsRemaining: (status.enabled ? status.slotsRemaining : undefined) ?? 50,
+        paused: (status.enabled ? status.paused : undefined) ?? false,
+      })
+      return reply
+        .header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+        .type('image/png')
+        .send(png)
+    },
+  )
+
+  app.get(
+    '/og/landing.png',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (_request, reply) => {
+      const png = await renderProofLandingOgCardPng()
+      return reply
+        .header('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
+        .type('image/png')
+        .send(png)
+    },
+  )
+
+  app.get(
+    '/og/verify.png',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (_request, reply) => {
+      const png = await renderProofVerifyOgCardPng()
+      return reply
+        .header('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
+        .type('image/png')
+        .send(png)
     },
   )
 }

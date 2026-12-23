@@ -11,6 +11,7 @@ import {
   WELCOME_DROP_COPY,
   type PublicWelcomeDropStatus,
 } from '@/lib/welcome-drop-copy'
+import { WelcomeDropEligibilityChecker } from './WelcomeDropEligibilityChecker'
 
 const CONTRACT_SOURCE_URL =
   'https://github.com/virvi-xr/virvi/blob/main/contracts/src/VirviProofWelcomeDrop.sol'
@@ -219,6 +220,13 @@ export function WelcomeDropPublicClient() {
             </a>
           </div>
         </header>
+
+        {/* Interactive Step-by-Step Eligibility Check */}
+        <WelcomeDropEligibilityChecker
+          locale={activeLocale}
+          status={status}
+          ctaStartLabel={c.ctaStart}
+        />
 
         {/* Eligibility requirements */}
         <section aria-labelledby="elig-heading" className="space-y-4">

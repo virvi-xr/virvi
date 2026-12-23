@@ -13,7 +13,8 @@ import { ContinuityWarningBanner } from '@/components/ContinuityWarningBanner'
 const inter = Inter({ subsets: ['latin', 'latin-ext', 'cyrillic'], variable: '--font-inter', display: 'swap' })
 const mono = JetBrains_Mono({ subsets: ['latin', 'latin-ext', 'cyrillic'], variable: '--font-jetbrains-mono', display: 'swap' })
 
-const description = 'Run your metaverse scenes from one dashboard, and advertise on screens and billboards in live Decentraland scenes.'
+const description =
+  'Spatial worlds, live Decentraland venues, NFT holder allowlists, giveaways, and cryptographic identity verification with Virvi Proof.'
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://virvi.io'),
@@ -21,8 +22,19 @@ export const metadata: Metadata = {
   description,
   icons: { icon: [{ url: '/favicon.ico', sizes: '32x32' }, { url: '/virvi-symbol.svg', type: 'image/svg+xml' }], apple: '/apple-touch-icon.png' },
   manifest: '/site.webmanifest',
-  openGraph: { title: 'Virvi', description, siteName: 'Virvi', images: [{ url: '/og.png', width: 1200, height: 630, alt: 'Virvi' }] },
-  twitter: { card: 'summary_large_image', images: ['/og.png'] },
+  openGraph: {
+    type: 'website',
+    title: 'Virvi — Spatial Worlds, Live Venues & Cryptographic Identity',
+    description,
+    siteName: 'Virvi',
+    images: [{ url: '/og.png', width: 1200, height: 630, alt: 'Virvi — Spatial Worlds, Live Venues & Cryptographic Identity' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Virvi — Spatial Worlds, Live Venues & Cryptographic Identity',
+    description,
+    images: ['/og.png'],
+  },
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

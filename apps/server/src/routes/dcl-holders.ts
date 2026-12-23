@@ -14,6 +14,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
+  getHoldersNetworkInfo,
   HOLDERS_COLLECTION_ITEM_ID,
   normalizeHoldersNetwork,
   parseNftLookupInput,
@@ -25,6 +26,7 @@ import {
   type DclItemRefreshResponse,
   type HoldersNetwork,
 } from '@virvixr/shared'
+import { renderHolderSnapshotOgCardPng } from '../og/cards.js'
 import { verifiedWalletsOf } from '../analytics/claims.js'
 import { authenticate } from '../middleware/auth.js'
 import {
@@ -788,6 +790,45 @@ export default async function dclHoldersRoutes(app: FastifyInstance) {
           })
         }
         return reply.send(result)
+      } catch (err) {
+        return handleHoldersError(err, request, reply)
+      }
+    },
+  )
+
+  /**
+   * GET /api/public/dcl-holders/:slug/og.png
+   * Renders a 1200x630 social preview card for a public eligibility snapshot (returns 404 if private/revoked).
+   * Never reveals private wallet addresses or purchase prices.
+   */
+  app.get<{ Params: { slug: string } }>(
+    '/api/public/dcl-holders/:slug/og.png',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const snap = await getPublicSnapshot(request.params.slug)
+        if (!snap) {
+          return reply.status(404).send({ error: 'snapshot_not_found', message: 'Eligibility page not found.' })
+        }
+        const netInfo = getHoldersNetworkInfo(snap.network)
+        const itemLabel =
+          snap.itemName ??
+          snap.collectionName ??
+          (snap.itemId === HOLDERS_COLLECTION_ITEM_ID
+            ? `${snap.contractAddress.slice(0, 6)}…${snap.contractAddress.slice(-4)}`
+            : `Item #${snap.itemId}`)
+        const png = await renderHolderSnapshotOgCardPng({
+          title: snap.title,
+          networkLabel: netInfo.shortLabel,
+          itemLabel,
+          collectionName: snap.collectionName,
+          walletCount: snap.walletCount,
+          slug: snap.slug,
+        })
+        return reply
+          .header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
+          .type('image/png')
+          .send(png)
       } catch (err) {
         return handleHoldersError(err, request, reply)
       }

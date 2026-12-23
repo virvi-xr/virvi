@@ -51,7 +51,12 @@ import communityStreamRoutes from './routes/community-streams.js'
 import externalEventRoutes from './routes/external-events.js'
 import publicEventRoutes, { publicEvent, withEventMeta } from './routes/public-events.js'
 import dmcaRoutes from './routes/dmca.js'
+import { getHoldersNetworkInfo, HOLDERS_COLLECTION_ITEM_ID } from '@virvixr/shared'
 import { buildProofProfileCacheVersion, loadProofOgCardInput, withProofProfileMeta } from './proof/og-card.js'
+import { buildWelcomeDropMetaCopy, injectSocialMeta } from './og/cards.js'
+import { getUserWelcomeDropStatus } from './proof/welcome-drop/service.js'
+import { getLiveChallenge, getProofArtifactByShortCode } from './proof/service.js'
+import { getPublicSnapshot } from './dcl-holders/snapshots.js'
 import sceneCodeRoutes from './routes/scene-code.js'
 import sceneCodeBuildRoutes from './routes/scene-code-build.js'
 import billingRoutes from './routes/billing.js'
@@ -687,9 +692,41 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/venues/:slug', (_request, reply) => reply.sendFile('venues/_/index.html'))
     app.get('/venues/:slug/', (_request, reply) => reply.sendFile('venues/_/index.html'))
 
-    // Decentraland Item Holders shareable eligibility page (/holders/<slug>, LIV-332): one exported page at holders/_/
-    app.get('/holders/:slug', (_request, reply) => reply.sendFile('holders/_/index.html'))
-    app.get('/holders/:slug/', (_request, reply) => reply.sendFile('holders/_/index.html'))
+    // Item / NFT Holders shareable eligibility page (/holders/<slug>, LIV-332): one exported page at holders/_/,
+    // enriched with per-snapshot Open Graph / Twitter / iMessage social card metadata.
+    const holdersPage = async (
+      request: { params: unknown },
+      reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
+    ) => {
+      const slug = (request.params as { slug?: string }).slug
+      const file = resolve(dashboardPath, 'holders/_/index.html')
+      if (!slug || slug === '_' || !existsSync(file)) return reply.sendFile('holders/_/index.html')
+      const snap = await getPublicSnapshot(slug).catch(() => null)
+      if (!snap) return reply.sendFile('holders/_/index.html')
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      const encodedSlug = encodeURIComponent(snap.slug)
+      const netInfo = getHoldersNetworkInfo(snap.network)
+      const itemLabel =
+        snap.itemName ??
+        snap.collectionName ??
+        (snap.itemId === HOLDERS_COLLECTION_ITEM_ID
+          ? `${snap.contractAddress.slice(0, 6)}…${snap.contractAddress.slice(-4)}`
+          : `Item #${snap.itemId}`)
+      return reply.type('text/html; charset=utf-8').send(
+        injectSocialMeta(readFileSync(file, 'utf8'), {
+          pageTitle: `${snap.title} · Virvi Eligibility Check`,
+          ogTitle: `${snap.title} — ${snap.walletCount.toLocaleString('en-US')} Qualifying Wallets`,
+          description: `Check whether your wallet qualifies for ${itemLabel} (${netInfo.shortLabel}) on this frozen Virvi allowlist snapshot. Privacy-preserving lookup.`,
+          pageUrl: `${baseOrigin}/holders/${encodedSlug}/`,
+          ogImageUrl: `${baseOrigin}/api/public/dcl-holders/${encodedSlug}/og.png`,
+          imageAlt: `${snap.title} eligibility check card (${snap.walletCount} qualifying wallets)`,
+          siteName: 'Virvi',
+          themeColor: '#6366f1',
+        }),
+      )
+    }
+    app.get('/holders/:slug', holdersPage)
+    app.get('/holders/:slug/', holdersPage)
 
     // Open Mic performer sign-up & backstage pages (/open-mic/<sessionId>, LIV-288)
     app.get('/open-mic/:sessionId', (_request, reply) => reply.sendFile('open-mic/_/index.html'))
@@ -699,18 +736,97 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/pair/headset/:code', (_request, reply) => reply.sendFile('pair/headset/_/index.html'))
     app.get('/pair/headset/:code/', (_request, reply) => reply.sendFile('pair/headset/_/index.html'))
 
-    // Virvi Proof public profiles (/proof/<handle>, LIV-268): one exported page for every handle at proof/_/,
-    // enriched with per-profile Open Graph / Twitter Card / iMessage meta tags & dynamic 1200x630 PNG card.
+    // Virvi Proof landing (/proof/), Welcome Drop (/proof/welcome-drop/), Verify (/proof/verify/),
+    // public profiles (/proof/<handle>), live challenges (/proof/challenge/<code>), and short links (/proof/v/<code>),
+    // all enriched with tailored Open Graph / Twitter Card / iMessage metadata & 1200x630 PNG cards.
+    const sendWelcomeDropPage = async (
+      reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
+    ) => {
+      const file = resolve(dashboardPath, 'proof/welcome-drop/index.html')
+      if (!existsSync(file)) return reply.sendFile('proof/welcome-drop/index.html')
+      const status = await getUserWelcomeDropStatus(null).catch(() => ({ enabled: false as const }))
+      const copy = buildWelcomeDropMetaCopy({
+        enabled: status.enabled,
+        amountMana: (status.enabled ? status.amountMana : undefined) ?? 100,
+        maxClaims: (status.enabled ? status.maxClaims : undefined) ?? 50,
+        slotsClaimed: (status.enabled ? status.slotsClaimed : undefined) ?? 0,
+        slotsRemaining: (status.enabled ? status.slotsRemaining : undefined) ?? 50,
+        paused: (status.enabled ? status.paused : undefined) ?? false,
+      })
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      return reply.type('text/html; charset=utf-8').send(
+        injectSocialMeta(readFileSync(file, 'utf8'), {
+          pageTitle: copy.pageTitle,
+          ogTitle: copy.ogTitle,
+          description: copy.description,
+          pageUrl: `${baseOrigin}/proof/welcome-drop/`,
+          ogImageUrl: `${baseOrigin}/api/proof/welcome-drop/og.png?v=${encodeURIComponent(copy.cacheVersion)}`,
+          imageAlt: copy.imageAlt,
+          siteName: 'Virvi Proof',
+          themeColor: '#10b981',
+        }),
+      )
+    }
+
+    const sendProofLandingPage = (
+      reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
+    ) => {
+      const file = resolve(dashboardPath, 'proof/index.html')
+      if (!existsSync(file)) return reply.sendFile('proof/index.html')
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      return reply.type('text/html; charset=utf-8').send(
+        injectSocialMeta(readFileSync(file, 'utf8'), {
+          pageTitle: 'Virvi Proof · Cryptographic Identity Verification',
+          ogTitle: 'Virvi Proof — Cryptographic Identity Anyone Can Verify',
+          description:
+            'Free, open-source cryptographic identity verification. Anchor your wallet, Discord, GitHub, X, and domain to passkeys & hardware keys — with post-quantum ML-DSA signing and Silent Duress Protection.',
+          pageUrl: `${baseOrigin}/proof/`,
+          ogImageUrl: `${baseOrigin}/api/proof/og/landing.png?v=1`,
+          imageAlt: 'Virvi Proof cryptographic identity verification overview card',
+          siteName: 'Virvi Proof',
+          themeColor: '#2563eb',
+        }),
+      )
+    }
+
+    const sendProofVerifyPage = (
+      reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
+    ) => {
+      const file = resolve(dashboardPath, 'proof/verify/index.html')
+      if (!existsSync(file)) return reply.sendFile('proof/verify/index.html')
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      return reply.type('text/html; charset=utf-8').send(
+        injectSocialMeta(readFileSync(file, 'utf8'), {
+          pageTitle: 'Verify a Proof · Virvi Proof',
+          ogTitle: 'Verify a Virvi Proof Cryptographic Signature',
+          description:
+            'Independently verify signed Virvi Proof statements, live challenges, and post-quantum ML-DSA signatures directly in your browser.',
+          pageUrl: `${baseOrigin}/proof/verify/`,
+          ogImageUrl: `${baseOrigin}/api/proof/og/verify.png?v=1`,
+          imageAlt: 'Virvi Proof cryptographic verifier card',
+          siteName: 'Virvi Proof',
+          themeColor: '#2563eb',
+        }),
+      )
+    }
+
+    app.get('/proof', (_request, reply) => sendProofLandingPage(reply))
+    app.get('/proof/', (_request, reply) => sendProofLandingPage(reply))
+    app.get('/proof/welcome-drop', (_request, reply) => sendWelcomeDropPage(reply))
+    app.get('/proof/welcome-drop/', (_request, reply) => sendWelcomeDropPage(reply))
+    app.get('/proof/verify', (_request, reply) => sendProofVerifyPage(reply))
+    app.get('/proof/verify/', (_request, reply) => sendProofVerifyPage(reply))
+
     const proofPage = async (
       request: { params: unknown },
       reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
     ) => {
       const h = (request.params as { handle?: string }).handle
-      if (!h || h === 'index.html') return reply.sendFile('proof/index.html')
+      if (!h || h === 'index.html') return sendProofLandingPage(reply)
       if (h === 'index.txt') return reply.sendFile('proof/index.txt')
       if (h === 'manage') return reply.sendFile('proof/manage/index.html')
-      if (h === 'verify') return reply.sendFile('proof/verify/index.html')
-      if (h === 'welcome-drop') return reply.sendFile('proof/welcome-drop/index.html')
+      if (h === 'verify') return sendProofVerifyPage(reply)
+      if (h === 'welcome-drop') return sendWelcomeDropPage(reply)
       if (h.length > 64) return reply.sendFile('proof/_/index.html')
       const file = resolve(dashboardPath, 'proof/_/index.html')
       const card = existsSync(file) ? await loadProofOgCardInput(h).catch(() => null) : null
@@ -726,11 +842,69 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     }
     app.get('/proof/:handle', proofPage)
     app.get('/proof/:handle/', proofPage)
+
     // Virvi Proof live challenges (/proof/challenge/<code>) & short verification links (/proof/v/<code>, LIV-270)
-    app.get('/proof/challenge/:code', (_request, reply) => reply.sendFile('proof/challenge/_/index.html'))
-    app.get('/proof/challenge/:code/', (_request, reply) => reply.sendFile('proof/challenge/_/index.html'))
-    app.get('/proof/v/:code', (_request, reply) => reply.sendFile('proof/v/_/index.html'))
-    app.get('/proof/v/:code/', (_request, reply) => reply.sendFile('proof/v/_/index.html'))
+    const challengePage = async (
+      request: { params: unknown },
+      reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
+    ) => {
+      const code = (request.params as { code?: string }).code
+      const file = resolve(dashboardPath, 'proof/challenge/_/index.html')
+      if (!code || code === '_' || !existsSync(file)) return reply.sendFile('proof/challenge/_/index.html')
+      const ch = await getLiveChallenge(code).catch(() => null)
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      if (!ch) return reply.sendFile('proof/challenge/_/index.html')
+      const encodedHandle = encodeURIComponent(ch.target.handle)
+      const ogImageUrl = `${baseOrigin}/api/proof/profiles/${encodedHandle}/og.png`
+      return reply.type('text/html; charset=utf-8').send(
+        injectSocialMeta(readFileSync(file, 'utf8'), {
+          pageTitle: `Live Identity Challenge for @${ch.target.handle} · Virvi Proof`,
+          ogTitle: `Live Identity Challenge for ${ch.target.displayName} (@${ch.target.handle})`,
+          description:
+            ch.status === 'fulfilled'
+              ? `Signed live cryptographic proof from ${ch.target.displayName} (@${ch.target.handle}). Open to independently verify.`
+              : `Open to sign or verify this live Virvi Proof challenge for ${ch.target.displayName} (@${ch.target.handle}).`,
+          pageUrl: `${baseOrigin}/proof/challenge/${encodeURIComponent(code)}/`,
+          ogImageUrl,
+          imageAlt: `Virvi Proof live challenge card for @${ch.target.handle}`,
+          siteName: 'Virvi Proof',
+          themeColor: '#2563eb',
+        }),
+      )
+    }
+    app.get('/proof/challenge/:code', challengePage)
+    app.get('/proof/challenge/:code/', challengePage)
+
+    const shortProofPage = async (
+      request: { params: unknown },
+      reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
+    ) => {
+      const code = (request.params as { code?: string }).code
+      const file = resolve(dashboardPath, 'proof/v/_/index.html')
+      if (!code || code === '_' || !existsSync(file)) return reply.sendFile('proof/v/_/index.html')
+      const art = await getProofArtifactByShortCode(code).catch(() => null)
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      if (!art) return reply.sendFile('proof/v/_/index.html')
+      const card = await loadProofOgCardInput(art.proof.identity).catch(() => null)
+      const ogImageUrl = card
+        ? `${baseOrigin}/api/proof/profiles/${encodeURIComponent(card.handle)}/og.png?v=${buildProofProfileCacheVersion(card)}`
+        : `${baseOrigin}/api/proof/og/verify.png?v=1`
+      const who = card ? `${card.displayName} (@${card.handle})` : 'a Virvi Proof identity'
+      return reply.type('text/html; charset=utf-8').send(
+        injectSocialMeta(readFileSync(file, 'utf8'), {
+          pageTitle: `Signed Proof from ${who} · Virvi Proof`,
+          ogTitle: `Signed Virvi Proof from ${who}`,
+          description: `Open to independently verify this signed cryptographic proof from ${who} in your browser.`,
+          pageUrl: `${baseOrigin}/proof/v/${encodeURIComponent(code)}/`,
+          ogImageUrl,
+          imageAlt: `Signed Virvi Proof card for ${who}`,
+          siteName: 'Virvi Proof',
+          themeColor: '#2563eb',
+        }),
+      )
+    }
+    app.get('/proof/v/:code', shortProofPage)
+    app.get('/proof/v/:code/', shortProofPage)
 
     // Second Life HUD pairing approval links (/pair/sl/<code>): own page at pair/sl/_/
     app.get('/pair/sl/:code', (_request, reply) => reply.sendFile('pair/sl/_/index.html'))
