@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { verifyProof, type VerificationResult } from '@virvixr/proof-verify'
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
+import DuressRecipientBanner from '@/components/proof/DuressRecipientBanner'
 import VerificationReport from '@/components/proof/VerificationReport'
 import {
   evaluateTrustBook,
@@ -97,7 +98,7 @@ export default function LiveChallengeClient() {
     async (challengeCode: string, silent = false) => {
       if (!silent) setLoading(true)
       try {
-        const data = await fetchLiveChallenge(challengeCode)
+        const data = await fetchLiveChallenge(challengeCode, token)
         setChallenge(data)
         setError(null)
         if (data.status === 'fulfilled' && data.proof) {
@@ -109,10 +110,11 @@ export default function LiveChallengeClient() {
         if (!silent) setLoading(false)
       }
     },
-    [verifyFulfilledProof, t],
+    [verifyFulfilledProof, t, token],
   )
 
   useEffect(() => {
+    if (authLoading) return
     const c = extractChallengeCode()
     setCode(c)
     if (!c) {
@@ -121,7 +123,7 @@ export default function LiveChallengeClient() {
       return
     }
     void load(c)
-  }, [load, t])
+  }, [load, t, authLoading])
 
   // Auto-poll every 3s while pending so recipients see fulfillment automatically
   useEffect(() => {
@@ -409,6 +411,7 @@ export default function LiveChallengeClient() {
             {/* Fulfilled Independent Client-Side Verification */}
             {challenge.status === 'fulfilled' && verification && (
               <>
+                {challenge.duressAlert && <DuressRecipientBanner alert={challenge.duressAlert} />}
                 <VerificationReport
                   result={verification}
                   registryFreshness="live"

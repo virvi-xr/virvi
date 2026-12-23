@@ -4506,6 +4506,79 @@ export const identityChallenges = pgTable('identity_challenges', {
 }))
 
 /**
+ * Private Duress Proof / Silent Alarm configuration for a Virvi Proof identity.
+ * NEVER exposed in public manifests or proof artifacts — a duress proof looks 100% identical
+ * to a normal proof on the sender's screen and to any unauthenticated/untrusted verifier.
+ */
+export const identityDuressConfigs = pgTable('identity_duress_configs', {
+  identityId: uuid('identity_id').primaryKey().references(() => identities.id, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').notNull().default(false),
+  /** Optional designated WebAuthn credential whose use silently triggers duress. */
+  duressCredentialId: uuid('duress_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  /** AES-256-GCM encrypted safe-word phrase matched case-insensitively against signed context/description. */
+  secretPhraseEnc: text('secret_phrase_enc'),
+  /** Up to 5 trusted emergency contacts notified out-of-band & shown the recipient-only verify alert. */
+  emergencyContacts: jsonb('emergency_contacts')
+    .$type<Array<{ email: string; label?: string }>>()
+    .notNull()
+    .default(sql`'[]'::jsonb`),
+  /** Also notify active Virvi Proof Guardians and let them see the recipient-only verify alert. */
+  notifyGuardians: boolean('notify_guardians').notNull().default(true),
+  /** Optional Discord or custom HTTPS webhook URL for instant out-of-band alerts. */
+  webhookUrl: text('webhook_url'),
+  /** Private instructions shown only to trusted emergency contacts/guardians when triggered. */
+  customInstructions: text('custom_instructions'),
+  /** Include silent server IP city/region and pre-authorized GPS (never triggers a browser prompt). */
+  includeLocation: boolean('include_location').notNull().default(true),
+  /** Silently pause destructive identity mutations while a duress event is active. */
+  softLockOnTrigger: boolean('soft_lock_on_trigger').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * Private log of triggered Duress Proof / Silent Alarm incidents.
+ * Links to the issued proof (`proofShortCode` / `challengeCode`) so signed-in trusted recipients
+ * (never the owner or public callers) see the silent alert when verifying that proof link.
+ */
+export const identityDuressEvents = pgTable('identity_duress_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  status: text('status').$type<'active' | 'resolved'>().notNull().default('active'),
+  triggerType: text('trigger_type').$type<'duress_passkey' | 'secret_phrase' | 'both'>().notNull(),
+  credentialId: uuid('credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  proofId: text('proof_id'),
+  proofShortCode: text('proof_short_code'),
+  challengeCode: text('challenge_code'),
+  proofSummary: jsonb('proof_summary')
+    .$type<{ mode?: string; purpose?: string; recipient?: string; platform?: string; description?: string }>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  locationData: jsonb('location_data').$type<{
+    ipCity?: string | null
+    ipRegion?: string | null
+    ipCountry?: string | null
+    ipLat?: number | null
+    ipLon?: number | null
+    gpsLat?: number | null
+    gpsLon?: number | null
+    gpsAccuracyM?: number | null
+    capturedAt?: string | null
+  } | null>(),
+  alertsSent: jsonb('alerts_sent')
+    .$type<{ emailsSent: number; webhookSent: boolean; guardiansNotified: number }>()
+    .notNull()
+    .default(sql`'{"emailsSent":0,"webhookSent":false,"guardiansNotified":0}'::jsonb`),
+  triggeredAt: timestamp('triggered_at', { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  resolvedByCredentialId: uuid('resolved_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+}, (t) => ({
+  identityStatusIdx: index('identity_duress_events_identity_status_idx').on(t.identityId, t.status),
+  shortCodeIdx: index('identity_duress_events_short_code_idx').on(t.proofShortCode),
+  challengeCodeIdx: index('identity_duress_events_challenge_code_idx').on(t.challengeCode),
+}))
+
+/**
  * External account & domain bindings for Virvi Proof identities (LIV-271).
  *
  * A wallet or external account is NEVER an identity or signing credential:

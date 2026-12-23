@@ -342,10 +342,57 @@ export interface TrustBookAlert {
   message: string
 }
 
+export interface DuressEmergencyContact {
+  email: string
+  label?: string
+}
+
+export interface DuressConfigDto {
+  enabled: boolean
+  duressCredentialId: string | null
+  hasSecretPhrase: boolean
+  emergencyContacts: DuressEmergencyContact[]
+  notifyGuardians: boolean
+  hasWebhook: boolean
+  webhookUrlMasked: string | null
+  customInstructions: string | null
+  includeLocation: boolean
+  softLockOnTrigger: boolean
+  activeEventCount: number
+  lastTriggeredAt: string | null
+  updatedAt: string | null
+}
+
+export interface DuressRecipientAlertDto {
+  eventId: string
+  status: 'active' | 'resolved'
+  handle: string
+  displayName: string
+  triggeredAt: string
+  resolvedAt: string | null
+  customInstructions: string | null
+  locationSummary: string | null
+  mapsUrl: string | null
+  proofSummary: {
+    mode?: string
+    purpose?: string
+    recipient?: string
+    platform?: string
+    description?: string
+  }
+}
+
+export interface ClientGeoPayload {
+  lat: number
+  lon: number
+  accuracyM?: number
+}
+
 export interface LiveChallengeData {
   challengeCode: string
   status: 'pending' | 'fulfilled' | 'expired'
   requirePostQuantum?: boolean
+  duressAlert?: DuressRecipientAlertDto
   target: {
     id?: string
     urn: string
@@ -556,14 +603,21 @@ export function fetchPublicManifest(handleOrUrn: string): Promise<PublicKeyManif
   return proofJson<PublicKeyManifestV1>(`/api/proof/profiles/${encodeURIComponent(handleOrUrn)}/manifest.json`)
 }
 
-export function fetchProofArtifactByShortCode(shortCode: string): Promise<{
+export function fetchProofArtifactByShortCode(
+  shortCode: string,
+  token?: string | null,
+): Promise<{
   shortCode: string
   mode: 'quick' | 'live'
   proof: VirviProofArtifact
   createdAt: string
   retainUntil: string
+  duressAlert?: DuressRecipientAlertDto
 }> {
-  return proofJson(`/api/proof/artifacts/${encodeURIComponent(shortCode)}`)
+  return proofJson(
+    `/api/proof/artifacts/${encodeURIComponent(shortCode)}`,
+    token ? { headers: authHeader(token) } : undefined,
+  )
 }
 
 export function createLiveChallenge(input: {
@@ -581,8 +635,42 @@ export function createLiveChallenge(input: {
   })
 }
 
-export function fetchLiveChallenge(challengeCode: string): Promise<LiveChallengeData> {
-  return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}`)
+export function fetchLiveChallenge(
+  challengeCode: string,
+  token?: string | null,
+): Promise<LiveChallengeData> {
+  return proofJson(
+    `/api/proof/challenges/${encodeURIComponent(challengeCode)}`,
+    token ? { headers: authHeader(token) } : undefined,
+  )
+}
+
+/**
+ * Reads browser GPS coordinates ONLY if geolocation permission is ALREADY `granted`.
+ * Never prompts the user, ensuring zero suspicious browser popups during duress signing.
+ */
+export async function getPreAuthorizedGpsSilently(): Promise<ClientGeoPayload | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation || !navigator.permissions?.query) {
+    return null
+  }
+  try {
+    const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName })
+    if (status.state !== 'granted') return null
+    return await new Promise<ClientGeoPayload | null>((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) =>
+          resolve({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            ...(Number.isFinite(pos.coords.accuracy) ? { accuracyM: Math.round(pos.coords.accuracy) } : {}),
+          }),
+        () => resolve(null),
+        { timeout: 1500, maximumAge: 60_000, enableHighAccuracy: true },
+      )
+    })
+  } catch {
+    return null
+  }
 }
 
 export function fetchPqCredentialVault(
@@ -764,12 +852,15 @@ export async function respondToLiveChallenge(
     if (!identityId) {
       throw new Error('Unable to resolve identity ID for post-quantum vault lookup')
     }
-    const { assertion, pqSignatures } = await completeV2SigningClientSide({
-      token,
-      identityId,
-      started,
-      pqPassphrase: opts?.pqPassphrase,
-    })
+    const [{ assertion, pqSignatures }, clientGeo] = await Promise.all([
+      completeV2SigningClientSide({
+        token,
+        identityId,
+        started,
+        pqPassphrase: opts?.pqPassphrase,
+      }),
+      getPreAuthorizedGpsSilently(),
+    ])
     return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}/respond`, {
       method: 'POST',
       headers: authHeader(token),
@@ -777,16 +868,24 @@ export async function respondToLiveChallenge(
         ceremonyId: started.ceremonyId,
         ...(assertion ? { response: assertion } : {}),
         pqSignatures,
+        ...(clientGeo ? { clientGeo } : {}),
       }),
     })
   }
 
-  const assertion = await startAuthentication({ optionsJSON: started.options! })
+  const [assertion, clientGeo] = await Promise.all([
+    startAuthentication({ optionsJSON: started.options! }),
+    getPreAuthorizedGpsSilently(),
+  ])
 
   return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}/respond`, {
     method: 'POST',
     headers: authHeader(token),
-    body: JSON.stringify({ ceremonyId: started.ceremonyId, response: assertion }),
+    body: JSON.stringify({
+      ceremonyId: started.ceremonyId,
+      response: assertion,
+      ...(clientGeo ? { clientGeo } : {}),
+    }),
   })
 }
 
@@ -856,12 +955,15 @@ export async function generateQuickProof(
   })
 
   if (started.proofVersion === 2) {
-    const { assertion, pqSignatures } = await completeV2SigningClientSide({
-      token,
-      identityId: input.identityId,
-      started,
-      pqPassphrase,
-    })
+    const [{ assertion, pqSignatures }, clientGeo] = await Promise.all([
+      completeV2SigningClientSide({
+        token,
+        identityId: input.identityId,
+        started,
+        pqPassphrase,
+      }),
+      getPreAuthorizedGpsSilently(),
+    ])
     return proofJson('/api/proof/quick/complete', {
       method: 'POST',
       headers: authHeader(token),
@@ -869,16 +971,24 @@ export async function generateQuickProof(
         ceremonyId: started.ceremonyId,
         ...(assertion ? { response: assertion } : {}),
         pqSignatures,
+        ...(clientGeo ? { clientGeo } : {}),
       }),
     })
   }
 
-  const assertion = await startAuthentication({ optionsJSON: started.options! })
+  const [assertion, clientGeo] = await Promise.all([
+    startAuthentication({ optionsJSON: started.options! }),
+    getPreAuthorizedGpsSilently(),
+  ])
 
   return proofJson('/api/proof/quick/complete', {
     method: 'POST',
     headers: authHeader(token),
-    body: JSON.stringify({ ceremonyId: started.ceremonyId, response: assertion }),
+    body: JSON.stringify({
+      ceremonyId: started.ceremonyId,
+      response: assertion,
+      ...(clientGeo ? { clientGeo } : {}),
+    }),
   })
 }
 
@@ -946,7 +1056,9 @@ export async function performStepUp(
     | 'recovery_method_add'
     | 'recovery_method_revoke'
     | 'recovery_object'
-    | 'incident_publish',
+    | 'incident_publish'
+    | 'duress_update'
+    | 'duress_disarm',
   targetId?: string,
   targetKind: 'credential' | 'binding' | 'recovery_method' | 'recovery_request' = 'credential',
   excludeCredentialId?: string,
@@ -1757,4 +1869,63 @@ export async function downloadIdentityExportZip(token: string, identityId: strin
   a.download = `virvi-proof-${handle}-export.zip`
   a.click()
   URL.revokeObjectURL(url)
+}
+
+// ── Duress Protection / Silent Alarm ────────────────────────────────────────
+
+export function fetchDuressConfig(
+  token: string,
+  identityId: string,
+): Promise<{ duress: DuressConfigDto }> {
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/duress`, {
+    headers: authHeader(token),
+  })
+}
+
+export async function updateDuressConfigWithStepUp(
+  token: string,
+  identityId: string,
+  input: {
+    enabled?: boolean
+    duressCredentialId?: string | null
+    secretPhrase?: string | null
+    emergencyContacts?: DuressEmergencyContact[]
+    notifyGuardians?: boolean
+    webhookUrl?: string | null
+    customInstructions?: string | null
+    includeLocation?: boolean
+    softLockOnTrigger?: boolean
+  },
+): Promise<{ duress: DuressConfigDto }> {
+  const stepUp = await performStepUp(token, identityId, 'duress_update')
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/duress`, {
+    method: 'PUT',
+    headers: authHeader(token),
+    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, ...input }),
+  })
+}
+
+export async function sendDuressTestDrill(
+  token: string,
+  identityId: string,
+): Promise<{ ok: true; emailsSent: number; webhookSent: boolean; guardiansNotified: number }> {
+  const clientGeo = await getPreAuthorizedGpsSilently()
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/duress/test`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify(clientGeo ? { clientGeo } : {}),
+  })
+}
+
+export async function disarmDuressWithStepUp(
+  token: string,
+  identityId: string,
+  sendAllClear = true,
+): Promise<{ ok: true; resolvedCount: number; allClearEmailsSent: number; allClearWebhookSent: boolean }> {
+  const stepUp = await performStepUp(token, identityId, 'duress_disarm')
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/duress/disarm`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, sendAllClear }),
+  })
 }

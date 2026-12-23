@@ -53,12 +53,21 @@ import {
 } from '../proof/orgs.js'
 import { getUserWelcomeDropStatus } from '../proof/welcome-drop/service.js'
 import {
+  disarmDuressEvents,
+  getDuressConfigForOwner,
+  sendDuressTestDrill,
+  upsertDuressConfig,
+  type ClientGeoInput,
+  type UpsertDuressConfigInput,
+} from '../proof/duress.js'
+import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
   completeExternalBinding,
   completeLiveChallengeResponse,
   completeQuickProof,
   completeRecoveryMethodEnrollment,
+  consumeDuressStepUp,
   createLiveChallenge,
   exportIdentityArchive,
   finishCredentialEnrollment,
@@ -103,6 +112,24 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const CEREMONY_RATE_LIMIT = { max: 20, timeWindow: '1 minute' }
 const PUBLIC_LOOKUP_RATE_LIMIT = { max: 60, timeWindow: '1 minute' }
+
+/**
+ * Safely resolves an optional signed-in user ID from the Authorization header on public proof
+ * verify endpoints without ever rejecting or altering unauthenticated requests.
+ */
+async function resolveOptionalViewerUserId(request: FastifyRequest): Promise<string | null> {
+  const auth = request.headers.authorization
+  if (typeof auth !== 'string' || !auth.toLowerCase().startsWith('bearer ')) return null
+  try {
+    const payload = await request.jwtVerify<{ id?: string; guest?: boolean; trial?: boolean; kind?: string }>()
+    if (!payload?.id || payload.guest || payload.trial || payload.kind === 'scene' || payload.kind === 'trial') {
+      return null
+    }
+    return payload.id
+  } catch {
+    return null
+  }
+}
 
 async function requireInteractiveAccount(request: FastifyRequest, reply: FastifyReply) {
   await authenticate(request, reply)
@@ -205,7 +232,11 @@ export default async function proofRoutes(app: FastifyInstance) {
     '/artifacts/:shortCode',
     { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
     async (request, reply) => {
-      const artifact = await getProofArtifactByShortCode(request.params.shortCode)
+      const viewerUserId = await resolveOptionalViewerUserId(request)
+      if (request.headers.authorization) {
+        reply.header('Cache-Control', 'private, no-store')
+      }
+      const artifact = await getProofArtifactByShortCode(request.params.shortCode, viewerUserId)
       if (!artifact) {
         return reply.status(404).send({
           error: 'artifact_not_found',
@@ -294,7 +325,11 @@ export default async function proofRoutes(app: FastifyInstance) {
     { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
     async (request, reply) => {
       reply.header('Referrer-Policy', 'no-referrer')
-      const challenge = await getLiveChallenge(request.params.challengeCode)
+      const viewerUserId = await resolveOptionalViewerUserId(request)
+      if (request.headers.authorization) {
+        reply.header('Cache-Control', 'private, no-store')
+      }
+      const challenge = await getLiveChallenge(request.params.challengeCode, viewerUserId)
       if (!challenge) {
         return reply.status(404).send({
           error: 'challenge_not_found',
@@ -340,6 +375,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       ceremonyId?: string
       response?: AuthenticationResponseJSON
       pqSignatures?: VirviProofV2PqSignature[]
+      clientGeo?: ClientGeoInput | null
     }
   }>(
     '/challenges/:challengeCode/respond',
@@ -353,6 +389,8 @@ export default async function proofRoutes(app: FastifyInstance) {
           ceremonyId: body.ceremonyId ?? '',
           response: body.response,
           pqSignatures: Array.isArray(body.pqSignatures) ? body.pqSignatures : undefined,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          clientGeo: body.clientGeo ?? null,
         })
         return reply.status(201).send(result)
       } catch (err) {
@@ -846,6 +884,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       ceremonyId?: string
       response?: AuthenticationResponseJSON
       pqSignatures?: VirviProofV2PqSignature[]
+      clientGeo?: ClientGeoInput | null
     }
   }>(
     '/quick/complete',
@@ -858,6 +897,8 @@ export default async function proofRoutes(app: FastifyInstance) {
           ceremonyId: body.ceremonyId ?? '',
           response: body.response,
           pqSignatures: Array.isArray(body.pqSignatures) ? body.pqSignatures : undefined,
+          headers: request.headers as Record<string, string | string[] | undefined>,
+          clientGeo: body.clientGeo ?? null,
         })
         return reply.status(201).send(result)
       } catch (err) {
@@ -1812,6 +1853,102 @@ export default async function proofRoutes(app: FastifyInstance) {
         expectedContentSha256: body.expectedContentSha256,
       })
       return reply.send(result)
+    },
+  )
+
+  // ── Virvi Proof Duress Protection / Silent Alarm ────────────────────────
+
+  app.get<{ Params: { id: string } }>(
+    '/identities/:id/duress',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
+      try {
+        const duress = await getDuressConfigForOwner(request.user.id, request.params.id)
+        return reply.send({ duress })
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.put<{
+    Params: { id: string }
+    Body: UpsertDuressConfigInput & { stepUpToken?: string }
+  }>(
+    '/identities/:id/duress',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
+      try {
+        const body = (request.body ?? {}) as UpsertDuressConfigInput & { stepUpToken?: string }
+        await consumeDuressStepUp({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          expectedAction: 'duress_update',
+        })
+        const duress = await upsertDuressConfig({
+          userId: request.user.id,
+          identityId: request.params.id,
+          input: body,
+        })
+        return reply.send({ duress })
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { clientGeo?: ClientGeoInput | null }
+  }>(
+    '/identities/:id/duress/test',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: { max: 5, timeWindow: '5 minutes' } } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
+      try {
+        const body = request.body ?? {}
+        const delivery = await sendDuressTestDrill(
+          request.user.id,
+          request.params.id,
+          request.headers as Record<string, string | string[] | undefined>,
+          body.clientGeo ?? null,
+        )
+        return reply.send({ ok: true, ...delivery })
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { stepUpToken?: string; sendAllClear?: boolean }
+  }>(
+    '/identities/:id/duress/disarm',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
+      try {
+        const body = request.body ?? {}
+        const { credentialId } = await consumeDuressStepUp({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          expectedAction: 'duress_disarm',
+        })
+        const result = await disarmDuressEvents({
+          userId: request.user.id,
+          identityId: request.params.id,
+          resolvedByCredentialId: credentialId,
+          sendAllClear: body.sendAllClear !== false,
+        })
+        return reply.send({ ok: true, ...result })
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
     },
   )
 

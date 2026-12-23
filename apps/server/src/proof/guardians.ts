@@ -16,6 +16,7 @@ import {
   identitySecurityEvents,
 } from '../db/schema.js'
 import { computeEventHash } from './canonical.js'
+import { isIdentityDuressSoftLocked } from './duress.js'
 import { ProofError, getPublicKeyManifest } from './service.js'
 
 let guardianRecoveryClock: (() => Date) | null = null
@@ -83,6 +84,13 @@ export async function registerGuardianSet(params: {
   commitment: unknown
 }) {
   const identity = await requireOwnedIdentity(params.userId, params.identityId)
+  if (await isIdentityDuressSoftLocked(identity.id)) {
+    throw new ProofError(
+      403,
+      'security_hold',
+      'This security setting is temporarily paused for verification. Please try again later.',
+    )
+  }
   const subjectManifest = (await getPublicKeyManifest(identity.urn)) as unknown as PublicKeyManifestV1
 
   const [currentActive] = await db

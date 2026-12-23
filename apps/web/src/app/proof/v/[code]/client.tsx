@@ -2,12 +2,15 @@
 
 import { useEffect, useState } from 'react'
 import { verifyProof, type VerificationResult } from '@virvixr/proof-verify'
+import DuressRecipientBanner from '@/components/proof/DuressRecipientBanner'
 import VerificationReport from '@/components/proof/VerificationReport'
+import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
 import {
   evaluateTrustBook,
   fetchProofArtifactByShortCode,
   fetchPublicManifest,
+  type DuressRecipientAlertDto,
   type TrustBookAlert,
 } from '@/lib/proof'
 
@@ -26,9 +29,11 @@ function extractShortCode(): string {
 
 export default function ShortProofVerifyClient() {
   const { t } = useI18n()
+  const { token, loading: authLoading } = useAuth()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<VerificationResult | null>(null)
+  const [duressAlert, setDuressAlert] = useState<DuressRecipientAlertDto | null>(null)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [incidentCount, setIncidentCount] = useState(0)
   const [disputedBindingCount, setDisputedBindingCount] = useState(0)
@@ -37,6 +42,7 @@ export default function ShortProofVerifyClient() {
   const [trustAlerts, setTrustAlerts] = useState<TrustBookAlert[]>([])
 
   useEffect(() => {
+    if (authLoading) return
     const code = extractShortCode()
     if (!code) {
       setLoading(false)
@@ -44,7 +50,7 @@ export default function ShortProofVerifyClient() {
       return
     }
     let cancelled = false
-    fetchProofArtifactByShortCode(code)
+    fetchProofArtifactByShortCode(code, token)
       .then(async (artifact) => {
         const manifest = await fetchPublicManifest(artifact.proof.identity)
         const verified = await verifyProof(artifact.proof, {
@@ -56,6 +62,7 @@ export default function ShortProofVerifyClient() {
         })
         if (cancelled) return
         setResult(verified)
+        setDuressAlert(artifact.duressAlert ?? null)
         setCheckedAt(new Date().toISOString())
         setIncidentCount(
           (manifest.continuityLog ?? []).filter((e) => e.eventType === 'incident_notice').length,
@@ -87,7 +94,7 @@ export default function ShortProofVerifyClient() {
     return () => {
       cancelled = true
     }
-  }, [t])
+  }, [t, token, authLoading])
 
   return (
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
@@ -118,7 +125,8 @@ export default function ShortProofVerifyClient() {
         )}
 
         {!loading && result && (
-          <div className="mt-6">
+          <div className="mt-6 space-y-4">
+            {duressAlert && <DuressRecipientBanner alert={duressAlert} />}
             <VerificationReport
               result={result}
               registryFreshness="live"

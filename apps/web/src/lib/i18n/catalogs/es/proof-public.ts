@@ -265,4 +265,15 @@ export const PROOF_PUBLIC_ES_MESSAGES = {
   'proof.phase2.dtCategory': 'Categoría de afirmación',
   'proof.phase2.dtSubjectGenesis': 'Huella génesis del sujeto (SHA-384)',
   'proof.phase2.dtLifecycle': 'Ciclo de vida y revocación',
+  'proof.duress.bannerTitle': 'ALERTA SILENCIOSA DE COACCIÓN — Solo destinatario de confianza',
+  'proof.duress.bannerWarning':
+    '{name} (@{handle}) activó una alarma silenciosa de coacción al firmar esta prueba el {time}. NO respondas mencionando esta alerta — puede estar siendo observado o presionado.',
+  'proof.duress.instructionsHeading': 'Instrucciones privadas de {name}',
+  'proof.duress.locationLabel': 'Ubicación capturada',
+  'proof.duress.openMap': 'Abrir mapa ↗',
+  'proof.duress.visibilityNote':
+    'Solo tú (como contacto de confianza o Guardián activo) puedes ver esta alerta. Los verificadores públicos y la pantalla del remitente muestran una prueba verificada normal.',
+  'proof.duress.resolvedTitle': 'Alerta de coacción resuelta (Todo bien)',
+  'proof.duress.resolvedBody':
+    '{name} (@{handle}) desactivó esta alerta de coacción usando una passkey principal el {time}.',
 } as const satisfies Record<ProofPublicMessageKey, string>

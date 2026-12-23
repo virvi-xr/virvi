@@ -7,8 +7,10 @@ import {
   type PublicKeyManifestV1,
   type VerificationResult,
 } from '@virvixr/proof-verify'
+import DuressRecipientBanner from '@/components/proof/DuressRecipientBanner'
 import VerificationReport from '@/components/proof/VerificationReport'
 import Phase2VerificationCard from '@/components/proof/Phase2VerificationCard'
+import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
 import {
   detectPhase2ArtifactKind,
@@ -19,11 +21,13 @@ import {
   evaluateTrustBook,
   fetchProofArtifactByShortCode,
   fetchPublicManifest,
+  type DuressRecipientAlertDto,
   type TrustBookAlert,
 } from '@/lib/proof'
 
 export default function ProofVerifyPage() {
   const { t } = useI18n()
+  const { token, loading: authLoading } = useAuth()
   const [proofText, setProofText] = useState('')
   const [manifestText, setManifestText] = useState('')
   const [useOfflineManifest, setUseOfflineManifest] = useState(false)
@@ -32,6 +36,7 @@ export default function ProofVerifyPage() {
   const [expectedRecipient, setExpectedRecipient] = useState('')
   const [verifying, setVerifying] = useState(false)
   const [result, setResult] = useState<VerificationResult | null>(null)
+  const [duressAlert, setDuressAlert] = useState<DuressRecipientAlertDto | null>(null)
   const [phase2Outcome, setPhase2Outcome] = useState<Phase2BrowserVerificationOutcome | null>(null)
   const [registryFreshness, setRegistryFreshness] = useState<'live' | 'offline_manifest' | 'unrecognized_identity'>('live')
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
@@ -189,7 +194,7 @@ export default function ProofVerifyPage() {
   )
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || authLoading) return
 
     // 1. Self-contained `#proof=...` URL fragment (never sent to any server)
     if (window.location.hash.startsWith('#proof=')) {
@@ -209,10 +214,11 @@ export default function ProofVerifyPage() {
     const code = new URLSearchParams(window.location.search).get('code')
     if (code) {
       setVerifying(true)
-      fetchProofArtifactByShortCode(code)
+      fetchProofArtifactByShortCode(code, token)
         .then((data) => {
           const pretty = JSON.stringify(data.proof, null, 2)
           setProofText(pretty)
+          setDuressAlert(data.duressAlert ?? null)
           setSourceNote(t('proof.verify.sourceShortLink'))
           return runVerification(pretty, false, '', '', '')
         })
@@ -221,7 +227,7 @@ export default function ProofVerifyPage() {
           setVerifying(false)
         })
     }
-  }, [runVerification, t])
+  }, [runVerification, t, token, authLoading])
 
   function handleProofFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -294,7 +300,8 @@ export default function ProofVerifyPage() {
         )}
 
         {result && (
-          <div className="mt-6">
+          <div className="mt-6 space-y-4">
+            {duressAlert && <DuressRecipientBanner alert={duressAlert} />}
             <VerificationReport
               result={result}
               registryFreshness={registryFreshness}

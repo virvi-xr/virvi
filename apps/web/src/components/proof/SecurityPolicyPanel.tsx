@@ -2,6 +2,7 @@
 
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { useI18n } from '@/lib/i18n/context'
+import DuressProtectionPanel from './DuressProtectionPanel'
 import {
   downloadIdentityExportZip,
   generateAndRegisterOfflineRecoveryKit,
@@ -554,6 +555,15 @@ export default function SecurityPolicyPanel({
           </button>
         </div>
       </section>
+
+      <DuressProtectionPanel
+        token={token}
+        identity={identity}
+        busy={busy}
+        setBusy={setBusy}
+        onError={onError}
+        onNotice={onNotice}
+      />
     </div>
   )
 }

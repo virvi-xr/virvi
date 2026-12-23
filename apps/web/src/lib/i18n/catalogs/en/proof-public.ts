@@ -263,6 +263,17 @@ export const PROOF_PUBLIC_EN_MESSAGES = {
   'proof.phase2.dtCategory': 'Claim Category',
   'proof.phase2.dtSubjectGenesis': 'Subject Genesis Fingerprint (SHA-384)',
   'proof.phase2.dtLifecycle': 'Lifecycle & Revocation',
+  'proof.duress.bannerTitle': 'SILENT DURESS ALERT — Trusted Recipient Only',
+  'proof.duress.bannerWarning':
+    '{name} (@{handle}) triggered a silent duress alarm when signing this proof at {time}. DO NOT reply mentioning this alert — they may be watched or coerced.',
+  'proof.duress.instructionsHeading': 'Private instructions from {name}',
+  'proof.duress.locationLabel': 'Captured location',
+  'proof.duress.openMap': 'Open map ↗',
+  'proof.duress.visibilityNote':
+    'Only you (as a trusted contact or active Guardian) can see this alert. Public viewers and the sender’s screen show a normal verified proof.',
+  'proof.duress.resolvedTitle': 'Duress Alert Resolved (All Clear)',
+  'proof.duress.resolvedBody':
+    '{name} (@{handle}) disarmed this duress alert using a primary non-duress passkey at {time}.',
 } as const
 
 export type ProofPublicMessageKey = keyof typeof PROOF_PUBLIC_EN_MESSAGES

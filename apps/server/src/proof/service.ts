@@ -6,6 +6,12 @@ import { isUuid } from '../auth/scene-from.js'
 import { emitWebhook } from '../webhooks/webhooks.js'
 import { onProofBindingVerified } from './welcome-drop/service.js'
 import {
+  assertStepUpAllowedUnderDuress,
+  evaluateAndRecordDuressTrigger,
+  resolveTrustedRecipientDuressAlert,
+  type ClientGeoInput,
+} from './duress.js'
+import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
   verifyAuthenticationResponse,
@@ -126,6 +132,8 @@ export type StepUpAction =
   | 'recovery_method_revoke'
   | 'recovery_object'
   | 'incident_publish'
+  | 'duress_update'
+  | 'duress_disarm'
 
 export class ProofError extends Error {
   constructor(
@@ -745,6 +753,8 @@ export async function startStepUp(params: {
       'recovery_method_revoke',
       'recovery_object',
       'incident_publish',
+      'duress_update',
+      'duress_disarm',
     ].includes(params.action)
   ) {
     throw new ProofError(400, 'invalid_action', 'Unsupported step-up action')
@@ -1145,10 +1155,32 @@ async function consumeStepUpToken(
       'The credential that authorized this step-up is no longer active',
     )
   }
+  await assertStepUpAllowedUnderDuress(tx, {
+    identityId: params.identityId,
+    stepUpCredentialId: row.stepUpCredentialId,
+    action: params.expectedAction,
+  })
   return {
     authorizingCredentialId: row.stepUpCredentialId,
     assertion: row.stepUpAssertion ?? null,
   }
+}
+
+export async function consumeDuressStepUp(params: {
+  userId: string
+  identityId: string
+  stepUpToken: string
+  expectedAction: 'duress_update' | 'duress_disarm'
+}): Promise<{ credentialId: string }> {
+  return db.transaction(async (tx) => {
+    const consumed = await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: params.identityId,
+      stepUpToken: params.stepUpToken,
+      expectedAction: params.expectedAction,
+    })
+    return { credentialId: consumed.authorizingCredentialId }
+  })
 }
 
 async function loadIdentityPolicy(identityId: string, executor: typeof db | DbTx = db) {
@@ -2799,6 +2831,8 @@ export async function completeQuickProof(params: {
   ceremonyId: string
   response?: AuthenticationResponseJSON
   pqSignatures?: VirviProofV2PqSignature[]
+  headers?: Record<string, string | string[] | undefined>
+  clientGeo?: ClientGeoInput | null
 }) {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
@@ -3007,6 +3041,23 @@ export async function completeQuickProof(params: {
     shareUrl = `${config.proof.issuer}/proof/verify/?code=${encodeURIComponent(shortCode)}`
   }
 
+  // Silently evaluate duress triggers without altering response payload or timing
+  const proofCtx = (proof as { context?: { recipient?: string; platform?: string; description?: string } }).context
+  await evaluateAndRecordDuressTrigger({
+    identityId: ceremony.identityId,
+    credentialId: verifiedWebAuthnCred?.id ?? rawCtx.pqCredentialRowId ?? null,
+    proofId: proof.proofId,
+    proofShortCode: shortCode,
+    challengeCode: null,
+    mode: 'quick',
+    purpose: proof.purpose,
+    recipient: proofCtx?.recipient,
+    platform: proofCtx?.platform,
+    description: proofCtx?.description,
+    headers: params.headers,
+    clientGeo: params.clientGeo,
+  })
+
   return {
     proof,
     securityLevel: selfCheck.securityLevel,
@@ -3018,7 +3069,7 @@ export async function completeQuickProof(params: {
   }
 }
 
-export async function getProofArtifactByShortCode(shortCode: string) {
+export async function getProofArtifactByShortCode(shortCode: string, viewerUserId?: string | null) {
   const clean = shortCode.trim()
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(clean)) return null
   const [row] = await db
@@ -3027,12 +3078,20 @@ export async function getProofArtifactByShortCode(shortCode: string) {
     .where(and(eq(identityProofArtifacts.shortCode, clean), gt(identityProofArtifacts.retainUntil, new Date())))
     .limit(1)
   if (!row) return null
+  const duressAlert = viewerUserId
+    ? await resolveTrustedRecipientDuressAlert({
+        viewerUserId,
+        identityId: row.identityId,
+        proofShortCode: row.shortCode,
+      })
+    : null
   return {
     shortCode: row.shortCode,
     mode: row.mode,
     proof: row.artifact as unknown as VirviProofArtifact,
     createdAt: row.createdAt.toISOString(),
     retainUntil: row.retainUntil.toISOString(),
+    ...(duressAlert ? { duressAlert } : {}),
   }
 }
 
@@ -3146,7 +3205,7 @@ export async function createLiveChallenge(params: {
   }
 }
 
-export async function getLiveChallenge(challengeCode: string) {
+export async function getLiveChallenge(challengeCode: string, viewerUserId?: string | null) {
   const clean = challengeCode.trim()
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(clean)) return null
 
@@ -3173,6 +3232,14 @@ export async function getLiveChallenge(challengeCode: string) {
         : 'pending'
 
   const proof = (row.proofArtifact as unknown as VirviProofArtifact | null) ?? null
+  const duressAlert =
+    viewerUserId && effectiveStatus === 'fulfilled'
+      ? await resolveTrustedRecipientDuressAlert({
+          viewerUserId,
+          identityId: row.identityId,
+          challengeCode: row.challengeCode,
+        })
+      : null
   return {
     challengeCode: row.challengeCode,
     status: effectiveStatus,
@@ -3197,6 +3264,7 @@ export async function getLiveChallenge(challengeCode: string) {
     verifyUrl: row.proofShortCode
       ? `${config.proof.issuer}/proof/v/${encodeURIComponent(row.proofShortCode)}/`
       : null,
+    ...(duressAlert ? { duressAlert } : {}),
   }
 }
 
@@ -3423,6 +3491,8 @@ export async function completeLiveChallengeResponse(params: {
   ceremonyId: string
   response?: AuthenticationResponseJSON
   pqSignatures?: VirviProofV2PqSignature[]
+  headers?: Record<string, string | string[] | undefined>
+  clientGeo?: ClientGeoInput | null
 }) {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
@@ -3687,6 +3757,22 @@ export async function completeLiveChallengeResponse(params: {
     artifact: proof as unknown as Record<string, unknown>,
     proofExpiresAt,
     retainUntil,
+  })
+
+  // Silently evaluate duress triggers without altering response payload or timing
+  await evaluateAndRecordDuressTrigger({
+    identityId: ceremony.identityId,
+    credentialId: fulfillingCredId,
+    proofId: proof.proofId,
+    proofShortCode: shortCode,
+    challengeCode: consumed.challengeCode,
+    mode: 'live',
+    purpose: consumed.purpose,
+    recipient: consumed.context?.recipient,
+    platform: consumed.context?.platform,
+    description: consumed.context?.description,
+    headers: params.headers,
+    clientGeo: params.clientGeo,
   })
 
   return {

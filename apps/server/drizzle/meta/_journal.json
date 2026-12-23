@@ -225,6 +225,13 @@
       "when": 1797867520204,
       "tag": "0031_organic_the_leader",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797961080805,
+      "tag": "0032_ancient_wallow",
+      "breakpoints": true
     }
   ]
 }
