@@ -3,6 +3,9 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { useI18n } from '@/lib/i18n/context'
 import DuressProtectionPanel from './DuressProtectionPanel'
+import RecoveryPhrasePanel from './RecoveryPhrasePanel'
+import GuardianRecoveryPanel from './GuardianRecoveryPanel'
+import AgentDelegationsPanel from './AgentDelegationsPanel'
 import {
   downloadIdentityExportZip,
   generateAndRegisterOfflineRecoveryKit,
@@ -262,6 +265,17 @@ export default function SecurityPolicyPanel({
           </div>
         </section>
       )}
+
+      {/* Resilience Score, 24-Word Recovery Phrase, Printable Paper Card & Backup Test Drill */}
+      <RecoveryPhrasePanel
+        token={token}
+        identity={identity}
+        busy={busy}
+        setBusy={setBusy}
+        onError={onError}
+        onNotice={onNotice}
+        onReload={onReload}
+      />
 
       {/* Factor Independence & Security Policy */}
       <section className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
@@ -555,6 +569,24 @@ export default function SecurityPolicyPanel({
           </button>
         </div>
       </section>
+
+      <GuardianRecoveryPanel
+        token={token}
+        identity={identity}
+        busy={busy}
+        setBusy={setBusy}
+        onError={onError}
+        onNotice={onNotice}
+      />
+
+      <AgentDelegationsPanel
+        token={token}
+        identity={identity}
+        busy={busy}
+        setBusy={setBusy}
+        onError={onError}
+        onNotice={onNotice}
+      />
 
       <DuressProtectionPanel
         token={token}

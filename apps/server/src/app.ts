@@ -816,6 +816,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/proof/welcome-drop/', (_request, reply) => sendWelcomeDropPage(reply))
     app.get('/proof/verify', (_request, reply) => sendProofVerifyPage(reply))
     app.get('/proof/verify/', (_request, reply) => sendProofVerifyPage(reply))
+    app.get('/proof/recover', (_request, reply) => reply.sendFile('proof/recover/index.html'))
+    app.get('/proof/recover/', (_request, reply) => reply.sendFile('proof/recover/index.html'))
 
     const proofPage = async (
       request: { params: unknown },
@@ -826,6 +828,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       if (h === 'index.txt') return reply.sendFile('proof/index.txt')
       if (h === 'manage') return reply.sendFile('proof/manage/index.html')
       if (h === 'verify') return sendProofVerifyPage(reply)
+      if (h === 'recover') return reply.sendFile('proof/recover/index.html')
       if (h === 'welcome-drop') return sendWelcomeDropPage(reply)
       if (h.length > 64) return reply.sendFile('proof/_/index.html')
       const file = resolve(dashboardPath, 'proof/_/index.html')

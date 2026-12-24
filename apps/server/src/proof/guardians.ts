@@ -576,3 +576,91 @@ export async function evaluateGuardianQuorum(params: {
     },
   )
 }
+
+/**
+ * Lists all active guardian sets where any of the caller's owned Virvi Proof identities is designated
+ * as a trusted guardian, along with any submitted approvals for that subject.
+ */
+export async function listGuardianDuties(userId: string) {
+  const myIdentities = await db
+    .select({
+      id: identities.id,
+      urn: identities.urn,
+      handle: identities.handle,
+      displayName: identities.displayName,
+      genesisFingerprint: identities.genesisFingerprint,
+    })
+    .from(identities)
+    .where(eq(identities.ownerUserId, userId))
+
+  if (myIdentities.length === 0) {
+    return { duties: [] }
+  }
+
+  const myUrns = new Set(myIdentities.map((i) => i.urn))
+  const activeSets = await db
+    .select({
+      set: identityGuardianSets,
+      subjectHandle: identities.handle,
+      subjectDisplayName: identities.displayName,
+      subjectUrn: identities.urn,
+      subjectGenesis: identities.genesisFingerprint,
+    })
+    .from(identityGuardianSets)
+    .innerJoin(identities, eq(identities.id, identityGuardianSets.identityId))
+    .where(eq(identityGuardianSets.status, 'active'))
+    .orderBy(desc(identityGuardianSets.createdAt))
+
+  const duties: Array<{
+    guardianSetId: string
+    setId: string
+    guardianSetHash: string
+    policyVersion: number
+    threshold: number
+    minHoldHours: number
+    subjectIdentityId: string
+    subjectHandle: string
+    subjectDisplayName: string
+    subjectUrn: string
+    subjectGenesisFingerprint: string
+    myGuardianIdentityId: string
+    myGuardianHandle: string
+    myGuardianUrn: string
+    pendingApprovalsCount: number
+    createdAt: string
+  }> = []
+
+  for (const row of activeSets) {
+    const commitment = row.set.commitmentArtifact as unknown as GuardianSetCommitment
+    const match = (commitment?.guardians ?? []).find((g) => myUrns.has(g.guardianIdentity))
+    if (!match) continue
+    const myIdent = myIdentities.find((i) => i.urn === match.guardianIdentity)
+    if (!myIdent) continue
+
+    const approvals = await db
+      .select({ id: identityGuardianApprovals.id })
+      .from(identityGuardianApprovals)
+      .where(eq(identityGuardianApprovals.guardianSetId, row.set.id))
+
+    duties.push({
+      guardianSetId: row.set.id,
+      setId: row.set.setId,
+      guardianSetHash: row.set.guardianSetHash,
+      policyVersion: row.set.policyVersion,
+      threshold: row.set.threshold,
+      minHoldHours: row.set.minHoldHours,
+      subjectIdentityId: row.set.identityId,
+      subjectHandle: row.subjectHandle,
+      subjectDisplayName: row.subjectDisplayName,
+      subjectUrn: row.subjectUrn,
+      subjectGenesisFingerprint: row.subjectGenesis,
+      myGuardianIdentityId: myIdent.id,
+      myGuardianHandle: myIdent.handle,
+      myGuardianUrn: myIdent.urn,
+      pendingApprovalsCount: approvals.length,
+      createdAt: row.set.createdAt.toISOString(),
+    })
+  }
+
+  return { duties }
+}

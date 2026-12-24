@@ -33,6 +33,7 @@ import {
   uploadIdentityMedia,
   type AuthenticatorPreference,
   type BindingKind,
+  type CredentialRevokeCategory,
   type ManagedProofIdentity,
 } from '@/lib/proof'
 import type { AllowedPqAlgorithm, ProofSecurityLevel, VirviProofArtifact } from '@virvixr/proof-verify'
@@ -186,6 +187,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   const [editBannerUrl, setEditBannerUrl] = useState('')
   const [uploadingMedia, setUploadingMedia] = useState<'avatar' | 'banner' | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<{ identityId: string; credentialId: string; label: string } | null>(null)
+  const [revokeCategory, setRevokeCategory] = useState<CredentialRevokeCategory>('device_upgrade')
   const [revokeReason, setRevokeReason] = useState('')
   const [revokeArchive, setRevokeArchive] = useState(false)
   const [quickOpenId, setQuickOpenId] = useState<string | null>(null)
@@ -341,8 +343,16 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         token,
         revokeTarget.identityId,
         revokeTarget.credentialId,
-        revokeReason.trim() || t('identity.secKitRevokeReason'),
+        revokeReason.trim() ||
+          (revokeCategory === 'device_upgrade'
+            ? 'Routine device upgrade'
+            : revokeCategory === 'device_lost'
+              ? 'Device lost'
+              : revokeCategory === 'compromised'
+                ? 'Key or device compromised'
+                : t('identity.secKitRevokeReason')),
         revokeArchive,
+        revokeCategory,
       )
       setNotice(
         revokeArchive
@@ -350,6 +360,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
           : t('identity.pmRevokedNotice', { label: revokeTarget.label }),
       )
       setRevokeTarget(null)
+      setRevokeCategory('device_upgrade')
       setRevokeReason('')
       setRevokeArchive(false)
       await refresh()
@@ -1721,6 +1732,22 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             <strong>{t('identity.pmRevokeConfirm3')}</strong> {t('identity.pmRevokeConfirm4')}
                           </p>
                           <div>
+                            <label htmlFor={`revoke-cat-${ident.id}`} className="block text-xs text-gray-300">
+                              Why are you retiring or revoking this device?
+                            </label>
+                            <select
+                              id={`revoke-cat-${ident.id}`}
+                              value={revokeCategory}
+                              onChange={(e) => setRevokeCategory(e.target.value as CredentialRevokeCategory)}
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                            >
+                              <option value="device_upgrade">Routine device upgrade (shows calm Retired badge; continuity stays intact)</option>
+                              <option value="device_lost">Lost device</option>
+                              <option value="compromised">Compromised key / device</option>
+                              <option value="other">Other</option>
+                            </select>
+                          </div>
+                          <div>
                             <label htmlFor={`revoke-reason-${ident.id}`} className="block text-xs text-gray-300">
                               {t('identity.pmRevokeReasonLabel')}
                             </label>
@@ -1763,6 +1790,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           </div>
                         </form>
                       )}
+
+                      {/* Upgrading to a New Device Guide */}
+                      <div className="mt-4 rounded-xl border border-blue-900/60 bg-blue-950/20 px-4 py-3 text-xs text-blue-100/90">
+                        <strong className="text-blue-200">Upgrading or replacing a phone/laptop?</strong>{' '}
+                        Upgrading devices never makes you look like an impersonator: (1) enroll your new device below
+                        first, then (2) click Revoke on your old device and pick <strong>Routine device upgrade</strong>.
+                        Past proofs remain valid and your continuity stays unbroken.
+                      </div>
 
                       {/* Add Another Credential */}
                       <div className="mt-4 grid gap-2 sm:grid-cols-[220px_1fr_auto] sm:items-end">

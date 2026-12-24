@@ -30,6 +30,7 @@ import {
   listIdentityDelegations,
   registerIdentityDelegation,
   revokeIdentityDelegation,
+  updateIdentityDelegationVisibility,
   verifyDelegatedAgentStatementServerAssisted,
 } from '../proof/delegations.js'
 import {
@@ -43,10 +44,12 @@ import {
 import {
   evaluateGuardianQuorum,
   getActiveGuardianSet,
+  listGuardianDuties,
   registerGuardianSet,
   submitGuardianApproval,
   submitGuardianObjection,
 } from '../proof/guardians.js'
+import { issueAccountSession } from '../auth/sessions.js'
 import {
   appendOrgAuditEvent,
   getPublicOrgAuditTrail,
@@ -80,12 +83,15 @@ import {
   finishIdentityCreation,
   finishPqCredentialEnrollment,
   finishRecoveryCompletion,
+  finishPublicRecoveryCompletion,
   finishStepUp,
   getLiveChallenge,
   getPqCredentialVault,
   getProofArtifactByShortCode,
   getPublicKeyManifest,
   getPublicProfile,
+  getPublicRecoveryStatus,
+  initiatePublicTimeDelayedRecovery,
   initiateTimeDelayedRecovery,
   listUserIdentities,
   objectToRecoveryRequest,
@@ -101,6 +107,8 @@ import {
   startIdentityCreation,
   startLiveChallengeResponse,
   startPqCredentialEnrollment,
+  startPublicRecoveryChallenge,
+  startPublicRecoveryCompletion,
   startQuickProof,
   startRecoveryChallenge,
   startRecoveryCompletion,
@@ -724,7 +732,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string; credentialId: string }
-    Body: { stepUpToken?: string; reason?: unknown; archive?: unknown }
+    Body: { stepUpToken?: string; reason?: unknown; category?: unknown; archive?: unknown }
   }>(
     '/identities/:id/credentials/:credentialId/revoke',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -740,6 +748,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           credentialId: request.params.credentialId,
           stepUpToken: body.stepUpToken ?? '',
           reason: body.reason,
+          category: body.category,
           archive: body.archive,
         })
         return reply.send(result)
@@ -1417,7 +1426,7 @@ export default async function proofRoutes(app: FastifyInstance) {
     },
   )
 
-  app.post<{ Params: { id: string }; Body: { grant?: unknown } }>(
+  app.post<{ Params: { id: string }; Body: { grant?: unknown; showPublicly?: boolean } }>(
     '/identities/:id/delegations',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
     async (request, reply) => {
@@ -1430,8 +1439,30 @@ export default async function proofRoutes(app: FastifyInstance) {
           userId: request.user.id,
           identityId: request.params.id,
           grant: body.grant ?? body,
+          showPublicly: body.showPublicly === true,
         })
         return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.patch<{ Params: { id: string; delegationId: string }; Body: { showPublicly?: boolean } }>(
+    '/identities/:id/delegations/:delegationId',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const result = await updateIdentityDelegationVisibility({
+          userId: request.user.id,
+          identityId: request.params.id,
+          delegationIdOrRowId: request.params.delegationId,
+          showPublicly: request.body?.showPublicly === true,
+        })
+        return reply.send(result)
       } catch (err) {
         return handleProofError(err, reply)
       }
@@ -2025,6 +2056,122 @@ export default async function proofRoutes(app: FastifyInstance) {
         .header('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
         .type('image/png')
         .send(png)
+    },
+  )
+
+  // ── Unauthenticated Total-Lockout Recovery (/proof/recover/) ──────────────
+
+  const PUBLIC_RECOVERY_RATE_LIMIT = { max: 12, timeWindow: '15 minutes' }
+
+  app.post<{ Body: { handle?: unknown; keyFingerprint?: unknown } }>(
+    '/recovery/public/challenge',
+    { config: { rateLimit: PUBLIC_RECOVERY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await startPublicRecoveryChallenge({
+          handle: request.body?.handle,
+          keyFingerprint: request.body?.keyFingerprint,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Body: { ceremonyId?: unknown; signature?: unknown; pqSignature?: unknown; reason?: unknown } }>(
+    '/recovery/public/initiate',
+    { config: { rateLimit: PUBLIC_RECOVERY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await initiatePublicTimeDelayedRecovery({
+          ceremonyId: request.body?.ceremonyId,
+          signature: request.body?.signature,
+          pqSignature: request.body?.pqSignature,
+          reason: request.body?.reason,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Body: { handle?: unknown; keyFingerprint?: unknown } }>(
+    '/recovery/public/status',
+    { config: { rateLimit: PUBLIC_RECOVERY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await getPublicRecoveryStatus({
+          handle: request.body?.handle,
+          keyFingerprint: request.body?.keyFingerprint,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { requestId: string }
+    Body: { signature?: unknown; pqSignature?: unknown; label?: unknown }
+  }>(
+    '/recovery/public/:requestId/complete/options',
+    { config: { rateLimit: PUBLIC_RECOVERY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await startPublicRecoveryCompletion({
+          requestId: request.params.requestId,
+          signature: request.body?.signature,
+          pqSignature: request.body?.pqSignature,
+          label: request.body?.label,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { requestId: string }
+    Body: { ceremonyId?: unknown; response?: RegistrationResponseJSON }
+  }>(
+    '/recovery/public/:requestId/complete/verify',
+    { config: { rateLimit: PUBLIC_RECOVERY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await finishPublicRecoveryCompletion({
+          requestId: request.params.requestId,
+          ceremonyId: request.body?.ceremonyId,
+          response: request.body?.response as RegistrationResponseJSON,
+        })
+        const session = result.owner ? issueAccountSession(app, result.owner, 'passkey') : null
+        return reply.status(201).send({
+          credential: result.credential,
+          recoveryRequest: result.recoveryRequest,
+          events: result.events,
+          ...(session ? { session } : {}),
+        })
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  // ── Guardian Duties Inbox (LIV-274) ───────────────────────────────────────
+
+  app.get(
+    '/guardian-duties',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await listGuardianDuties(request.user.id)
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
     },
   )
 

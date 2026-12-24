@@ -8,6 +8,7 @@ import { onProofBindingVerified } from './welcome-drop/service.js'
 import {
   assertStepUpAllowedUnderDuress,
   evaluateAndRecordDuressTrigger,
+  isIdentityDuressSoftLocked,
   resolveTrustedRecipientDuressAlert,
   type ClientGeoInput,
 } from './duress.js'
@@ -46,6 +47,7 @@ import {
   identityBindings,
   identityChallenges,
   identityCredentials,
+  identityDelegations,
   identityProofArtifacts,
   identityRecoveryMethods,
   identityRecoveryRequests,
@@ -319,6 +321,7 @@ function formatPublicCredential(c: typeof identityCredentials.$inferSelect) {
     authorizedByCredentialId: c.authorizedByCredentialId,
     revokedAt: c.revokedAt ? c.revokedAt.toISOString() : null,
     revokeReason: c.revokeReason,
+    revokeCategory: c.revokeCategory ?? null,
     revokedByCredentialId: c.revokedByCredentialId,
     archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
     createdAt: c.createdAt.toISOString(),
@@ -1222,6 +1225,7 @@ function formatPublicRecoveryRequest(r: typeof identityRecoveryRequests.$inferSe
   return {
     id: r.id,
     recoveryMethodId: r.recoveryMethodId,
+    initiatedChannel: r.initiatedChannel,
     status: r.status,
     reason: r.reason,
     holdHours: r.holdHours,
@@ -1869,16 +1873,32 @@ export async function updatePqCredentialVault(params: {
 
 // ── 4. Credential Revocation (Requires Step-Up, Never Last WebAuthn Credential) ─────
 
+export type CredentialRevokeCategory = 'device_upgrade' | 'device_lost' | 'compromised' | 'other'
+const REVOKE_CATEGORIES = new Set<CredentialRevokeCategory>(['device_upgrade', 'device_lost', 'compromised', 'other'])
+
 export async function revokeCredential(params: {
   userId: string
   identityId: string
   credentialId: string
   stepUpToken: string
   reason?: unknown
+  category?: unknown
   archive?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
-  const reason = cleanText(params.reason, 240, 'reason', false) || 'Revoked by identity controller'
+  const category: CredentialRevokeCategory =
+    typeof params.category === 'string' && REVOKE_CATEGORIES.has(params.category as CredentialRevokeCategory)
+      ? (params.category as CredentialRevokeCategory)
+      : 'other'
+  const defaultReason =
+    category === 'device_upgrade'
+      ? 'Routine device upgrade'
+      : category === 'device_lost'
+        ? 'Device lost'
+        : category === 'compromised'
+          ? 'Key or device compromised'
+          : 'Revoked by identity controller'
+  const reason = cleanText(params.reason, 240, 'reason', false) || defaultReason
   const archive = params.archive === true
 
   const out = await db.transaction(async (tx) => {
@@ -1930,6 +1950,7 @@ export async function revokeCredential(params: {
         status: 'revoked',
         revokedAt: now,
         revokeReason: reason,
+        revokeCategory: category,
         revokedByCredentialId: stepUp.authorizingCredentialId,
         archivedAt: archive ? now : null,
       })
@@ -1947,6 +1968,7 @@ export async function revokeCredential(params: {
         kind: revoked.kind,
         keyFingerprint: revoked.keyFingerprint,
         reason,
+        revokeCategory: category,
         revokedByCredentialRef: `cred_${stepUp.authorizingCredentialId}`,
       },
       assertion: stepUp.assertion,
@@ -2378,6 +2400,19 @@ export async function getPublicProfile(handleOrUrn: string) {
     .where(eq(identitySecurityEvents.identityId, row.id))
     .orderBy(identitySecurityEvents.seq)
 
+  const publicDelegationRows = await db
+    .select()
+    .from(identityDelegations)
+    .where(
+      and(
+        eq(identityDelegations.identityId, row.id),
+        eq(identityDelegations.status, 'active'),
+        eq(identityDelegations.showPublicly, true),
+        gt(identityDelegations.expiresAt, new Date()),
+      ),
+    )
+    .orderBy(desc(identityDelegations.createdAt))
+
   const policy = await loadIdentityPolicy(row.id)
   const factorIndependence = analyzeIndependentFactors(creds, recoveryMethods)
   const chain = verifyEventChain(row.urn, events)
@@ -2385,6 +2420,9 @@ export async function getPublicProfile(handleOrUrn: string) {
   const formattedBindings = bindings.map(formatPublicBinding)
   const formattedRecoveryMethods = recoveryMethods.map(formatPublicRecoveryMethod)
   const activeCount = formattedCreds.filter((c) => c.status === 'active').length
+  const routineUpgradeCount = formattedCreds.filter(
+    (c) => c.status === 'revoked' && c.revokeCategory === 'device_upgrade',
+  ).length
   const activePqCount = formattedCreds.filter((c) => c.status === 'active' && c.kind === 'pq_mldsa').length
   const deviceBoundCount = formattedCreds.filter(
     (c) => c.status === 'active' && c.kind === 'webauthn' && c.storageClass === 'device_bound',
@@ -2427,6 +2465,7 @@ export async function getPublicProfile(handleOrUrn: string) {
       independentFactorCount: factorIndependence.independentFactorCount,
       hasOfflineRecoveryKit: factorIndependence.hasOfflineRecoveryKit,
       revokedCredentialCount: formattedCreds.length - activeCount,
+      routineUpgradeCount,
       incidentCount,
       disputedBindingCount,
       compromisedBindingCount,
@@ -2434,6 +2473,17 @@ export async function getPublicProfile(handleOrUrn: string) {
     credentials: formattedCreds,
     bindings: formattedBindings,
     recoveryMethods: formattedRecoveryMethods,
+    publicDelegations: publicDelegationRows.map((d) => ({
+      delegationId: d.delegationId,
+      delegateLabel: d.delegateLabel,
+      delegateAlgorithm: d.delegateAlgorithm,
+      delegateKeyFingerprint: d.delegateKeyFingerprint,
+      scopes: d.scopes,
+      audience: d.audience,
+      notBefore: d.notBefore.toISOString(),
+      expiresAt: d.expiresAt.toISOString(),
+      createdAt: d.createdAt.toISOString(),
+    })),
     continuityLog: events.map(formatPublicEvent),
     manifestUrl: `${config.proof.issuer}/api/proof/profiles/${encodeURIComponent(row.handle)}/manifest.json`,
   }
@@ -5475,8 +5525,16 @@ export async function initiateTimeDelayedRecovery(params: {
   signature: unknown
   pqSignature?: unknown
   reason?: unknown
+  initiatedChannel?: 'authenticated' | 'public_lockout' | 'guardian_quorum'
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (await isIdentityDuressSoftLocked(identity.id)) {
+    throw new ProofError(
+      403,
+      'security_hold',
+      'Identity recovery is temporarily unavailable due to a security hold.',
+    )
+  }
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
   }
@@ -5611,6 +5669,7 @@ export async function initiateTimeDelayedRecovery(params: {
         identityId: identity.id,
         recoveryMethodId: method.id,
         initiatedByUserId: params.userId,
+        initiatedChannel: params.initiatedChannel ?? 'authenticated',
         status: 'pending_hold',
         reason,
         challengeNonce: ceremony.challenge,
@@ -5821,6 +5880,13 @@ export async function startRecoveryCompletion(params: {
   label?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (await isIdentityDuressSoftLocked(identity.id)) {
+    throw new ProofError(
+      403,
+      'security_hold',
+      'Identity recovery completion is temporarily unavailable due to a security hold.',
+    )
+  }
   if (!isUuid(params.requestId)) {
     throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found on this identity')
   }
@@ -5997,6 +6063,13 @@ export async function finishRecoveryCompletion(params: {
   response: RegistrationResponseJSON
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (await isIdentityDuressSoftLocked(identity.id)) {
+    throw new ProofError(
+      403,
+      'security_hold',
+      'Identity recovery completion is temporarily unavailable due to a security hold.',
+    )
+  }
   if (!isUuid(params.requestId)) {
     throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found on this identity')
   }
@@ -6327,5 +6400,225 @@ export async function exportIdentityArchive(params: { userId: string; identityId
   return {
     filename: `virvi-proof-${identity.handle}-export.zip`,
     zipBuffer,
+  }
+}
+
+// ── Unauthenticated Total-Lockout Recovery (/proof/recover/) ──────────────────
+// Allows a user who lost ALL WebAuthn passkey devices to prove possession of their
+// registered 24-word Offline Recovery Phrase or JSON Kit without an active session.
+// Never discloses whether a handle has recovery kits unless BOTH handle + keyFingerprint match.
+
+async function resolvePublicRecoveryTarget(handleRaw: unknown, keyFingerprintRaw: unknown) {
+  const handle = typeof handleRaw === 'string' ? handleRaw.trim().toLowerCase().replace(/^@/, '') : ''
+  const keyFingerprint = typeof keyFingerprintRaw === 'string' ? keyFingerprintRaw.trim().toLowerCase() : ''
+  if (!handle || !/^[0-9a-f]{96}$/.test(keyFingerprint)) {
+    throw new ProofError(404, 'recovery_not_found', 'No matching active recovery kit found for that handle')
+  }
+  const [identity] = await db
+    .select()
+    .from(identities)
+    .where(and(eq(identities.handle, handle), eq(identities.status, 'active')))
+    .limit(1)
+  if (!identity) {
+    throw new ProofError(404, 'recovery_not_found', 'No matching active recovery kit found for that handle')
+  }
+  const [method] = await db
+    .select()
+    .from(identityRecoveryMethods)
+    .where(
+      and(
+        eq(identityRecoveryMethods.identityId, identity.id),
+        eq(identityRecoveryMethods.keyFingerprint, keyFingerprint),
+        eq(identityRecoveryMethods.status, 'active'),
+      ),
+    )
+    .limit(1)
+  if (!method) {
+    throw new ProofError(404, 'recovery_not_found', 'No matching active recovery kit found for that handle')
+  }
+  return { identity, method }
+}
+
+export async function startPublicRecoveryChallenge(params: {
+  handle: unknown
+  keyFingerprint: unknown
+}) {
+  const { identity, method } = await resolvePublicRecoveryTarget(params.handle, params.keyFingerprint)
+  if (await isIdentityDuressSoftLocked(identity.id)) {
+    throw new ProofError(403, 'security_hold', 'Identity recovery is temporarily unavailable due to a security hold.')
+  }
+  const challenge = await startRecoveryChallenge({
+    userId: identity.ownerUserId,
+    identityId: identity.id,
+    recoveryMethodId: method.id,
+  })
+  return {
+    ...challenge,
+    pqAlgorithm: method.pqAlgorithm ?? null,
+    label: method.label,
+  }
+}
+
+export async function initiatePublicTimeDelayedRecovery(params: {
+  ceremonyId: unknown
+  signature: unknown
+  pqSignature?: unknown
+  reason?: unknown
+}) {
+  const ceremonyId = typeof params.ceremonyId === 'string' ? params.ceremonyId.trim() : ''
+  if (!isUuid(ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery challenge expired or already used')
+  }
+  const [ceremony] = await db
+    .select({
+      userId: identityWebauthnCeremonies.userId,
+      identityId: identityWebauthnCeremonies.identityId,
+    })
+    .from(identityWebauthnCeremonies)
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, ceremonyId),
+        eq(identityWebauthnCeremonies.purpose, 'recovery_challenge'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+      ),
+    )
+    .limit(1)
+  if (!ceremony || !ceremony.identityId) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery challenge expired or already used')
+  }
+
+  return initiateTimeDelayedRecovery({
+    userId: ceremony.userId,
+    identityId: ceremony.identityId,
+    ceremonyId,
+    signature: params.signature,
+    pqSignature: params.pqSignature,
+    reason: params.reason,
+    initiatedChannel: 'public_lockout',
+  })
+}
+
+export async function getPublicRecoveryStatus(params: {
+  handle: unknown
+  keyFingerprint: unknown
+}) {
+  const { identity, method } = await resolvePublicRecoveryTarget(params.handle, params.keyFingerprint)
+  const [latest] = await db
+    .select()
+    .from(identityRecoveryRequests)
+    .where(
+      and(
+        eq(identityRecoveryRequests.identityId, identity.id),
+        eq(identityRecoveryRequests.recoveryMethodId, method.id),
+      ),
+    )
+    .orderBy(desc(identityRecoveryRequests.createdAt))
+    .limit(1)
+
+  return {
+    identityUrn: identity.urn,
+    handle: identity.handle,
+    genesisFingerprint: identity.genesisFingerprint,
+    recoveryMethodId: method.id,
+    algorithm: method.algorithm,
+    pqAlgorithm: method.pqAlgorithm ?? null,
+    label: method.label,
+    recoveryRequest: latest
+      ? {
+          ...formatPublicRecoveryRequest(latest),
+          challengeNonce: latest.challengeNonce,
+        }
+      : null,
+  }
+}
+
+export async function startPublicRecoveryCompletion(params: {
+  requestId: unknown
+  signature: unknown
+  pqSignature?: unknown
+  label?: unknown
+}) {
+  const requestId = typeof params.requestId === 'string' ? params.requestId.trim() : ''
+  if (!isUuid(requestId)) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found')
+  }
+  const [reqRow] = await db
+    .select({ identityId: identityRecoveryRequests.identityId })
+    .from(identityRecoveryRequests)
+    .where(eq(identityRecoveryRequests.id, requestId))
+    .limit(1)
+  if (!reqRow) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found')
+  }
+  const [identity] = await db
+    .select()
+    .from(identities)
+    .where(eq(identities.id, reqRow.identityId))
+    .limit(1)
+  if (!identity) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found')
+  }
+
+  return startRecoveryCompletion({
+    userId: identity.ownerUserId,
+    identityId: identity.id,
+    requestId,
+    signature: params.signature,
+    pqSignature: params.pqSignature,
+    label: params.label,
+  })
+}
+
+export async function finishPublicRecoveryCompletion(params: {
+  requestId: unknown
+  ceremonyId: unknown
+  response: RegistrationResponseJSON
+}) {
+  const requestId = typeof params.requestId === 'string' ? params.requestId.trim() : ''
+  const ceremonyId = typeof params.ceremonyId === 'string' ? params.ceremonyId.trim() : ''
+  if (!isUuid(requestId) || !isUuid(ceremonyId)) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request or ceremony not found')
+  }
+  const [reqRow] = await db
+    .select({ identityId: identityRecoveryRequests.identityId })
+    .from(identityRecoveryRequests)
+    .where(eq(identityRecoveryRequests.id, requestId))
+    .limit(1)
+  if (!reqRow) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found')
+  }
+  const [identity] = await db
+    .select()
+    .from(identities)
+    .where(eq(identities.id, reqRow.identityId))
+    .limit(1)
+  if (!identity) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found')
+  }
+
+  const completed = await finishRecoveryCompletion({
+    userId: identity.ownerUserId,
+    identityId: identity.id,
+    requestId,
+    ceremonyId,
+    response: params.response,
+  })
+
+  const [owner] = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      role: users.role,
+      activeOrgId: users.activeOrgId,
+      displayName: users.displayName,
+      suspendedAt: users.suspendedAt,
+    })
+    .from(users)
+    .where(eq(users.id, identity.ownerUserId))
+    .limit(1)
+
+  return {
+    ...completed,
+    owner: owner && !owner.suspendedAt ? owner : null,
   }
 }

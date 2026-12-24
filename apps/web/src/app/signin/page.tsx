@@ -247,6 +247,12 @@ function SignIn() {
             <>{t('signin.haveAccount')} <button type="button" onClick={() => { setError(''); setMode('login') }} className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('auth.signIn')}</button></>
           )}
         </p>
+        <p className="mt-2 text-center text-xs text-gray-500">
+          Lost access to all your passkey devices?{' '}
+          <a href="/proof/recover/" className="text-gray-400 underline underline-offset-2 hover:text-white">
+            Recover your Virvi Proof identity →
+          </a>
+        </p>
       </div>
     </main>
   )

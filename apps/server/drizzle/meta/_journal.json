@@ -232,6 +232,13 @@
       "when": 1797961080805,
       "tag": "0032_ancient_wallow",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798081340942,
+      "tag": "0033_nasty_gideon",
+      "breakpoints": true
     }
   ]
 }

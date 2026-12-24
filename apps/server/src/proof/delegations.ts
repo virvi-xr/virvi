@@ -15,6 +15,7 @@ import {
   identitySecurityEvents,
 } from '../db/schema.js'
 import { computeEventHash } from './canonical.js'
+import { isIdentityDuressSoftLocked } from './duress.js'
 import { ProofError, getPublicKeyManifest } from './service.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -35,6 +36,7 @@ function formatDelegationRow(row: typeof identityDelegations.$inferSelect, ident
     grantHash: row.grantHash,
     grantArtifact: row.grantArtifact,
     status: row.status,
+    showPublicly: row.showPublicly,
     notBefore: row.notBefore.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
     revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
@@ -77,8 +79,16 @@ export async function registerIdentityDelegation(params: {
   userId: string
   identityId: string
   grant: unknown
+  showPublicly?: boolean
 }) {
   const identity = await requireOwnedIdentity(params.userId, params.identityId)
+  if (await isIdentityDuressSoftLocked(identity.id)) {
+    throw new ProofError(
+      403,
+      'security_hold',
+      'Creating new agent delegations is temporarily unavailable due to a security hold.',
+    )
+  }
   const manifest = (await getPublicKeyManifest(identity.urn)) as unknown as PublicKeyManifestV1
 
   const verification = await verifyAgentDelegationGrant(params.grant as AgentDelegationGrant, {
@@ -132,6 +142,7 @@ export async function registerIdentityDelegation(params: {
         grantArtifact: grant as unknown as Record<string, unknown>,
         grantHash: verification.grantHash!,
         status: 'active',
+        showPublicly: params.showPublicly === true,
         notBefore: new Date(grant.notBefore * 1000),
         expiresAt: new Date(grant.expiresAt * 1000),
       })
@@ -389,4 +400,37 @@ export async function verifyDelegatedAgentStatementServerAssisted(params: {
     registeredOnServer: serverDelegationStatus !== 'unregistered',
     serverDelegationStatus,
   }
+}
+
+export async function updateIdentityDelegationVisibility(params: {
+  userId: string
+  identityId: string
+  delegationIdOrRowId: string
+  showPublicly: boolean
+}) {
+  const identity = await requireOwnedIdentity(params.userId, params.identityId)
+  const [existing] = await db
+    .select()
+    .from(identityDelegations)
+    .where(
+      and(
+        eq(identityDelegations.identityId, identity.id),
+        UUID_RE.test(params.delegationIdOrRowId)
+          ? or(
+              eq(identityDelegations.id, params.delegationIdOrRowId),
+              eq(identityDelegations.delegationId, params.delegationIdOrRowId),
+            )
+          : eq(identityDelegations.delegationId, params.delegationIdOrRowId),
+      ),
+    )
+    .limit(1)
+  if (!existing) {
+    throw new ProofError(404, 'delegation_not_found', 'Agent delegation not found on this identity')
+  }
+  const [updated] = await db
+    .update(identityDelegations)
+    .set({ showPublicly: params.showPublicly === true })
+    .where(eq(identityDelegations.id, existing.id))
+    .returning()
+  return { delegation: formatDelegationRow(updated, identity.urn) }
 }

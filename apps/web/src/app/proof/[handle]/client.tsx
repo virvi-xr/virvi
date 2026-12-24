@@ -361,6 +361,13 @@ export default function ProofProfileClient() {
                         {t('proofProfile.recoveryBadge')}
                       </span>
                     )}
+                    {(profile.continuity.routineUpgradeCount ?? 0) > 0 && (
+                      <span className="rounded-full border border-sky-800 bg-sky-950/60 px-2.5 py-0.5 text-xs font-medium text-sky-200">
+                        {profile.continuity.routineUpgradeCount === 1
+                          ? '1 routine device upgrade · continuity intact'
+                          : `${profile.continuity.routineUpgradeCount} routine device upgrades · continuity intact`}
+                      </span>
+                    )}
                   </div>
                   {profile.identity.bio && (
                     <p className="mt-3 max-w-2xl text-sm leading-relaxed text-gray-300">
@@ -926,14 +933,59 @@ export default function ProofProfileClient() {
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-gray-300 line-through">{c.label}</span>
-                        <span className="rounded bg-red-950 px-2 py-0.5 text-[11px] text-red-300 border border-red-900">
-                          {t('proofProfile.revokedBadge')}
-                        </span>
+                        {c.revokeCategory === 'device_upgrade' ? (
+                          <span className="rounded bg-sky-950/70 px-2 py-0.5 text-[11px] text-sky-200 border border-sky-800/70">
+                            Retired · Device upgrade
+                          </span>
+                        ) : c.revokeCategory === 'device_lost' ? (
+                          <span className="rounded bg-amber-950/70 px-2 py-0.5 text-[11px] text-amber-200 border border-amber-800/70">
+                            Lost device
+                          </span>
+                        ) : (
+                          <span className="rounded bg-red-950 px-2 py-0.5 text-[11px] text-red-300 border border-red-900">
+                            {c.revokeCategory === 'compromised' ? 'Compromised' : t('proofProfile.revokedBadge')}
+                          </span>
+                        )}
                         <span className="font-mono text-xs">{c.shortKeyFingerprint}</span>
                       </div>
                       <p className="mt-1 text-xs">
                         {t('proofProfile.revokedAt', { date: c.revokedAt ? new Date(c.revokedAt).toLocaleString(locale) : '—' })}
                         {c.revokeReason ? t('proofProfile.revokeReason', { reason: c.revokeReason }) : ''}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Authorized AI Agents (Publicly Listed Delegations) */}
+            {(profile.publicDelegations?.length ?? 0) > 0 && (
+              <section className="mt-8">
+                <h2 className="text-lg font-semibold text-white">
+                  Authorized AI Agents ({profile.publicDelegations!.length})
+                </h2>
+                <p className="mt-1 text-xs text-gray-400">
+                  These AI agents hold cryptographically signed, scope-limited delegations authorized by @{profile.identity.handle}.
+                  They are explicitly badged as AI Agents and can never sign human passkey proofs.
+                </p>
+                <div className="mt-3 space-y-2.5">
+                  {profile.publicDelegations!.map((d) => (
+                    <div
+                      key={d.delegationId}
+                      className="rounded-xl border border-indigo-800/60 bg-indigo-950/20 p-4 text-xs text-gray-200"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-white">{d.delegateLabel}</span>
+                        <span className="rounded-full border border-indigo-500/40 bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-200">
+                          AI Agent · Authorized by @{profile.identity.handle}
+                        </span>
+                        <span className="font-mono text-[11px] text-gray-400">
+                          {d.delegateAlgorithm} · {d.delegateKeyFingerprint.slice(0, 12)}…
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-gray-400">
+                        Scopes: {d.scopes.join(', ')} · Audience: <code className="text-gray-300">{d.audience}</code> ·
+                        Expires {new Date(d.expiresAt).toLocaleDateString(locale)}
                       </p>
                     </div>
                   ))}

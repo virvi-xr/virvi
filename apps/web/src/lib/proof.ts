@@ -2,21 +2,39 @@
 
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
+import { ed25519 } from '@noble/curves/ed25519'
 import {
   bytesToBase64Url,
   canonicalJson,
+  computeDelegateKeyFingerprint,
   generatePqKeyPair,
+  sha384Hex,
+  signAgentDelegationGrant,
+  signGuardianRecoveryApproval,
+  signGuardianRecoveryObjection,
+  signGuardianSetCommitment,
   signPqBytes,
   signProofV2WithPq,
   utf8Encode,
   zeroizeBytes,
+  type AgentDelegateAlgorithm,
+  type AgentDelegationGrant,
+  type AgentDelegationScope,
   type AllowedPqAlgorithm,
+  type GuardianDesignation,
+  type GuardianSetCommitment,
   type ProofSecurityLevel,
+  type ProposedRecoveryCredential,
   type PublicKeyManifestV1,
   type VirviProofArtifact,
   type VirviProofV1,
   type VirviProofV2PqSignature,
 } from '@virvixr/proof-verify'
+import {
+  derivePublicRecoveryFromMnemonic,
+  isValidRecoveryMnemonic,
+  signRecoveryEnvelopeWithMnemonic,
+} from './proof-mnemonic'
 import { API_URL } from './config'
 import { safeApiPath } from './safe-url'
 import {
@@ -68,6 +86,7 @@ export interface PublicProofCredential {
   authorizedByCredentialId: string | null
   revokedAt: string | null
   revokeReason: string | null
+  revokeCategory?: 'device_upgrade' | 'device_lost' | 'compromised' | 'other' | null
   revokedByCredentialId: string | null
   archivedAt?: string | null
   createdAt: string
@@ -280,6 +299,7 @@ export interface PublicProofProfile {
     independentFactorCount?: number
     hasOfflineRecoveryKit?: boolean
     revokedCredentialCount: number
+    routineUpgradeCount?: number
     incidentCount?: number
     disputedBindingCount?: number
     compromisedBindingCount?: number
@@ -287,6 +307,17 @@ export interface PublicProofProfile {
   credentials: PublicProofCredential[]
   bindings?: PublicProofBinding[]
   recoveryMethods?: PublicRecoveryMethod[]
+  publicDelegations?: Array<{
+    delegationId: string
+    delegateLabel: string
+    delegateAlgorithm: string
+    delegateKeyFingerprint: string
+    scopes: string[]
+    audience: string
+    notBefore: string
+    expiresAt: string
+    createdAt: string
+  }>
   continuityLog: PublicProofEvent[]
   manifestUrl: string
 }
@@ -1394,12 +1425,15 @@ export async function enrollAdditionalCredential(
   )
 }
 
+export type CredentialRevokeCategory = 'device_upgrade' | 'device_lost' | 'compromised' | 'other'
+
 export async function revokeCredentialWithStepUp(
   token: string,
   identityId: string,
   credentialId: string,
   reason: string,
   archive = false,
+  category: CredentialRevokeCategory = 'other',
 ) {
   const stepUp = await performStepUp(token, identityId, 'credential_revoke', credentialId)
 
@@ -1408,7 +1442,7 @@ export async function revokeCredentialWithStepUp(
     {
       method: 'POST',
       headers: authHeader(token),
-      body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason, archive }),
+      body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason, category, archive }),
     },
   )
 }
@@ -1928,4 +1962,759 @@ export async function disarmDuressWithStepUp(
     headers: authHeader(token),
     body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, sendAllClear }),
   })
+}
+
+// ── 24-Word Hybrid Recovery Phrase (v3) & Backup Test Drill ──────────────────
+
+export async function registerMnemonicRecoveryPhraseWithStepUp(
+  token: string,
+  identity: ManagedProofIdentity,
+  mnemonic: string,
+  label: string,
+): Promise<{ recoveryMethod: PublicRecoveryMethod; event: PublicProofEvent; keyFingerprint: string }> {
+  if (!isValidRecoveryMnemonic(mnemonic)) {
+    throw new Error('Recovery phrase must be a valid 24-word BIP-39 phrase.')
+  }
+  const first = await performStepUp(token, identity.id, 'recovery_method_add')
+  const started = await proofJson<{
+    ceremonyId: string
+    challenge: string
+    envelope: Record<string, unknown>
+    expiresAt: string
+  }>(`/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/start`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ stepUpToken: first.stepUpToken }),
+  })
+
+  const signed = await signRecoveryEnvelopeWithMnemonic(mnemonic, started.envelope)
+
+  let secondStepUpToken: string | undefined
+  if (identity.policy?.requireMultiFactorForPolicyChanges) {
+    const second = await performStepUp(
+      token,
+      identity.id,
+      'recovery_method_add',
+      undefined,
+      'credential',
+      first.credentialId,
+    )
+    secondStepUpToken = second.stepUpToken
+  }
+
+  const res = await proofJson<{ recoveryMethod: PublicRecoveryMethod; event: PublicProofEvent }>(
+    `/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/complete`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        ceremonyId: started.ceremonyId,
+        stepUpToken: first.stepUpToken,
+        ...(secondStepUpToken ? { secondStepUpToken } : {}),
+        label,
+        algorithm: 'Ed25519',
+        publicKeyJwk: signed.material.publicKeyJwk,
+        signature: signed.signature,
+        pqAlgorithm: 'ML-DSA-87',
+        pqPublicKey: signed.material.pqPublicKey,
+        pqSignature: signed.pqSignature,
+      }),
+    },
+  )
+
+  return {
+    recoveryMethod: res.recoveryMethod,
+    event: res.event,
+    keyFingerprint: signed.material.keyFingerprint,
+  }
+}
+
+/**
+ * Local-only Backup Test Drill: verifies a 24-word recovery phrase OR a JSON recovery kit file
+ * against the identity's active registered recovery methods without sending secrets anywhere
+ * or starting a hold window.
+ */
+export async function verifyRecoveryBackupLocally(
+  inputText: string,
+  methods: readonly PublicRecoveryMethod[],
+): Promise<{
+  ok: boolean
+  matchedMethod?: PublicRecoveryMethod
+  derivedFingerprint?: string
+  message: string
+}> {
+  const trimmed = inputText.trim()
+  if (!trimmed) {
+    return { ok: false, message: 'Paste your 24-word recovery phrase or upload your JSON recovery kit first.' }
+  }
+  const active = methods.filter((m) => m.status === 'active')
+  if (active.length === 0) {
+    return { ok: false, message: 'No active recovery methods are registered on this identity.' }
+  }
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const kit = JSON.parse(trimmed) as Partial<OfflineRecoveryKitFile>
+      if (!kit.publicKeyJwk || !kit.algorithm) {
+        return { ok: false, message: 'JSON file is missing publicKeyJwk or algorithm.' }
+      }
+      const computedFp = await sha384Hex(
+        canonicalJson({
+          algorithm: kit.algorithm,
+          publicKeyJwk: kit.publicKeyJwk,
+          ...(kit.pqAlgorithm && kit.pqPublicKey
+            ? { pqAlgorithm: kit.pqAlgorithm, pqPublicKey: kit.pqPublicKey }
+            : {}),
+        }),
+      )
+      const matched = active.find((m) => m.keyFingerprint.toLowerCase() === computedFp.toLowerCase())
+      if (!matched) {
+        return {
+          ok: false,
+          derivedFingerprint: computedFp,
+          message: 'That JSON recovery kit does not match any active recovery method on this identity.',
+        }
+      }
+      return {
+        ok: true,
+        matchedMethod: matched,
+        derivedFingerprint: computedFp,
+        message: `Backup verified! Matches "${matched.label}" (checked 100% locally — no hold started).`,
+      }
+    } catch {
+      return { ok: false, message: 'Could not parse JSON recovery kit.' }
+    }
+  }
+
+  if (!isValidRecoveryMnemonic(trimmed)) {
+    return { ok: false, message: 'That does not look like a valid 24-word BIP-39 recovery phrase.' }
+  }
+  const derived = await derivePublicRecoveryFromMnemonic(trimmed)
+  const matched = active.find((m) => m.keyFingerprint.toLowerCase() === derived.keyFingerprint.toLowerCase())
+  if (!matched) {
+    return {
+      ok: false,
+      derivedFingerprint: derived.keyFingerprint,
+      message: 'Valid 24-word phrase, but it does not match any active recovery method registered on this identity.',
+    }
+  }
+  return {
+    ok: true,
+    matchedMethod: matched,
+    derivedFingerprint: derived.keyFingerprint,
+    message: `Backup verified! Your 24-word phrase matches "${matched.label}" (Ed25519 + ML-DSA-87, checked 100% locally).`,
+  }
+}
+
+// ── Unauthenticated Total-Lockout Recovery (/proof/recover/) ─────────────────
+
+export interface PublicRecoveryStatusResponse {
+  identityUrn: string
+  handle: string
+  genesisFingerprint: string
+  recoveryMethodId: string
+  algorithm: string
+  pqAlgorithm: string | null
+  label: string
+  recoveryRequest: (PublicRecoveryRequest & { challengeNonce: string }) | null
+}
+
+async function resolvePublicRecoveryFingerprint(secretInput: { mnemonic?: string; kit?: OfflineRecoveryKitFile }) {
+  if (secretInput.mnemonic) {
+    const derived = await derivePublicRecoveryFromMnemonic(secretInput.mnemonic)
+    return { keyFingerprint: derived.keyFingerprint, isMnemonic: true as const }
+  }
+  if (secretInput.kit) {
+    const fp = await sha384Hex(
+      canonicalJson({
+        algorithm: secretInput.kit.algorithm,
+        publicKeyJwk: secretInput.kit.publicKeyJwk,
+        ...(secretInput.kit.pqAlgorithm && secretInput.kit.pqPublicKey
+          ? { pqAlgorithm: secretInput.kit.pqAlgorithm, pqPublicKey: secretInput.kit.pqPublicKey }
+          : {}),
+      }),
+    )
+    return { keyFingerprint: fp, isMnemonic: false as const }
+  }
+  throw new Error('Provide either a 24-word recovery phrase or a JSON recovery kit.')
+}
+
+async function signPublicRecoveryEnvelope(
+  secretInput: { mnemonic?: string; kit?: OfflineRecoveryKitFile },
+  envelope: Record<string, unknown>,
+): Promise<{ signature: string; pqSignature?: string }> {
+  if (secretInput.mnemonic) {
+    const signed = await signRecoveryEnvelopeWithMnemonic(secretInput.mnemonic, envelope)
+    return { signature: signed.signature, pqSignature: signed.pqSignature }
+  }
+  if (secretInput.kit) {
+    const signature = await signRecoveryEnvelopeLocally(
+      secretInput.kit.algorithm,
+      secretInput.kit.privateKeyJwk,
+      envelope,
+    )
+    let pqSignature: string | undefined
+    if (secretInput.kit.pqAlgorithm && secretInput.kit.pqSeed) {
+      const seedBytes = Uint8Array.from(
+        atob(secretInput.kit.pqSeed.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(secretInput.kit.pqSeed.length / 4) * 4, '=')),
+        (c) => c.charCodeAt(0),
+      )
+      const pqKp = await generatePqKeyPair(secretInput.kit.pqAlgorithm as AllowedPqAlgorithm, seedBytes)
+      try {
+        pqSignature = bytesToBase64Url(
+          signPqBytes(
+            secretInput.kit.pqAlgorithm as AllowedPqAlgorithm,
+            utf8Encode(canonicalJson(envelope)),
+            pqKp.secretKey,
+            PROOF_V2_RECOVERY_DOMAIN,
+          ),
+        )
+      } finally {
+        zeroizeBytes(seedBytes)
+        zeroizeBytes(pqKp.seed)
+        zeroizeBytes(pqKp.secretKey)
+      }
+    }
+    return { signature, pqSignature }
+  }
+  throw new Error('Provide either a 24-word recovery phrase or a JSON recovery kit.')
+}
+
+export async function checkPublicRecoveryStatus(
+  handle: string,
+  secretInput: { mnemonic?: string; kit?: OfflineRecoveryKitFile },
+): Promise<PublicRecoveryStatusResponse> {
+  const { keyFingerprint } = await resolvePublicRecoveryFingerprint(secretInput)
+  return proofJson<PublicRecoveryStatusResponse>('/api/proof/recovery/public/status', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ handle, keyFingerprint }),
+  })
+}
+
+export async function initiatePublicLockoutRecovery(
+  handle: string,
+  secretInput: { mnemonic?: string; kit?: OfflineRecoveryKitFile },
+  reason: string,
+): Promise<{ recoveryRequest: PublicRecoveryRequest; event: PublicProofEvent }> {
+  const { keyFingerprint } = await resolvePublicRecoveryFingerprint(secretInput)
+  const challenge = await proofJson<{
+    ceremonyId: string
+    recoveryMethodId: string
+    algorithm: string
+    pqAlgorithm: string | null
+    challenge: string
+    identityUrn: string
+    genesisFingerprint: string
+  }>('/api/proof/recovery/public/challenge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ handle, keyFingerprint }),
+  })
+
+  const cleanReason = reason.trim() || 'Lost access to all passkey devices'
+  const envelope = {
+    domain: 'virvi-proof:recovery:v1',
+    action: 'initiate_recovery',
+    identityUrn: challenge.identityUrn,
+    genesisFingerprint: challenge.genesisFingerprint,
+    challenge: challenge.challenge,
+    recoveryMethodId: challenge.recoveryMethodId,
+    reason: cleanReason,
+  }
+  const { signature, pqSignature } = await signPublicRecoveryEnvelope(secretInput, envelope)
+  return proofJson<{ recoveryRequest: PublicRecoveryRequest; event: PublicProofEvent }>(
+    '/api/proof/recovery/public/initiate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ceremonyId: challenge.ceremonyId,
+        signature,
+        ...(pqSignature ? { pqSignature } : {}),
+        reason: cleanReason,
+      }),
+    },
+  )
+}
+
+export async function completePublicLockoutRecovery(
+  status: PublicRecoveryStatusResponse,
+  secretInput: { mnemonic?: string; kit?: OfflineRecoveryKitFile },
+  newDeviceLabel: string,
+): Promise<{
+  credential: PublicProofCredential
+  recoveryRequest: PublicRecoveryRequest
+  session?: {
+    user: { id: string; displayName: string; email: string | null; role: string }
+    accessToken: string
+    refreshToken: string
+  }
+}> {
+  if (!status.recoveryRequest) {
+    throw new Error('No pending recovery request found.')
+  }
+  const envelope = {
+    domain: 'virvi-proof:recovery:v1',
+    action: 'complete_recovery',
+    identityUrn: status.identityUrn,
+    genesisFingerprint: status.genesisFingerprint,
+    challenge: status.recoveryRequest.challengeNonce,
+    recoveryMethodId: status.recoveryMethodId,
+    recoveryRequestId: status.recoveryRequest.id,
+  }
+  const { signature, pqSignature } = await signPublicRecoveryEnvelope(secretInput, envelope)
+  const started = await proofJson<{
+    ceremonyId: string
+    options: PublicKeyCredentialCreationOptionsJSON
+  }>(`/api/proof/recovery/public/${encodeURIComponent(status.recoveryRequest.id)}/complete/options`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      signature,
+      ...(pqSignature ? { pqSignature } : {}),
+      label: newDeviceLabel.trim() || 'Recovered Passkey Device',
+    }),
+  })
+  const registration = await startRegistration({ optionsJSON: started.options })
+  return proofJson(`/api/proof/recovery/public/${encodeURIComponent(status.recoveryRequest.id)}/complete/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ceremonyId: started.ceremonyId,
+      response: registration,
+    }),
+  })
+}
+
+// ── Local PQ Signing Bridge (for Agent Delegations & Guardians) ──────────────
+
+async function unlockPqKeyAndRun<T>(params: {
+  token: string
+  identity: ManagedProofIdentity
+  pqCredentialId?: string
+  pqPassphrase?: string
+  run: (signer: {
+    credentialId: string
+    algorithm: AllowedPqAlgorithm
+    keyFingerprint: string
+    publicKeyBase64Url: string
+    secretKey: Uint8Array
+  }) => Promise<T>
+}): Promise<T> {
+  const pqCreds = (params.identity.credentials ?? []).filter(
+    (c) => c.status === 'active' && c.kind === 'pq_mldsa',
+  )
+  const pqCred = params.pqCredentialId
+    ? pqCreds.find((c) => c.id === params.pqCredentialId)
+    : pqCreds[0]
+  if (!pqCred) {
+    throw new Error('Enroll a Post-Quantum (ML-DSA) key on this identity first to sign grants and guardian commitments.')
+  }
+  const algo = pqCred.algorithm as AllowedPqAlgorithm
+  const vault = await resolveVaultForPqCredential({
+    token: params.token,
+    identityId: params.identity.id,
+    pqCredential: {
+      id: pqCred.id,
+      reference: pqCred.reference,
+      label: pqCred.label,
+      algorithm: algo,
+      keyFingerprint: pqCred.keyFingerprint,
+      hasEncryptedSeedVault: Boolean(pqCred.hasEncryptedSeedVault),
+    },
+  })
+
+  let seed: Uint8Array
+  if (vault.kdf === 'webauthn-prf-hkdf-sha384') {
+    const challengeBytes = new Uint8Array(32)
+    globalThis.crypto.getRandomValues(challengeBytes)
+    const baseOpts: PublicKeyCredentialRequestOptionsJSON = {
+      challenge: bytesToBase64Url(challengeBytes),
+      rpId: typeof window !== 'undefined' ? window.location.hostname : 'virvi.io',
+      userVerification: 'required',
+      timeout: 60_000,
+      ...(vault.wrappingCredentialId
+        ? { allowCredentials: [{ id: vault.wrappingCredentialId, type: 'public-key' }] }
+        : {}),
+    }
+    const reqOpts = withPrfEvalExtension(baseOpts, vault.salt, vault.wrappingCredentialId)
+    const assertion = await startAuthentication({ optionsJSON: reqOpts })
+    const prfOutput = extractPrfOutputFromAssertion(assertion)
+    if (!prfOutput) {
+      throw new Error('Authenticator did not return PRF output. Try using a passphrase-protected Post-Quantum key.')
+    }
+    try {
+      seed = await unwrapSeedWithPrf(vault, prfOutput)
+    } finally {
+      zeroizeBytes(prfOutput)
+    }
+  } else {
+    if (!params.pqPassphrase) {
+      throw new Error('Enter your Post-Quantum vault passphrase to sign.')
+    }
+    seed = await unwrapSeedWithPassphrase(vault, params.pqPassphrase)
+  }
+
+  return withEphemeralPqKeyPair(algo, seed, async (kp) => {
+    if (kp.keyFingerprint.toLowerCase() !== pqCred.keyFingerprint.toLowerCase()) {
+      throw new Error('Unwrapped Post-Quantum seed does not match registered key fingerprint.')
+    }
+    return params.run({
+      credentialId: pqCred.reference,
+      algorithm: algo,
+      keyFingerprint: kp.keyFingerprint,
+      publicKeyBase64Url: kp.publicKeyRaw,
+      secretKey: kp.secretKey,
+    })
+  })
+}
+
+// ── Delegated AI Agent Identities (LIV-274) ──────────────────────────────────
+
+export interface ManagedAgentDelegation {
+  id: string
+  delegationId: string
+  identityId: string
+  delegateLabel: string
+  delegateAlgorithm: string
+  delegatePublicKey: string
+  delegateKeyFingerprint: string
+  scopes: AgentDelegationScope[]
+  audience: string
+  grantHash: string
+  grantArtifact: AgentDelegationGrant
+  status: 'active' | 'revoked'
+  showPublicly: boolean
+  notBefore: string
+  expiresAt: string
+  revokedAt: string | null
+  revokeReason: string | null
+  createdAt: string
+}
+
+export function listAgentDelegations(
+  token: string,
+  identityId: string,
+): Promise<{ delegations: ManagedAgentDelegation[] }> {
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/delegations`, {
+    headers: authHeader(token),
+  })
+}
+
+export async function createAgentDelegation(params: {
+  token: string
+  identity: ManagedProofIdentity
+  delegateLabel: string
+  scopes: AgentDelegationScope[]
+  audience: string
+  ttlDays: number
+  delegateAlgorithm: AgentDelegateAlgorithm
+  existingDelegatePublicKey?: string
+  showPublicly: boolean
+  pqCredentialId?: string
+  pqPassphrase?: string
+}): Promise<{
+  delegation: ManagedAgentDelegation
+  bundleJson?: {
+    format: 'virvi-agent-delegation-bundle-v1'
+    warning: string
+    grant: AgentDelegationGrant
+    delegateAlgorithm: AgentDelegateAlgorithm
+    delegatePrivateKey: string
+  }
+}> {
+  let delegatePublicKey = params.existingDelegatePublicKey?.trim() ?? ''
+  let delegatePrivateKey: string | undefined
+
+  if (!delegatePublicKey) {
+    if (params.delegateAlgorithm === 'Ed25519') {
+      const priv = new Uint8Array(32)
+      globalThis.crypto.getRandomValues(priv)
+      const pub = ed25519.getPublicKey(priv)
+      delegatePublicKey = bytesToBase64Url(pub)
+      delegatePrivateKey = bytesToBase64Url(priv)
+      zeroizeBytes(priv)
+    } else {
+      const kp = await generatePqKeyPair(params.delegateAlgorithm)
+      delegatePublicKey = kp.publicKeyRaw
+      delegatePrivateKey = bytesToBase64Url(kp.seed)
+      zeroizeBytes(kp.seed)
+      zeroizeBytes(kp.secretKey)
+    }
+  }
+
+  const delegateKeyFingerprint = await computeDelegateKeyFingerprint(params.delegateAlgorithm, delegatePublicKey)
+  const nowSec = Math.floor(Date.now() / 1000)
+  const clampedDays = Math.max(1, Math.min(90, Math.round(params.ttlDays)))
+  const delegationId = `del_${globalThis.crypto.randomUUID().replace(/-/g, '')}`
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://virvi.io'
+
+  const grant = await unlockPqKeyAndRun({
+    token: params.token,
+    identity: params.identity,
+    pqCredentialId: params.pqCredentialId,
+    pqPassphrase: params.pqPassphrase,
+    run: async (signer) =>
+      signAgentDelegationGrant(
+        {
+          version: 1,
+          kind: 'agent_delegation_grant',
+          delegationId,
+          issuerIdentity: params.identity.urn,
+          issuerHandle: params.identity.handle,
+          delegateLabel: params.delegateLabel.trim(),
+          delegateAlgorithm: params.delegateAlgorithm,
+          delegatePublicKey,
+          delegateKeyFingerprint,
+          scopes: params.scopes,
+          audience: params.audience.trim() || '*',
+          issuedAt: nowSec,
+          notBefore: nowSec,
+          expiresAt: nowSec + clampedDays * 86_400,
+          delegable: false,
+          revocationHandle: `${origin}/api/proof/delegations/${delegationId}/status`,
+        },
+        signer,
+      ),
+  })
+
+  const res = await proofJson<{ delegation: ManagedAgentDelegation }>(
+    `/api/proof/identities/${encodeURIComponent(params.identity.id)}/delegations`,
+    {
+      method: 'POST',
+      headers: authHeader(params.token),
+      body: JSON.stringify({ grant, showPublicly: params.showPublicly }),
+    },
+  )
+
+  return {
+    delegation: res.delegation,
+    ...(delegatePrivateKey
+      ? {
+          bundleJson: {
+            format: 'virvi-agent-delegation-bundle-v1' as const,
+            warning:
+              'KEEP THIS AGENT KEY SECRET. Virvi never stores delegatePrivateKey. Your AI agent uses this key + grant to sign AgentDelegatedStatement proofs on your behalf.',
+            grant,
+            delegateAlgorithm: params.delegateAlgorithm,
+            delegatePrivateKey,
+          },
+        }
+      : {}),
+  }
+}
+
+export function setAgentDelegationVisibility(
+  token: string,
+  identityId: string,
+  delegationId: string,
+  showPublicly: boolean,
+): Promise<{ delegation: ManagedAgentDelegation }> {
+  return proofJson(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/delegations/${encodeURIComponent(delegationId)}`,
+    {
+      method: 'PATCH',
+      headers: authHeader(token),
+      body: JSON.stringify({ showPublicly }),
+    },
+  )
+}
+
+export function revokeAgentDelegation(
+  token: string,
+  identityId: string,
+  delegationId: string,
+  reason = 'Owner revoked agent access',
+): Promise<{ delegation: ManagedAgentDelegation }> {
+  return proofJson(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/delegations/${encodeURIComponent(delegationId)}`,
+    {
+      method: 'DELETE',
+      headers: authHeader(token),
+      body: JSON.stringify({ reason }),
+    },
+  )
+}
+
+// ── Trusted Guardians Social Recovery (LIV-274) ──────────────────────────────
+
+export interface ActiveGuardianSetDto {
+  id: string
+  setId: string
+  identityId: string
+  policyVersion: number
+  threshold: number
+  minHoldHours: number
+  guardianSetHash: string
+  commitmentArtifact: GuardianSetCommitment
+  status: string
+  createdAt: string
+}
+
+export interface GuardianDutyDto {
+  guardianSetId: string
+  setId: string
+  guardianSetHash: string
+  policyVersion: number
+  threshold: number
+  minHoldHours: number
+  subjectIdentityId: string
+  subjectHandle: string
+  subjectDisplayName: string
+  subjectUrn: string
+  subjectGenesisFingerprint: string
+  myGuardianIdentityId: string
+  myGuardianHandle: string
+  myGuardianUrn: string
+  pendingApprovalsCount: number
+  createdAt: string
+}
+
+export function fetchActiveGuardianSet(
+  token: string,
+  identityId: string,
+): Promise<{ guardianSet: ActiveGuardianSetDto | null }> {
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/guardian-set`, {
+    headers: authHeader(token),
+  })
+}
+
+export function fetchGuardianDuties(token: string): Promise<{ duties: GuardianDutyDto[] }> {
+  return proofJson('/api/proof/guardian-duties', {
+    headers: authHeader(token),
+  })
+}
+
+export async function saveGuardianSetSigned(params: {
+  token: string
+  identity: ManagedProofIdentity
+  guardians: GuardianDesignation[]
+  threshold: number
+  minHoldHours: number
+  previousPolicyVersion: number
+  pqCredentialId?: string
+  pqPassphrase?: string
+}): Promise<{ guardianSet: ActiveGuardianSetDto }> {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const setId = `gset_${globalThis.crypto.randomUUID().replace(/-/g, '')}`
+  const commitment = await unlockPqKeyAndRun({
+    token: params.token,
+    identity: params.identity,
+    pqCredentialId: params.pqCredentialId,
+    pqPassphrase: params.pqPassphrase,
+    run: async (signer) =>
+      signGuardianSetCommitment(
+        {
+          version: 1,
+          kind: 'guardian_set_commitment',
+          setId,
+          subjectIdentity: params.identity.urn,
+          subjectGenesisFingerprint: params.identity.genesisFingerprint,
+          policyVersion: params.previousPolicyVersion + 1,
+          threshold: params.threshold,
+          minHoldHours: params.minHoldHours,
+          guardians: params.guardians,
+          issuedAt: nowSec,
+        },
+        signer,
+      ),
+  })
+
+  return proofJson(`/api/proof/identities/${encodeURIComponent(params.identity.id)}/guardian-set`, {
+    method: 'POST',
+    headers: authHeader(params.token),
+    body: JSON.stringify({ commitment }),
+  })
+}
+
+export async function submitGuardianApprovalSigned(params: {
+  token: string
+  guardianIdentity: ManagedProofIdentity
+  subjectIdentityId: string
+  subjectUrn: string
+  subjectGenesisFingerprint: string
+  guardianSetId: string
+  guardianSetHash: string
+  recoveryRequestId: string
+  challengeNonce: string
+  proposedCredential: ProposedRecoveryCredential
+  pqCredentialId?: string
+  pqPassphrase?: string
+}) {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const approvalId = `gapp_${globalThis.crypto.randomUUID().replace(/-/g, '')}`
+  const approval = await unlockPqKeyAndRun({
+    token: params.token,
+    identity: params.guardianIdentity,
+    pqCredentialId: params.pqCredentialId,
+    pqPassphrase: params.pqPassphrase,
+    run: async (signer) =>
+      signGuardianRecoveryApproval(
+        {
+          version: 1,
+          kind: 'guardian_recovery_approval',
+          approvalId,
+          recoveryRequestId: params.recoveryRequestId,
+          guardianSetId: params.guardianSetId,
+          guardianSetHash: params.guardianSetHash,
+          subjectIdentity: params.subjectUrn,
+          subjectGenesisFingerprint: params.subjectGenesisFingerprint,
+          guardianIdentity: params.guardianIdentity.urn,
+          guardianGenesisFingerprint: params.guardianIdentity.genesisFingerprint,
+          proposedCredential: params.proposedCredential,
+          challengeNonce: params.challengeNonce,
+          issuedAt: nowSec,
+          expiresAt: nowSec + 7 * 86_400,
+        },
+        signer,
+      ),
+  })
+  return proofJson(
+    `/api/proof/identities/${encodeURIComponent(params.subjectIdentityId)}/guardian-recovery/approve`,
+    {
+      method: 'POST',
+      headers: authHeader(params.token),
+      body: JSON.stringify({ approval }),
+    },
+  )
+}
+
+export async function submitGuardianObjectionSigned(params: {
+  token: string
+  subjectIdentity: ManagedProofIdentity
+  recoveryRequestId: string
+  reason: string
+  pqCredentialId?: string
+  pqPassphrase?: string
+}) {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const objectionId = `gobj_${globalThis.crypto.randomUUID().replace(/-/g, '')}`
+  const objection = await unlockPqKeyAndRun({
+    token: params.token,
+    identity: params.subjectIdentity,
+    pqCredentialId: params.pqCredentialId,
+    pqPassphrase: params.pqPassphrase,
+    run: async (signer) =>
+      signGuardianRecoveryObjection(
+        {
+          version: 1,
+          kind: 'guardian_recovery_objection',
+          objectionId,
+          recoveryRequestId: params.recoveryRequestId,
+          subjectIdentity: params.subjectIdentity.urn,
+          reason: params.reason.trim() || 'Unauthorized recovery attempt',
+          issuedAt: nowSec,
+        },
+        signer,
+      ),
+  })
+  return proofJson(
+    `/api/proof/identities/${encodeURIComponent(params.subjectIdentity.id)}/guardian-recovery/object`,
+    {
+      method: 'POST',
+      headers: authHeader(params.token),
+      body: JSON.stringify({ objection }),
+    },
+  )
 }
