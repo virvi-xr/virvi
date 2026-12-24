@@ -81,7 +81,10 @@ describe('HttpDclDirectory catalyst list and active scenes', () => {
 
   it('caches active scene and World lookups briefly', async () => {
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes('/entities/active') ? json([{ id: 'bafyA', metadata: { scene: { base: '1,1', parcels: ['1,1'] } } }]) : json({ configurations: { scenesUrn: ['urn:decentraland:entity:bafyW'] } }),
+      url.includes('/entities/active') ? json([{ id: 'bafyA', metadata: { scene: { base: '1,1', parcels: ['1,1'] } } }]) : json({
+        total: 1, scenes: [{ worldName: 'w.dcl.eth', entityId: 'bafyW', status: 'DEPLOYED',
+          entity: { id: 'bafyW', type: 'scene', pointers: ['0,0'], metadata: { scene: { base: '0,0' } }, content: [] } }],
+      }),
     )
     vi.stubGlobal('fetch', fetchMock)
     const dir = new HttpDclDirectory('https://cat', 'https://worlds')

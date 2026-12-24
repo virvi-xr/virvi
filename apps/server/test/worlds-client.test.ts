@@ -22,28 +22,41 @@ const chain = [
 describe('HttpWorldsClient', () => {
   const client = new HttpWorldsClient(BASE)
 
-  it('getWorldEntities maps /about and /contents/{id} into LiveEntity', async () => {
-    const entity = { pointers: ['0,0'], content: [{ file: 'a.glb', hash: 'h1' }], metadata: { scene: { base: '0,0', parcels: ['0,0'] } } }
+  const deployment = (id: string, base = '0,0') => ({
+    worldName: 'foo.dcl.eth', entityId: id, status: 'DEPLOYED',
+    entity: { id, type: 'scene', pointers: [base], content: [{ file: 'a.glb', hash: 'h1' }], metadata: { scene: { base, parcels: [base] } } },
+  })
+
+  it('finds every active scene for publication and signed requests, even when /about advertises only the last', async () => {
+    const rows = [deployment('bafyM', '0,19'), deployment('bafyG'), deployment('bafyP', '52,19')]
     const fetchFn = stubFetch((url) => {
-      if (url === `${BASE}/world/foo.dcl.eth/about`) return json({ configurations: { scenesUrn: ['urn:decentraland:entity:bafyid?=&baseUrl=https://x/contents/'] } })
-      if (url === `${BASE}/contents/bafyid`) return json(entity)
-      return new Response('', { status: 500 })
+      if (url.endsWith('/about')) return json({ configurations: { scenesUrn: ['urn:decentraland:entity:bafyP'] } })
+      const i = Number(new URL(url).searchParams.get('offset'))
+      expect(url).toBe(BASE + '/world/foo.dcl.eth/scenes?limit=1&offset=' + i)
+      return json({ total: rows.length, scenes: [rows[i]] })
     })
-    const out = await client.getWorldEntities('Foo.dcl.eth')
-    expect(out).toEqual([{ id: 'bafyid', pointers: ['0,0'], content: entity.content, metadata: entity.metadata }])
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(await client.getWorldEntities('Foo.dcl.eth')).toEqual(rows.map(({ entity: { type: _, ...entry } }) => entry))
+    const directory = new HttpDclDirectory('https://cat', BASE)
+    expect((await directory.getWorldScene('foo.dcl.eth'))?.sceneUrns).toEqual(rows.map(row => 'urn:decentraland:entity:' + row.entityId))
+    expect(fetchFn).toHaveBeenCalledTimes(6)
   })
 
-  it('getWorldEntities gives [] when /about is 404', async () => {
-    stubFetch(() => json({ error: 'Not Found' }, 404))
-    expect(await client.getWorldEntities('none.dcl.eth')).toEqual([])
+  it('returns an empty list for an empty or absent World', async () => {
+    for (const response of [json({ total: 0, scenes: [] }), json({}, 404)]) {
+      stubFetch(() => response)
+      expect(await client.getWorldEntities('none.dcl.eth')).toEqual([])
+    }
   })
 
-  it('getWorldEntities throws when a listed entity cannot be resolved', async () => {
-    for (const contents of [() => json({}, 404), () => json({ pointers: ['0,0'] })]) {
-      stubFetch((url) =>
-        url.endsWith('/about') ? json({ configurations: { scenesUrn: ['urn:decentraland:entity:bafyid?=&baseUrl=x'] } }) : contents(),
-      )
+  it('rejects truncated, changing, duplicated, foreign and malformed active deployments', async () => {
+    const first = deployment('bafyA')
+    const next = deployment('bafyB', '0,19')
+    for (const page of [
+      { total: 2, scenes: [] }, { total: 1, scenes: [next] }, { total: 2, scenes: [first] },
+      ...[{ ...next, worldName: 'foreign.dcl.eth' }, { ...next, status: 'UNDEPLOYED' }, { ...next, entityId: 'wrong' },
+        { ...next, entity: {} }, { ...next, entity: { ...next.entity, pointers: [] } }].map(row => ({ total: 2, scenes: [row] })),
+    ]) {
+      stubFetch(url => json(url.endsWith('offset=0') ? { total: 2, scenes: [first] } : page))
       await expect(client.getWorldEntities('foo.dcl.eth')).rejects.toBeInstanceOf(WorldsError)
     }
   })
@@ -163,8 +176,7 @@ describe('HttpWorldsClient', () => {
     stubFetch(() => new Response('{}', { status: 200, headers: { 'content-length': String(3 * 1024 * 1024) } }))
     await expect(client.getWalletStats('0xAB')).rejects.toBeInstanceOf(WorldsError)
 
-    const many = Array.from({ length: 101 }, (_, i) => `urn:decentraland:entity:bafy${i}`)
-    stubFetch(() => json({ configurations: { scenesUrn: many } }))
+    stubFetch(() => json({ total: 101, scenes: [] }))
     await expect(client.getWorldEntities('big.dcl.eth')).rejects.toThrow(/too many live entities/)
   })
 })

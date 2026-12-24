@@ -2,8 +2,8 @@
  * Client for the Decentraland Worlds content server (config.worldsUrl).
  *
  * Endpoints, confirmed against worlds-content-server docs/openapi.yaml and live read-only GETs:
- * - GET  /world/{name}/about        -> { configurations: { scenesUrn: ['urn:decentraland:entity:<id>?=&baseUrl=...'] } };
- *                                      404 `{error, message}` when the World has no scene deployed.
+ * - GET  /world/{name}/scenes       -> { total, scenes: [{ worldName, entityId, entity, status }] }.
+ *                                      /about only advertises the latest deployment for legacy clients.
  * - GET  /contents/{hash}           -> the content file; for an entity id, the entity JSON
  *                                      `{ version, type, pointers, timestamp, content: [{file, hash}], metadata }`.
  * - HEAD /contents/{hash}           -> 200 (with Content-Length) when the server holds the file, 404 when it doesn't.
@@ -65,6 +65,16 @@ const WRITE_TIMEOUT_MS = 120_000
 const MAX_ERROR_BODY_BYTES = 16 * 1024
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
 const MAX_WORLD_ENTITIES = 100
+
+interface WorldScenePage {
+  total: number
+  scenes: Array<{
+    worldName: string
+    status?: string
+    entityId: string
+    entity: LiveEntity & { type: string }
+  }>
+}
 
 async function readBody(res: Response): Promise<string> {
   if (!res.body) return ''
@@ -147,20 +157,36 @@ export class HttpWorldsClient implements WorldsClient {
   }
 
   async getWorldEntities(world: string): Promise<LiveEntity[]> {
-    const about = await this.getJson<{ configurations?: { scenesUrn?: string[] } }>(`/world/${encodeURIComponent(world.toLowerCase())}/about`)
-    const ids = (about?.configurations?.scenesUrn ?? []).flatMap((urn) => {
-      const m = /^urn:decentraland:entity:([^?]+)/.exec(urn)
-      return m ? [m[1]] : []
-    })
-    if (ids.length > MAX_WORLD_ENTITIES) {
-      throw new WorldsError(0, '', `Worlds server: too many live entities (${ids.length})`)
-    }
+    const name = world.toLowerCase()
+    // Each row includes the full entity. Even two large scenes can exceed the
+    // per-response limit. Keep reads bounded and don't accept partial layouts.
+    const page = (offset: number) =>
+      this.getJson<WorldScenePage>(`/world/${encodeURIComponent(name)}/scenes?limit=1&offset=${offset}`)
+    const first = await page(0)
+    if (first === null) return []
+    const { total } = first
+    const invalid = () => new WorldsError(0, '', `Worlds server: incomplete or inconsistent scene listing for ${name}`)
+    if (!Number.isSafeInteger(total) || total < 0) throw invalid()
+    if (total > MAX_WORLD_ENTITIES) throw new WorldsError(0, '', `Worlds server: too many live entities (${total})`)
+    if (total === 0 && Array.isArray(first.scenes) && first.scenes.length === 0) return []
+    const ids = new Set<string>()
     const out: LiveEntity[] = []
-    for (const id of ids) {
-      const e = await this.getJson<{ pointers?: string[]; content?: ContentRef[]; metadata?: SceneMetadata }>(`/contents/${encodeURIComponent(id)}`)
-      // /about says this entity is live; failing to resolve it must not make the World look empty.
-      if (!e?.metadata) throw new WorldsError(404, '', `Worlds server: live entity ${id} of ${world} could not be resolved`)
-      out.push({ id, pointers: e.pointers ?? [], content: e.content ?? [], metadata: e.metadata })
+    const append = (result: WorldScenePage | null) => {
+      if (!total || result?.total !== total || !Array.isArray(result.scenes) || result.scenes.length !== 1) throw invalid()
+      const row = result.scenes[0]
+      const e = row?.entity
+      if (lower(row?.worldName) !== name || (row.status !== undefined && row.status !== 'DEPLOYED') ||
+          typeof row.entityId !== 'string' || !/^[a-zA-Z0-9]{1,128}$/.test(row.entityId) || ids.has(row.entityId) ||
+          e?.id !== row.entityId || e.type !== 'scene' || !e.metadata?.scene?.base ||
+          !Array.isArray(e.pointers) || !e.pointers.includes(e.metadata.scene.base) || !Array.isArray(e.content)) throw invalid()
+      ids.add(e.id)
+      out.push({ id: e.id, pointers: e.pointers, content: e.content, metadata: e.metadata })
+    }
+    append(first)
+    const concurrency = 4
+    for (let i = 1; i < total; i += concurrency) {
+      const batch = Array.from({ length: Math.min(concurrency, total - i) }, (_, j) => page(i + j))
+      for (const result of await Promise.all(batch)) append(result)
     }
     return out
   }

@@ -1,6 +1,7 @@
 import { isIP } from 'node:net'
 import { config } from '../config.js'
 import { isPrivateAddress, isPrivateHostname } from '../net/public-url.js'
+import { HttpWorldsClient } from '../services/dcl/worlds-client.js'
 
 export interface ActiveScene {
   entityId: string
@@ -178,11 +179,12 @@ export class HttpDclDirectory implements DclDirectory {
   async getWorldScene(name: string) {
     const n = name.toLowerCase()
     return this.worldScenes.getOrLoad(n, async () => {
-      const body = (await getJson(`${this.worlds}/world/${encodeURIComponent(n)}/about`)) as {
-        configurations?: { scenesUrn?: string[] }
-      } | null
-      const urns = body?.configurations?.scenesUrn ?? []
-      return urns.length ? { sceneUrns: urns } : null
+      try {
+        const entities = await new HttpWorldsClient(this.worlds).getWorldEntities(n)
+        return entities.length ? { sceneUrns: entities.map(e => 'urn:decentraland:entity:' + e.id) } : null
+      } catch (err) {
+        throw new DirectoryUnavailableError(`World scene lookup failed: ${(err as Error).message}`)
+      }
     })
   }
 
