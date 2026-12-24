@@ -10,6 +10,7 @@ import {
 } from '@/lib/proof'
 import { isValidRecoveryMnemonic } from '@/lib/proof-mnemonic'
 import { AUTH_KEY } from '@/lib/auth-storage'
+import FloatingToast from '@/components/FloatingToast'
 
 export function RecoverIdentityClient() {
   const [handle, setHandle] = useState('')
@@ -150,16 +151,12 @@ export function RecoverIdentityClient() {
           </p>
         </header>
 
-        {error && (
-          <div role="alert" className="rounded-xl border border-red-700/70 bg-red-950/40 px-4 py-3 text-sm text-red-200">
-            {error}
-          </div>
-        )}
-        {notice && (
-          <div className="rounded-xl border border-emerald-600/50 bg-emerald-950/35 px-4 py-3 text-sm text-emerald-200">
-            {notice}
-          </div>
-        )}
+        <FloatingToast
+          error={error}
+          notice={notice}
+          onDismissError={() => setError(null)}
+          onDismissNotice={() => setNotice(null)}
+        />
 
         {recovered ? (
           <section className="rounded-2xl border border-emerald-500/40 bg-emerald-950/20 p-6 space-y-4">

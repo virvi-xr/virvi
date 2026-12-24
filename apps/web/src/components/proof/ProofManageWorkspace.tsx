@@ -40,6 +40,7 @@ import type { AllowedPqAlgorithm, ProofSecurityLevel, VirviProofArtifact } from 
 import ProfileBannerAvatar, { initialsOf } from '@/components/proof/ProfileBannerAvatar'
 import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
 import WelcomeDropCard from '@/components/proof/WelcomeDropCard'
+import FloatingToast from '@/components/FloatingToast'
 import {
   applyIdentityOrder,
   collapseAllIdentities,
@@ -845,22 +846,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         {!authLoading && user && token && !user.trial && (
           <>
             <WelcomeDropCard refreshSignal={identities.reduce((acc, i) => acc + (i.bindings?.length ?? 0), identities.length)} />
-            {error && (
-              <div
-                role="alert"
-                className="mt-6 rounded-xl border border-red-800 bg-red-950/60 p-4 text-sm text-red-200"
-              >
-                {error}
-              </div>
-            )}
-            {notice && (
-              <div
-                role="status"
-                className="mt-6 rounded-xl border border-emerald-800 bg-emerald-950/50 p-4 text-sm text-emerald-200"
-              >
-                {notice}
-              </div>
-            )}
+            <FloatingToast
+              error={error}
+              notice={notice}
+              onDismissError={() => setError(null)}
+              onDismissNotice={() => setNotice(null)}
+            />
 
             {/* Existing Identities */}
             <section className="mt-8 space-y-4">
