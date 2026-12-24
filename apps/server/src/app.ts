@@ -791,12 +791,76 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       )
     }
 
-    const sendProofVerifyPage = (
+    const buildArtifactMeta = async (
+      code: string,
+      pageUrl: string,
+    ): Promise<Parameters<typeof injectSocialMeta>[1] | null> => {
+      const art = await getProofArtifactByShortCode(code).catch(() => null)
+      if (!art) return null
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      const raw = art.proof as unknown as Record<string, unknown>
+      if (raw?.kind === 'agent_delegated_statement') {
+        const grant = (raw.grant ?? {}) as Record<string, unknown>
+        const agentName = typeof grant.delegateLabel === 'string' && grant.delegateLabel.trim()
+          ? grant.delegateLabel.trim()
+          : 'AI Agent'
+        const issuerUrn = typeof grant.issuerIdentity === 'string' ? grant.issuerIdentity : ''
+        const card = issuerUrn ? await loadProofOgCardInput(issuerUrn).catch(() => null) : null
+        const handle =
+          (typeof grant.issuerHandle === 'string' && grant.issuerHandle.trim()) ||
+          card?.handle ||
+          'verified-human'
+        const stmt = typeof raw.statement === 'string' ? raw.statement.trim().slice(0, 180) : ''
+        return {
+          pageTitle: `AI Agent "${agentName}" (authorized by @${handle}) · Virvi Proof`,
+          ogTitle: `AI Agent "${agentName}" · Authorized by @${handle}`,
+          description: stmt
+            ? `"${stmt}" — Verify this cryptographically signed AI agent statement on Virvi Proof.`
+            : `Verify this cryptographically signed statement from AI Agent "${agentName}", authorized by @${handle}.`,
+          pageUrl,
+          ogImageUrl: `${baseOrigin}/api/proof/artifacts/${encodeURIComponent(code)}/og.png?v=1`,
+          imageAlt: `Signed Virvi Proof AI Agent statement from ${agentName}, authorized by @${handle}`,
+          siteName: 'Virvi Proof',
+          themeColor: '#f59e0b',
+        }
+      }
+      const identityUrn = typeof raw?.identity === 'string' ? raw.identity : ''
+      const card = identityUrn ? await loadProofOgCardInput(identityUrn).catch(() => null) : null
+      const ogImageUrl = card
+        ? `${baseOrigin}/api/proof/profiles/${encodeURIComponent(card.handle)}/og.png?v=${buildProofProfileCacheVersion(card)}`
+        : `${baseOrigin}/api/proof/og/verify.png?v=1`
+      const who = card ? `${card.displayName} (@${card.handle})` : 'a Virvi Proof identity'
+      return {
+        pageTitle: `Signed Proof from ${who} · Virvi Proof`,
+        ogTitle: `Signed Virvi Proof from ${who}`,
+        description: `Open to independently verify this signed cryptographic proof from ${who} in your browser.`,
+        pageUrl,
+        ogImageUrl,
+        imageAlt: `Signed Virvi Proof card for ${who}`,
+        siteName: 'Virvi Proof',
+        themeColor: '#2563eb',
+      }
+    }
+
+    const sendProofVerifyPage = async (
+      request: { query?: unknown },
       reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
     ) => {
       const file = resolve(dashboardPath, 'proof/verify/index.html')
       if (!existsSync(file)) return reply.sendFile('proof/verify/index.html')
       const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      const code = typeof (request.query as { code?: unknown } | undefined)?.code === 'string'
+        ? (request.query as { code: string }).code.trim()
+        : ''
+      if (code) {
+        const dynamicMeta = await buildArtifactMeta(
+          code,
+          `${baseOrigin}/proof/verify/?code=${encodeURIComponent(code)}`,
+        )
+        if (dynamicMeta) {
+          return reply.type('text/html; charset=utf-8').send(injectSocialMeta(readFileSync(file, 'utf8'), dynamicMeta))
+        }
+      }
       return reply.type('text/html; charset=utf-8').send(
         injectSocialMeta(readFileSync(file, 'utf8'), {
           pageTitle: 'Verify a Proof · Virvi Proof',
@@ -816,8 +880,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/proof/', (_request, reply) => sendProofLandingPage(reply))
     app.get('/proof/welcome-drop', (_request, reply) => sendWelcomeDropPage(reply))
     app.get('/proof/welcome-drop/', (_request, reply) => sendWelcomeDropPage(reply))
-    app.get('/proof/verify', (_request, reply) => sendProofVerifyPage(reply))
-    app.get('/proof/verify/', (_request, reply) => sendProofVerifyPage(reply))
+    app.get('/proof/verify', (request, reply) => sendProofVerifyPage(request, reply))
+    app.get('/proof/verify/', (request, reply) => sendProofVerifyPage(request, reply))
     app.get('/proof/recover', (_request, reply) => reply.sendFile('proof/recover/index.html'))
     app.get('/proof/recover/', (_request, reply) => reply.sendFile('proof/recover/index.html'))
 
@@ -829,7 +893,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       if (!h || h === 'index.html') return sendProofLandingPage(reply)
       if (h === 'index.txt') return reply.sendFile('proof/index.txt')
       if (h === 'manage') return reply.sendFile('proof/manage/index.html')
-      if (h === 'verify') return sendProofVerifyPage(reply)
+      if (h === 'verify') return sendProofVerifyPage(request as { query?: unknown }, reply)
       if (h === 'recover') return reply.sendFile('proof/recover/index.html')
       if (h === 'welcome-drop') return sendWelcomeDropPage(reply)
       if (h.length > 64) return reply.sendFile('proof/_/index.html')
@@ -887,26 +951,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       const code = (request.params as { code?: string }).code
       const file = resolve(dashboardPath, 'proof/v/_/index.html')
       if (!code || code === '_' || !existsSync(file)) return reply.sendFile('proof/v/_/index.html')
-      const art = await getProofArtifactByShortCode(code).catch(() => null)
       const baseOrigin = config.proof.issuer.replace(/\/$/, '')
-      if (!art) return reply.sendFile('proof/v/_/index.html')
-      const card = await loadProofOgCardInput(art.proof.identity).catch(() => null)
-      const ogImageUrl = card
-        ? `${baseOrigin}/api/proof/profiles/${encodeURIComponent(card.handle)}/og.png?v=${buildProofProfileCacheVersion(card)}`
-        : `${baseOrigin}/api/proof/og/verify.png?v=1`
-      const who = card ? `${card.displayName} (@${card.handle})` : 'a Virvi Proof identity'
-      return reply.type('text/html; charset=utf-8').send(
-        injectSocialMeta(readFileSync(file, 'utf8'), {
-          pageTitle: `Signed Proof from ${who} · Virvi Proof`,
-          ogTitle: `Signed Virvi Proof from ${who}`,
-          description: `Open to independently verify this signed cryptographic proof from ${who} in your browser.`,
-          pageUrl: `${baseOrigin}/proof/v/${encodeURIComponent(code)}/`,
-          ogImageUrl,
-          imageAlt: `Signed Virvi Proof card for ${who}`,
-          siteName: 'Virvi Proof',
-          themeColor: '#2563eb',
-        }),
-      )
+      const meta = await buildArtifactMeta(code, `${baseOrigin}/proof/v/${encodeURIComponent(code)}/`)
+      if (!meta) return reply.sendFile('proof/v/_/index.html')
+      return reply.type('text/html; charset=utf-8').send(injectSocialMeta(readFileSync(file, 'utf8'), meta))
     }
     app.get('/proof/v/:code', shortProofPage)
     app.get('/proof/v/:code/', shortProofPage)

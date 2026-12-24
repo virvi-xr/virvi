@@ -11,7 +11,7 @@ export default function Phase2VerificationCard({ outcome }: Props) {
   const { t } = useI18n()
 
   if (outcome.kind === 'agent_delegated_statement') {
-    const { result, registryFreshness, serverStatus, checkedAt } = outcome
+    const { result, statementText, issuerHandle, registryFreshness, serverStatus, checkedAt } = outcome
     const valid = result.valid
 
     return (
@@ -42,6 +42,12 @@ export default function Phase2VerificationCard({ outcome }: Props) {
           {t('proof.phase2.agentBoundary')}
         </p>
 
+        {statementText && (
+          <blockquote className="mt-4 rounded-xl border border-amber-500/35 bg-black/40 p-4 text-sm leading-relaxed text-white whitespace-pre-wrap">
+            {statementText}
+          </blockquote>
+        )}
+
         {!valid && result.errorMessage && (
           <p role="alert" className="mt-3 text-sm text-red-200">
             {result.errorMessage}
@@ -51,7 +57,21 @@ export default function Phase2VerificationCard({ outcome }: Props) {
         <dl className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
           <div className="rounded-lg bg-black/30 p-3">
             <dt className="text-gray-400">{t('proof.phase2.dtAuthorizingHuman')}</dt>
-            <dd className="mt-1 break-all font-mono text-gray-100">{result.issuerIdentity ?? '—'}</dd>
+            <dd className="mt-1 break-all font-mono text-gray-100">
+              {issuerHandle ? (
+                <a
+                  href={`/proof/${encodeURIComponent(issuerHandle)}/`}
+                  className="font-semibold text-amber-200 underline underline-offset-2 hover:text-white"
+                >
+                  @{issuerHandle}
+                </a>
+              ) : (
+                result.issuerIdentity ?? '—'
+              )}
+              {issuerHandle && result.issuerIdentity && (
+                <span className="mt-0.5 block text-[11px] text-gray-400">{result.issuerIdentity}</span>
+              )}
+            </dd>
           </div>
           <div className="rounded-lg bg-black/30 p-3">
             <dt className="text-gray-400">{t('proof.phase2.dtDelegateLabel')}</dt>

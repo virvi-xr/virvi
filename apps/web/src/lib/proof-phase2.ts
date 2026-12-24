@@ -70,6 +70,8 @@ export type Phase2BrowserVerificationOutcome =
   | {
       kind: 'agent_delegated_statement'
       result: AgentStatementVerificationResult
+      statementText: string | null
+      issuerHandle: string | null
       registryFreshness: 'live' | 'offline_manifest' | 'unrecognized_identity'
       serverStatus: DelegationLiveStatus | null
       checkedAt: string
@@ -222,6 +224,11 @@ export async function verifyPhase2ArtifactInBrowser(
     return {
       kind: 'agent_delegated_statement',
       result,
+      statementText: typeof parsed.statement === 'string' ? parsed.statement : null,
+      issuerHandle:
+        (typeof grant?.issuerHandle === 'string' && grant.issuerHandle.trim()) ||
+        manifest?.identity?.handle ||
+        null,
       registryFreshness,
       serverStatus,
       checkedAt,

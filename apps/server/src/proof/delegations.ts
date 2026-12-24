@@ -1,5 +1,7 @@
-import { and, desc, eq, or, sql } from 'drizzle-orm'
+import { randomBytes } from 'node:crypto'
+import { and, desc, eq, gt, or, sql } from 'drizzle-orm'
 import {
+  canonicalJson,
   verifyAgentDelegatedStatement,
   verifyAgentDelegationGrant,
   type AgentDelegatedStatement,
@@ -7,11 +9,13 @@ import {
   type AgentDelegationScope,
   type PublicKeyManifestV1,
 } from '@virvixr/proof-verify'
+import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import {
   identities,
   identityCredentials,
   identityDelegations,
+  identityProofArtifacts,
   identitySecurityEvents,
 } from '../db/schema.js'
 import { computeEventHash } from './canonical.js'
@@ -19,6 +23,32 @@ import { isIdentityDuressSoftLocked } from './duress.js'
 import { ProofError, getPublicKeyManifest } from './service.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_AGENT_STATEMENT_BYTES = 16 * 1024
+const AGENT_PUBLISH_WINDOW_MS = 5 * 60_000
+const AGENT_PUBLISH_MAX_PER_WINDOW = 20
+const AGENT_STATEMENT_RETAIN_AFTER_EXPIRY_MS = 30 * 86_400_000
+const delegationPublishHits = new Map<string, number[]>()
+
+export function checkDelegationPublishRateLimit(delegationId: string, nowMs = Date.now()): boolean {
+  const cutoff = nowMs - AGENT_PUBLISH_WINDOW_MS
+  const prev = (delegationPublishHits.get(delegationId) ?? []).filter((ts) => ts > cutoff)
+  if (prev.length >= AGENT_PUBLISH_MAX_PER_WINDOW) {
+    delegationPublishHits.set(delegationId, prev)
+    return false
+  }
+  prev.push(nowMs)
+  delegationPublishHits.set(delegationId, prev)
+  if (delegationPublishHits.size > 5000) {
+    for (const [key, list] of delegationPublishHits.entries()) {
+      if (list.every((ts) => ts <= cutoff)) delegationPublishHits.delete(key)
+    }
+  }
+  return true
+}
+
+export function resetDelegationPublishRateLimitForTests(): void {
+  delegationPublishHits.clear()
+}
 
 function formatDelegationRow(row: typeof identityDelegations.$inferSelect, identityUrn?: string) {
   return {
@@ -433,4 +463,171 @@ export async function updateIdentityDelegationVisibility(params: {
     .where(eq(identityDelegations.id, existing.id))
     .returning()
   return { delegation: formatDelegationRow(updated, identity.urn) }
+}
+
+export interface PublishAgentStatementResult {
+  code: string
+  verifyUrl: string
+  shortUrl: string
+  statementId: string
+  deduplicated: boolean
+}
+
+/**
+ * Publishes a cryptographically signed `AgentDelegatedStatement` so any delegated AI agent
+ * can share a one-click verifiable link (`https://virvi.io/proof/verify/?code=<code>`).
+ *
+ * No user session required — authentication IS the verified cryptographic signature chain
+ * (agent key -> human-signed grant -> active human credential -> active identity).
+ */
+export async function publishAgentDelegatedStatement(rawInput: unknown): Promise<PublishAgentStatementResult> {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    throw new ProofError(400, 'invalid_statement', 'Signed agent_delegated_statement JSON object is required')
+  }
+  const serializedBytes = Buffer.byteLength(JSON.stringify(rawInput), 'utf8')
+  if (serializedBytes > MAX_AGENT_STATEMENT_BYTES) {
+    throw new ProofError(
+      413,
+      'payload_too_large',
+      `Agent statement exceeds maximum size of ${MAX_AGENT_STATEMENT_BYTES} bytes`,
+    )
+  }
+
+  const statement = rawInput as Partial<AgentDelegatedStatement>
+  if (statement.kind !== 'agent_delegated_statement') {
+    throw new ProofError(400, 'invalid_kind', 'Expected kind="agent_delegated_statement"')
+  }
+  const statementId = typeof statement.statementId === 'string' ? statement.statementId.trim() : ''
+  if (!statementId || statementId.length > 128) {
+    throw new ProofError(400, 'invalid_statement_id', 'statementId must be a non-empty string (max 128 chars)')
+  }
+  const delegationId = typeof statement.grant?.delegationId === 'string' ? statement.grant.delegationId.trim() : ''
+  if (!delegationId) {
+    throw new ProofError(400, 'invalid_delegation_id', 'grant.delegationId is required')
+  }
+
+  if (!checkDelegationPublishRateLimit(delegationId)) {
+    throw new ProofError(
+      429,
+      'delegation_rate_limited',
+      'Too many published statements for this delegationId; try again in a few minutes',
+    )
+  }
+
+  const [delegation] = await db
+    .select()
+    .from(identityDelegations)
+    .where(eq(identityDelegations.delegationId, delegationId))
+    .limit(1)
+  if (!delegation) {
+    throw new ProofError(404, 'delegation_not_found', 'Delegation is not registered on Virvi')
+  }
+
+  const now = new Date()
+  if (delegation.status !== 'active') {
+    throw new ProofError(403, 'delegation_revoked', 'This agent delegation has been revoked')
+  }
+  if (now < delegation.notBefore || now >= delegation.expiresAt) {
+    throw new ProofError(403, 'delegation_expired', 'This agent delegation is expired or not yet active')
+  }
+
+  const [identity] = await db
+    .select()
+    .from(identities)
+    .where(eq(identities.id, delegation.identityId))
+    .limit(1)
+  if (!identity || identity.status !== 'active') {
+    throw new ProofError(403, 'issuer_identity_inactive', 'Issuing Virvi Proof identity is not active')
+  }
+
+  if (await isIdentityDuressSoftLocked(identity.id)) {
+    throw new ProofError(403, 'security_hold', 'Publishing statements is temporarily unavailable due to a security hold')
+  }
+
+  // Verify the authorizing human issuer credential is still active
+  const issuerCredRef = statement.grant?.issuerSignature?.credentialId ?? ''
+  const issuerCreds = await db
+    .select({ id: identityCredentials.id, status: identityCredentials.status })
+    .from(identityCredentials)
+    .where(eq(identityCredentials.identityId, identity.id))
+  const matchedIssuerCred = issuerCreds.find(
+    (c) =>
+      (delegation.issuerCredentialId && c.id === delegation.issuerCredentialId) ||
+      c.id === issuerCredRef ||
+      `pq_${c.id}` === issuerCredRef ||
+      `cred_${c.id}` === issuerCredRef,
+  )
+  if (!matchedIssuerCred || matchedIssuerCred.status !== 'active') {
+    throw new ProofError(
+      403,
+      'issuer_credential_inactive',
+      'The human credential that signed this agent delegation is no longer active',
+    )
+  }
+
+  const manifest = (await getPublicKeyManifest(identity.urn)) as unknown as PublicKeyManifestV1
+  const verification = await verifyAgentDelegatedStatement(statement as AgentDelegatedStatement, {
+    manifest,
+    expectedIssuerIdentity: identity.urn,
+  })
+  if (!verification.valid) {
+    throw new ProofError(
+      400,
+      verification.errorCode ?? 'invalid_agent_statement',
+      verification.errorMessage ?? 'Agent delegated statement failed cryptographic verification',
+    )
+  }
+
+  const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+
+  // Idempotent deduplication by (identityId, proofId = statementId)
+  const [existing] = await db
+    .select()
+    .from(identityProofArtifacts)
+    .where(
+      and(
+        eq(identityProofArtifacts.identityId, identity.id),
+        eq(identityProofArtifacts.proofId, statementId),
+        eq(identityProofArtifacts.mode, 'agent_statement'),
+        gt(identityProofArtifacts.retainUntil, now),
+      ),
+    )
+    .limit(1)
+  if (existing) {
+    if (canonicalJson(existing.artifact) !== canonicalJson(rawInput)) {
+      throw new ProofError(
+        409,
+        'statement_id_conflict',
+        'A different signed statement was already published with this statementId',
+      )
+    }
+    return {
+      code: existing.shortCode,
+      verifyUrl: `${baseOrigin}/proof/verify/?code=${encodeURIComponent(existing.shortCode)}`,
+      shortUrl: `${baseOrigin}/proof/v/${encodeURIComponent(existing.shortCode)}/`,
+      statementId,
+      deduplicated: true,
+    }
+  }
+
+  const shortCode = randomBytes(18).toString('base64url')
+  const retainUntil = new Date(delegation.expiresAt.getTime() + AGENT_STATEMENT_RETAIN_AFTER_EXPIRY_MS)
+
+  await db.insert(identityProofArtifacts).values({
+    shortCode,
+    identityId: identity.id,
+    proofId: statementId,
+    mode: 'agent_statement',
+    artifact: rawInput as Record<string, unknown>,
+    proofExpiresAt: delegation.expiresAt,
+    retainUntil,
+  })
+
+  return {
+    code: shortCode,
+    verifyUrl: `${baseOrigin}/proof/verify/?code=${encodeURIComponent(shortCode)}`,
+    shortUrl: `${baseOrigin}/proof/v/${encodeURIComponent(shortCode)}/`,
+    statementId,
+    deduplicated: false,
+  }
 }

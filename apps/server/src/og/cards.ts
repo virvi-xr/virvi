@@ -532,3 +532,81 @@ export async function renderVirviHomeOgCardPng(): Promise<Buffer> {
 
   return svgToPng(svg)
 }
+
+// ── 5. Delegated AI Agent Statement Card (1200x630 — X / iMessage / Discord) ─
+
+export interface AgentStatementOgInput {
+  delegateLabel: string
+  issuerHandle: string
+  issuerDisplayName?: string | null
+  scope: string
+  statementPreview: string
+}
+
+export async function renderAgentStatementOgCardPng(input: AgentStatementOgInput): Promise<Buffer> {
+  const agentName = truncateText(input.delegateLabel || 'AI Agent', 42)
+  const handle = truncateText(input.issuerHandle.replace(/^@/, ''), 26)
+  const authPillText = `AUTHORIZED BY @${handle.toUpperCase()}`
+  const pillW = Math.min(480, Math.max(260, Math.round(authPillText.length * 9.5 + 48)))
+  const pillX = 1136 - pillW
+
+  const quoteLines = wrapLines(input.statementPreview || 'Signed statement verifiable on Virvi Proof.', 62, 3)
+  const quoteSvg = quoteLines
+    .map(
+      (line, idx) =>
+        `<text x="92" y="${332 + idx * 36}" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" fill="#f1f5f9">${escXml(line)}</text>`,
+    )
+    .join('')
+
+  const svg = `<svg width="${OG_CARD_W}" height="${OG_CARD_H}" viewBox="0 0 ${OG_CARD_W} ${OG_CARD_H}" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#070815"/>
+        <stop offset="55%" stop-color="#13112b"/>
+        <stop offset="100%" stop-color="#0b1326"/>
+      </linearGradient>
+      <radialGradient id="glowA" cx="15%" cy="20%" r="48%">
+        <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.16"/>
+        <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="glowB" cx="88%" cy="78%" r="48%">
+        <stop offset="0%" stop-color="#6366f1" stop-opacity="0.24"/>
+        <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="bar" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#f59e0b"/>
+        <stop offset="50%" stop-color="#8b5cf6"/>
+        <stop offset="100%" stop-color="#3b82f6"/>
+      </linearGradient>
+    </defs>
+
+    <rect width="${OG_CARD_W}" height="${OG_CARD_H}" fill="url(#bg)"/>
+    <rect width="${OG_CARD_W}" height="${OG_CARD_H}" fill="url(#glowA)"/>
+    <rect width="${OG_CARD_W}" height="${OG_CARD_H}" fill="url(#glowB)"/>
+    <rect x="0" y="0" width="${OG_CARD_W}" height="6" fill="url(#bar)"/>
+
+    <!-- Left Badge: AI AGENT -->
+    <rect x="64" y="48" width="290" height="44" rx="22" fill="#2e1a05" stroke="#f59e0b" stroke-width="1.5"/>
+    <circle cx="90" cy="70" r="6" fill="#fbbf24"/>
+    <text x="108" y="76" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="1.1" fill="#fde68a">VIRVI PROOF · AI AGENT</text>
+
+    <!-- Right Badge: Authorized By -->
+    <rect x="${pillX}" y="48" width="${pillW}" height="44" rx="22" fill="#1e1b4b" stroke="#6366f1" stroke-width="1.5"/>
+    <text x="${pillX + Math.round(pillW / 2)}" y="76" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="0.9" fill="#c7d2fe">${escXml(authPillText)}</text>
+
+    <!-- Agent Name -->
+    <text x="64" y="172" font-family="DejaVu Sans, Arial, sans-serif" font-size="52" font-weight="700" fill="#ffffff">${escXml(agentName)}</text>
+    <text x="64" y="212" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" fill="#cbd5e1">Cryptographically signed delegated AI agent statement · Not a human passkey proof</text>
+
+    <!-- Statement Quote Card -->
+    <rect x="64" y="252" width="1072" height="224" rx="18" fill="#0f172a" fill-opacity="0.9" stroke="#334155" stroke-width="1.5"/>
+    <text x="92" y="288" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="1.2" fill="#fbbf24">SIGNED STATEMENT</text>
+    ${quoteSvg}
+
+    <!-- Footer -->
+    <text x="64" y="544" font-family="DejaVu Sans Mono, monospace" font-size="19" font-weight="600" fill="#a78bfa">virvi.io/proof/verify</text>
+    <text x="1136" y="544" text-anchor="end" font-family="DejaVu Sans Mono, monospace" font-size="17" fill="#94a3b8">Scope: ${escXml(truncateText(input.scope, 32))}</text>
+  </svg>`
+
+  return svgToPng(svg)
+}

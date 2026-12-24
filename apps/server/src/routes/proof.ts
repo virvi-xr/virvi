@@ -16,6 +16,7 @@ import { authenticate } from '../middleware/auth.js'
 import { validateHandle } from '../proof/handles.js'
 import { loadProofOgCardInput, renderProofOgCardPng } from '../proof/og-card.js'
 import {
+  renderAgentStatementOgCardPng,
   renderProofLandingOgCardPng,
   renderProofVerifyOgCardPng,
   renderWelcomeDropOgCardPng,
@@ -28,6 +29,7 @@ import {
 import {
   getPublicDelegationStatus,
   listIdentityDelegations,
+  publishAgentDelegatedStatement,
   registerIdentityDelegation,
   revokeIdentityDelegation,
   updateIdentityDelegationVisibility,
@@ -261,6 +263,77 @@ export default async function proofRoutes(app: FastifyInstance) {
     },
   )
 
+  app.get<{ Params: { shortCode: string } }>(
+    '/artifacts/:shortCode/og.png',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const artifact = await getProofArtifactByShortCode(request.params.shortCode)
+      if (!artifact) {
+        const png = await renderProofVerifyOgCardPng()
+        return reply.header('Cache-Control', 'public, max-age=300').type('image/png').send(png)
+      }
+      const raw = artifact.proof as unknown as Record<string, unknown>
+      if (raw?.kind === 'agent_delegated_statement') {
+        const grant = (raw.grant ?? {}) as Record<string, unknown>
+        const issuerHandle =
+          typeof grant.issuerHandle === 'string' && grant.issuerHandle.trim()
+            ? grant.issuerHandle
+            : typeof grant.issuerIdentity === 'string'
+              ? (await loadProofOgCardInput(grant.issuerIdentity).catch(() => null))?.handle ?? 'verified-human'
+              : 'verified-human'
+        const png = await renderAgentStatementOgCardPng({
+          delegateLabel: typeof grant.delegateLabel === 'string' ? grant.delegateLabel : 'AI Agent',
+          issuerHandle,
+          scope: typeof raw.scope === 'string' ? raw.scope : 'agent:statement',
+          statementPreview: typeof raw.statement === 'string' ? raw.statement : '',
+        })
+        return reply
+          .header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
+          .type('image/png')
+          .send(png)
+      }
+      const identityUrn = typeof raw?.identity === 'string' ? raw.identity : ''
+      const card = identityUrn ? await loadProofOgCardInput(identityUrn).catch(() => null) : null
+      const png = card ? await renderProofOgCardPng(card) : await renderProofVerifyOgCardPng()
+      return reply
+        .header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
+        .type('image/png')
+        .send(png)
+    },
+  )
+
+  const handlePublishAgentStatement = async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const body = request.body as Record<string, unknown> | undefined
+      const payload =
+        body && typeof body === 'object' && !Array.isArray(body) && body.statement && typeof body.statement === 'object'
+          ? body.statement
+          : body
+      const result = await publishAgentDelegatedStatement(payload)
+      return reply.status(result.deduplicated ? 200 : 201).send(result)
+    } catch (err) {
+      return handleProofError(err, reply)
+    }
+  }
+
+  app.post(
+    '/statements',
+    {
+      bodyLimit: 20_480,
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    },
+    handlePublishAgentStatement,
+  )
+
+  app.post(
+    '/artifacts/agent-statement',
+    {
+      bodyLimit: 20_480,
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    },
+    handlePublishAgentStatement,
+  )
+
   // ── RFC 6962 / SHA-384 Cryptographic Transparency Log (LIV-274) ─────────
 
   app.get(
@@ -429,6 +502,27 @@ export default async function proofRoutes(app: FastifyInstance) {
       const body = request.body ?? {}
       if (body.proof === undefined || body.proof === null) {
         return reply.status(400).send({ error: 'invalid_input', message: 'proof is required' })
+      }
+      // Also support Phase 2 delegated AI agent statements transparently
+      let parsedObj: Record<string, unknown> | null = null
+      if (typeof body.proof === 'string') {
+        try {
+          const parsed = JSON.parse(body.proof)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            parsedObj = parsed as Record<string, unknown>
+          }
+        } catch {
+          // Let verifyProofServerAssisted report INVALID_JSON cleanly
+        }
+      } else if (typeof body.proof === 'object' && !Array.isArray(body.proof)) {
+        parsedObj = body.proof as Record<string, unknown>
+      }
+      if (parsedObj?.kind === 'agent_delegated_statement') {
+        const result = await verifyDelegatedAgentStatementServerAssisted({
+          statement: parsedObj,
+          expectedIssuerIdentity: typeof body.expectedIdentity === 'string' ? body.expectedIdentity : undefined,
+        })
+        return reply.send(result)
       }
       const result = await verifyProofServerAssisted({
         proof: body.proof as string | VirviProofArtifact,

@@ -4466,7 +4466,7 @@ export const identityProofArtifacts = pgTable('identity_proof_artifacts', {
   shortCode: text('short_code').notNull().unique(),
   identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
   proofId: text('proof_id').notNull(),
-  mode: text('mode').$type<'quick' | 'live'>().notNull(),
+  mode: text('mode').$type<'quick' | 'live' | 'agent_statement'>().notNull(),
   /** Full Virvi Proof v1 JSON artifact (unbounded jsonb for PQ/hybrid co-signatures). */
   artifact: jsonb('artifact').$type<Record<string, unknown>>().notNull(),
   proofExpiresAt: timestamp('proof_expires_at', { withTimezone: true }).notNull(),

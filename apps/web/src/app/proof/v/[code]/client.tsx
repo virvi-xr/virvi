@@ -3,9 +3,15 @@
 import { useEffect, useState } from 'react'
 import { verifyProof, type VerificationResult } from '@virvixr/proof-verify'
 import DuressRecipientBanner from '@/components/proof/DuressRecipientBanner'
+import Phase2VerificationCard from '@/components/proof/Phase2VerificationCard'
 import VerificationReport from '@/components/proof/VerificationReport'
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
+import {
+  detectPhase2ArtifactKind,
+  verifyPhase2ArtifactInBrowser,
+  type Phase2BrowserVerificationOutcome,
+} from '@/lib/proof-phase2'
 import {
   evaluateTrustBook,
   fetchProofArtifactByShortCode,
@@ -33,6 +39,7 @@ export default function ShortProofVerifyClient() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<VerificationResult | null>(null)
+  const [phase2Outcome, setPhase2Outcome] = useState<Phase2BrowserVerificationOutcome | null>(null)
   const [duressAlert, setDuressAlert] = useState<DuressRecipientAlertDto | null>(null)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [incidentCount, setIncidentCount] = useState(0)
@@ -52,6 +59,14 @@ export default function ShortProofVerifyClient() {
     let cancelled = false
     fetchProofArtifactByShortCode(code, token)
       .then(async (artifact) => {
+        const rawJson = JSON.stringify(artifact.proof)
+        if (detectPhase2ArtifactKind(rawJson)) {
+          const outcome = await verifyPhase2ArtifactInBrowser(rawJson)
+          if (cancelled) return
+          setPhase2Outcome(outcome)
+          setResult(null)
+          return
+        }
         const manifest = await fetchPublicManifest(artifact.proof.identity)
         const verified = await verifyProof(artifact.proof, {
           manifest,
@@ -121,6 +136,12 @@ export default function ShortProofVerifyClient() {
         {!loading && error && (
           <div role="alert" className="mt-6 rounded-2xl border border-red-900 bg-red-950/40 p-6 text-sm text-red-200">
             {error}
+          </div>
+        )}
+
+        {!loading && phase2Outcome && (
+          <div className="mt-6">
+            <Phase2VerificationCard outcome={phase2Outcome} />
           </div>
         )}
 
