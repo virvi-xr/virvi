@@ -83,7 +83,7 @@ describe('World destination routes', () => {
   })
 
   const auth = (u: TestUser, extra: Record<string, unknown> = {}) => ({ authorization: `Bearer ${tokenFor(u, extra)}` })
-  const req = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown, u: TestUser = user) =>
+  const req = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: unknown, u: TestUser = user) =>
     app.inject({ method, url, headers: auth(u), ...(payload === undefined ? {} : { payload: payload as object }) })
   const destRows = () => db.select().from(dclWorldDestinations)
   const destRow = async (id: string) => (await db.query.dclWorldDestinations.findFirst({ where: eq(dclWorldDestinations.id, id) }))!
@@ -903,6 +903,44 @@ describe('World destination routes', () => {
       const stranger = await createUser()
       expect((await req('GET', `/api/scenes/${scene.id}/dcl/destinations`, undefined, stranger)).statusCode).toBe(404)
       expect((await req('GET', '/api/scenes/not-a-uuid/dcl/destinations')).statusCode).toBe(404)
+    })
+  })
+
+  describe('Multi-Scene Worlds', () => {
+    it('saves an SDK layout before deployment, rejects secrets and resolves current scene IDs by base', async () => {
+      const { scene } = await createScene(user)
+      const other = await createUser()
+      worlds.deployers.set(WORLD, { owner: user.wallet!, deployers: [] })
+      const base = `/api/scenes/${scene.id}/dcl`
+      const linked = await req('POST', base + '/linked-locations', { kind: 'world', world: WORLD })
+      const link = base + '/linked-locations/' + linked.json().linkedLocation.id
+      const route = link + '/multi-scene'
+      const layout = { version: 1, world: WORLD, source: 'stage', scenes: [
+        { id: 'stage', name: 'Stage', base: '0,0' }, { id: 'lodge', name: 'Lodge', base: '0,19' },
+        { id: 'park', name: 'Park', base: '52,19' },
+      ] }
+      expect((await req('PUT', route, { layout }, other)).statusCode).toBe(404)
+      for (const bad of [{ world: 'other.eth' }, { source: 'unknown' }, { token: 'forbidden' },
+        { scenes: [layout.scenes[0], { ...layout.scenes[1], base: '0,0' }] },
+        { scenes: [layout.scenes[0], { ...layout.scenes[1], speaker: 'private' }] }]) {
+        expect((await req('PUT', route, { layout: { ...layout, ...bad } })).statusCode).toBe(400)
+      }
+      expect((await req('PUT', route, { layout })).json()).toEqual({ layout })
+      expect((await req('GET', route)).json().verified).toBeNull()
+      const entities = [liveEntity('bafyPark',['52,19']),liveEntity('bafyLodge',['0,19']),liveEntity('bafyStage',['0,0'])]
+      worlds.entities.set(WORLD,entities)
+      const blocked = await req('POST', '/api/dcl/destinations', { sceneId:scene.id, world: WORLD, mode:'sign', plot:{base:{x:0,y:0}, width:2, depth:2} })
+      expect(blocked.statusCode).toBe(409)
+      expect(blocked.json().error).toBe('multi_scene_world')
+      const current = await req('GET', route)
+      expect(current.json().verified.scenes.map((s: {sceneId:string})=>s.sceneId)).toEqual(['bafyStage','bafyLodge','bafyPark'])
+      const listed = await req('GET', base + '/destinations')
+      expect(listed.json().linkedLocations[0]).toMatchObject({worldLayout:layout,adoptable:false})
+      worlds.entities.set(WORLD, [liveEntity('bafyNew',['52,19']),...entities.slice(1)])
+      expect((await req('GET',route)).json().verified.scenes[2].sceneId).toBe('bafyNew')
+      expect((await req('PUT',route,{layout:null})).json().layout).toBeNull()
+      await req('DELETE',link)
+      expect((await req('PUT',route,{layout})).statusCode).toBe(404)
     })
   })
 

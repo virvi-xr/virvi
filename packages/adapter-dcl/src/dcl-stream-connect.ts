@@ -14,6 +14,8 @@ export function startDclStreamWatch(virvi: Virvi, adapter: SignedRequester, opts
   if (started.has(virvi)) return
   const watch = new DclStreamWatch({
     hasDclScreen: () => {
+      const part = virvi.binding?.worldPart
+      if (part && part.id !== part.source) return false
       const configs = (virvi.storage as any)?.videos?.configs ?? {}
       return Object.values(configs).some((c: any) => c && c.enableLiveStream === true && isDclStream(c.liveSrc))
     },

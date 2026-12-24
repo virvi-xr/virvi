@@ -64,9 +64,10 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
-import { computePlotResize, MAX_PLOT_SIDE, parseParcel, plotParcels, validPlot, type Plot } from '@virvixr/shared'
+import { parseMultiSceneWorld, pinWorldScenes, type MultiSceneWorld, computePlotResize, MAX_PLOT_SIDE, parseParcel, plotParcels, validPlot, type Plot } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { analyticsScenes, dclWorldDestinations, locationSetups, sceneDeployments, sceneImports, scenes } from '../db/schema.js'
+import { currentLayout, relayRuntime, relayStatus } from '../streaming/cast-access.js'
+import { analyticsScenes, dclWorldDestinations, locationSetups, worldCastRelays, sceneDeployments, sceneImports, scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims, type Actor } from '../auth/actor.js'
 import { getSceneAccess, hasScope, isFullAccess } from '../auth/permissions.js'
@@ -676,6 +677,10 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     }
     const taken = await inUse()
     if (taken) throw taken
+    // A single-destination publish could overwrite several linked projects.
+    // Explicitly remove the layout first, including on the new-plot path.
+    const registered = await db.query.analyticsScenes.findFirst({ where: eq(analyticsScenes.locationKey, `world:${world}`), columns: { id: true } })
+    if (registered && (await getActiveSetup(registered.id))?.worldLayout) throw new RouteError(409, 'multi_scene_world')
     const entities = await read(() => getWorldsClient().getWorldEntities(world))
 
     let fields: Pick<Destination, 'base' | 'parcels'> & Partial<Pick<Destination, 'lastEntityId' | 'deployedFiles' | 'adopted'>>
@@ -696,6 +701,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
       const loc = await db.query.analyticsScenes.findFirst({ where: eq(analyticsScenes.locationKey, `world:${world}`) })
       const setup = loc ? await getActiveSetup(loc.id) : null
       if (!loc || setup?.virviSceneId !== sceneId) throw new RouteError(400, 'not_connected')
+      if (setup.worldLayout) throw new RouteError(409, 'multi_scene_world')
       const live = setupEntity(entities, setup.deploymentEntityId, loc.baseParcel)!
       fields = {
         base: live.metadata?.scene?.base ?? live.pointers[0],
@@ -1171,6 +1177,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
         baseParcel: analyticsScenes.baseParcel,
         parcels: analyticsScenes.parcels,
         startedAt: locationSetups.startedAt,
+        worldLayout: locationSetups.worldLayout,
       })
       .from(locationSetups)
       .innerJoin(analyticsScenes, eq(analyticsScenes.id, locationSetups.analyticsSceneId))
@@ -1195,6 +1202,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
       deploymentEntityId: string | null
       startedAt: string
       adoptable: boolean
+      worldLayout?: MultiSceneWorld | null
     }> = []
 
     for (const row of setUp) {
@@ -1204,7 +1212,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
         const built = await setupBuiltByVirvi(world, row.entityId, row.baseParcel)
         // A Virvi-built scene still set up here is a World disconnected from this scene (don't resurrect it).
         if (built === true) continue
-        const canAdopt = built === false
+        const canAdopt = built === false && !row.worldLayout
         if (canAdopt) adoptable.push({ world })
         linkedLocations.push({
           id: row.id,
@@ -1216,6 +1224,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
           deploymentEntityId: row.entityId,
           startedAt: row.startedAt.toISOString(),
           adoptable: canAdopt,
+          worldLayout: row.worldLayout,
         })
       } else if (row.kind === 'parcels') {
         const parcels = row.parcels?.length ? row.parcels : (row.baseParcel ? [row.baseParcel] : [])
@@ -1386,7 +1395,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
       base,
       parcels,
     })
-    const canAdopt = live ? !builtByVirvi(live.metadata) : false
+    const canAdopt = !setup.worldLayout && !!live && !builtByVirvi(live.metadata)
     await recordSceneActivity(scene.id, requestActor(request.user), 'scene.updated', { type: 'dcl_location', name: world }, { linked: true, kind: 'world', world })
     return reply.status(201).send({
       linkedLocation: {
@@ -1397,11 +1406,90 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
         base: base ?? null,
         parcels: parcels ?? [],
         deploymentEntityId: setup.deploymentEntityId,
+        worldLayout: setup.worldLayout,
         startedAt: setup.startedAt.toISOString(),
         adoptable: canAdopt,
       },
     })
   }))
+
+  // World layout belongs to the active SDK link, independent of bookings and presets.
+  // GET resolves live IDs. PUT stores stable base parcels only, so republishing
+  // does not leave an operator pointing at a retired LiveKit room.
+  const worldPath = '/api/scenes/:sceneId/dcl/linked-locations/:setupId/multi-scene'
+  type WorldParams = { sceneId: string; setupId: string }
+  async function worldLink({ sceneId, setupId }: WorldParams, actor: Actor) {
+    if (!isUuid(sceneId) || !isUuid(setupId)) throw new RouteError(404, 'not_found')
+    const access = await getSceneAccess(actor, sceneId)
+    if (access.level === 'none') throw new RouteError(404, 'not_found')
+    if (!isFullAccess(access)) throw new RouteError(403, 'forbidden')
+    const where = and(eq(locationSetups.id, setupId), eq(locationSetups.virviSceneId, sceneId), isNull(locationSetups.endedAt))
+    const [row] = await db.select({ world: analyticsScenes.worldName, layout: locationSetups.worldLayout, owner: scenes.ownerId })
+      .from(locationSetups).innerJoin(scenes, eq(scenes.id, locationSetups.virviSceneId)).innerJoin(analyticsScenes, eq(analyticsScenes.id, locationSetups.analyticsSceneId))
+      .where(and(where, eq(analyticsScenes.kind, 'world')))
+    if (!row?.world) throw new RouteError(404, 'not_found')
+    const world = row.world.toLowerCase()
+    if (await db.query.dclWorldDestinations.findFirst({ where: eq(dclWorldDestinations.worldName, world), columns: { id: true } }))
+      throw new RouteError(409, 'already_managed_by_virvi')
+    return { world, where, layout: row.layout, canManage: actor.verified && row.owner === actor.userId }
+  }
+  app.get<{ Params: WorldParams }>(worldPath, { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
+    const { world, layout } = await worldLink(request.params, actorFromClaims(request.user))
+    const entities = await read(() => getWorldsClient().getWorldEntities(world))
+    const live = entities.map(e => ({
+      base: e.metadata.scene?.base ?? e.pointers[0], sceneId: e.id,
+      name: typeof e.metadata.display?.title === 'string' ? e.metadata.display.title.slice(0,64) : '',
+    }))
+    return reply.send({ live, layout, verified: layout ? pinWorldScenes(layout, live) : null })
+  }))
+  app.put<{ Params: WorldParams; Body: { layout: unknown } }>(worldPath, { preHandler: [requireDashboardSession], bodyLimit: 16384 }, async (request, reply) => handle(reply, async () => {
+    const { world, where, canManage } = await worldLink(request.params, actorFromClaims(request.user))
+    const raw = request.body?.layout
+    const layout = parseMultiSceneWorld(raw, world)
+    if (!layout && raw !== null) throw new RouteError(400, 'invalid_world_layout')
+    if (layout) layout.scenes = layout.scenes.map(({ id, name, base }) => ({ id, name, base }))
+    await db.transaction(async tx => {
+      const [existing] = await tx.select({ id: locationSetups.id }).from(locationSetups).where(where).for('update')
+      if (!existing) throw new RouteError(409, 'link_changed')
+      const filter = eq(worldCastRelays.setupId, existing.id)
+      if (!canManage && await tx.query.worldCastRelays.findFirst({ where: filter })) throw new RouteError(403, 'owner_required')
+      await tx.delete(worldCastRelays).where(filter)
+      await tx.update(locationSetups).set({ worldLayout: layout }).where(where)
+    })
+    await recordSceneActivity(request.params.sceneId, requestActor(request.user), 'scene.updated',
+      { type: 'dcl_location', name: world }, { world, scenes: layout?.scenes.length ?? 0, source: layout?.source ?? null })
+    return reply.send({ layout })
+  }))
+
+  app.get<{ Params: WorldParams }>(worldPath + '/relay', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
+    const { layout, canManage } = await worldLink(request.params, actorFromClaims(request.user))
+    return reply.send(await relayStatus(request.params.setupId, layout, canManage))
+  }))
+  app.put<{ Params: WorldParams; Body: { enabled: boolean } }>(worldPath + '/relay',
+    { preHandler: [requireDashboardSession], bodyLimit: 128 }, async (request, reply) => handle(reply, async () => {
+      const { setupId, sceneId } = request.params
+      const actor = actorFromClaims(request.user)
+      const { layout, world, where, canManage } = await worldLink(request.params, actor)
+      if (!canManage || !actor.userId) throw new RouteError(403, 'owner_required')
+      const enabled = request.body?.enabled
+      if (typeof enabled !== 'boolean' || Object.keys(request.body).length !== 1) throw new RouteError(400, 'invalid_relay_setting')
+      if (enabled) {
+        if (!relayRuntime()) throw new RouteError(503, 'relay_unavailable')
+        const ownerId = actor.userId
+        const wallet = await ownerFor(ownerId, world)
+        if (!layout || !await read(() => currentLayout(layout))) throw new RouteError(409, 'deploy_all_scenes')
+        await db.transaction(async tx => {
+          const [current] = await tx.select().from(locationSetups).where(where).for('update')
+          if (!current || JSON.stringify(current.worldLayout) !== JSON.stringify(layout)) throw new RouteError(409, 'link_changed')
+          await tx.insert(worldCastRelays).values({ setupId, ownerId, wallet }).onConflictDoNothing()
+        })
+      } else {
+        await db.delete(worldCastRelays).where(eq(worldCastRelays.setupId, setupId))
+      }
+      await recordSceneActivity(sceneId, requestActor(request.user), 'scene.updated',
+        { type: 'dcl_location', name: world }, { world, castRelay: enabled })
+      return reply.send(await relayStatus(setupId, layout, true))
+    }))
 
   app.delete<{ Params: { sceneId: string; setupId: string } }>(
     '/api/scenes/:sceneId/dcl/linked-locations/:setupId',
@@ -1414,6 +1502,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
       if (!isFullAccess(access)) throw new RouteError(403, 'forbidden')
       const ended = await unlinkLocationSetup(setupId, sceneId)
       if (!ended) throw new RouteError(404, 'not_found')
+      await db.delete(worldCastRelays).where(eq(worldCastRelays.setupId, setupId))
       await recordSceneActivity(sceneId, requestActor(request.user), 'scene.updated', { type: 'dcl_location', name: ended.worldName ?? ended.baseParcel ?? ended.locationKey }, {
         unlinked: true,
         locationKey: ended.locationKey,

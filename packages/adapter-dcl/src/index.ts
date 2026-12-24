@@ -54,6 +54,7 @@ import { startSceneBoardgames } from './boardgames/connect.js'
 import { startSceneBeats } from './beat/connect.js'
 import { startSceneGiveaways } from './giveaway/connect.js'
 import { startDclStreamWatch } from './dcl-stream-connect.js'
+import { startDclCastRelay } from './dcl-cast-relay.js'
 import { createDclStreamAccessClient } from './dcl-stream-access.js'
 import { startSceneNotices } from './notice/NoticeCard.js'
 import { pickHostRaffle, presentNow, raffleHostError, type HUDRaffle } from './raffle/host.js'
@@ -1436,6 +1437,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       startSceneBeats(virvi, adapter, { guest: isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       startSceneGiveaways(virvi, adapter, { guest: isGuest, wallet: platformUser.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       startDclStreamWatch(virvi, adapter, { isStaff: () => flow?.current === 'full' && virvi.editingStatus?.state === 'on' && virvi.editingStatus.role !== 'viewer' })
+      if (!isGuest) startDclCastRelay(virvi, adapter, config)
       startSceneNotices(virvi, renderer)
       await virvi.connectToScene(configuredSceneId, setup.connectAsHud ? { source: 'scene', hud: !!renderer } : undefined)
 
@@ -1555,6 +1557,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       startSceneGiveaways(virvi, adapter, { guest: user.isGuest, wallet: user.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       // LIV-245: whether Decentraland's stream is on, and (for staff) its key's times
       startDclStreamWatch(virvi, adapter, { isStaff: () => role !== 'viewer' })
+      if (role === 'host' && !editAreas?.length && !sceneRef.isPreview) startDclCastRelay(virvi, adapter, config, sceneId)
       // LIV-30: my own notices (stream warnings, a BEAT in my wallet) as a card in-world
       startSceneNotices(virvi, renderer)
       await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })

@@ -417,7 +417,27 @@ export type ConnectedScene =
 
 export type DclDestinationMode = 'virvi' | 'sign'
 
+export interface WorldLayoutStatus {
+  layout: import('@virvixr/shared').MultiSceneWorld | null
+  live: { name: string; base: string; sceneId: string }[]
+  verified: import('@virvixr/shared').MultiSceneWorld | null
+}
+
+/** Safe for the dashboard. Cast credentials never pass through this API. */
+export interface WorldRelayStatus {
+  available: boolean
+  canManage: boolean
+  enabled: boolean
+  state: 'disabled' | 'pairing' | 'starting' | 'waiting' | 'live' | 'failed' | 'paused'
+  parts: {
+    id: string
+    state: 'missing' | 'paired' | 'connected' | 'live' | 'busy' | 'failed'
+    expiresAt: string | null
+  }[]
+}
+
 export interface DclLinkedLocation {
+  worldLayout?: import('@virvixr/shared').MultiSceneWorld | null
   id: string
   kind: 'world' | 'parcels'
   locationKey: string
@@ -1616,6 +1636,20 @@ function useRealApi() {
         method: 'POST',
         userAction: true,
         body: JSON.stringify(data),
+      }),
+    worldLayout: (sceneId: string, setupId: string) =>
+      apiFetch<WorldLayoutStatus>(`/api/scenes/${sceneId}/dcl/linked-locations/${setupId}/multi-scene`),
+    saveWorldLayout: (sceneId: string, setupId: string, layout: WorldLayoutStatus['layout']) =>
+      apiFetch<Pick<WorldLayoutStatus, 'layout'>>(`/api/scenes/${sceneId}/dcl/linked-locations/${setupId}/multi-scene`, {
+        method: 'PUT', userAction: true, body: JSON.stringify({ layout }),
+      }),
+    worldRelay: (sceneId: string, setupId: string, signal?: AbortSignal) =>
+      apiFetch<WorldRelayStatus>(`/api/scenes/${sceneId}/dcl/linked-locations/${setupId}/multi-scene/relay`, {
+        signal, cache: 'no-store',
+      }),
+    saveWorldRelay: (sceneId: string, setupId: string, enabled: boolean) =>
+      apiFetch<WorldRelayStatus>(`/api/scenes/${sceneId}/dcl/linked-locations/${setupId}/multi-scene/relay`, {
+        method: 'PUT', userAction: true, body: JSON.stringify({ enabled }),
       }),
     /** Unlink a self-deployed Decentraland World or Genesis City parcels from this scene without touching what is live. */
     unlinkSceneDclLocation: (sceneId: string, setupId: string) =>

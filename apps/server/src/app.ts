@@ -100,6 +100,7 @@ import openMicRoutes from './routes/open-mic.js'
 import ingestRoutes from './routes/ingest.js'
 import analyticsConsentRoutes from './routes/analytics-consent.js'
 import wizardRoutes from './routes/wizard.js'
+import castPairing from './routes/cast-pairing.js'
 import dclDestinationRoutes from './routes/dcl-destinations.js'
 import studioWorkerRoutes from './routes/studio-worker.js'
 import studioRoutes from './routes/studio.js'
@@ -459,6 +460,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(analyticsConsentRoutes)
   await app.register(wizardRoutes)
   await app.register(dclDestinationRoutes)
+  await app.register(castPairing)
   await app.register(studioWorkerRoutes)
   await app.register(studioRoutes)
   await app.register(notificationRoutes)

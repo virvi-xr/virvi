@@ -52,6 +52,7 @@ import { screenShowingsMessages, SHOWINGS_REFRESH_MS } from '../scenes/showings.
 import { hold, holderOf, release, releaseAll, sweepExpired } from './draft-holds.js'
 import { checkParentInstance } from '../scenes/instance-parent.js'
 import { RelayLimiter, relayUserMessage, messageSender } from './relay-limit.js'
+import { routeWorldHandoff, WORLD_HANDOFF_ID, mayReportCast, type WorldPart } from './world-handoff.js'
 import { noteSceneActivity, roomActor, type SceneActivityAction } from '../scenes/activity.js'
 
 interface JoinOptions {
@@ -168,6 +169,8 @@ export class VirviSceneRoom extends Room {
   private static ACCESS_TTL_MS = 10_000
   /** Scene passes only: when the client's pass expires (ms). After that it acts as an anonymous visitor until renewed. */
   private passExpiry: Map<string, number> = new Map()
+  /** Only the signed scene pass can associate a connection with a World part. */
+  private worldParts = new Map<string, WorldPart>()
   /** Hyperfy, AR and preview passes only: the pairing, headset or approval the session's pass is tied to, re-checked on every access lookup. */
   private linkedPass: Map<string, { via: 'hyperfy' | 'ar' | 'preview'; id: string }> = new Map()
   /** Recent draft timestamps per session, for the 20-per-second limit. */
@@ -207,6 +210,13 @@ export class VirviSceneRoom extends Room {
     const link = VirviSceneRoom.linkOf(claims)
     if (link) this.linkedPass.set(sessionId, link)
     else this.linkedPass.delete(sessionId)
+    if (claims?.kind === 'scene' && claims.verified && !claims.via && claims.worldPart) this.worldParts.set(sessionId, claims.worldPart)
+    else this.worldParts.delete(sessionId)
+  }
+
+  private canReportCast(sessionId: string) {
+    const part = this.worldParts.get(sessionId)
+    return mayReportCast(part) && (!part || (this.passExpiry.get(sessionId) ?? 0) > Date.now())
   }
 
   async onAuth(_client: Client, options: JoinOptions): Promise<Actor> {
@@ -281,7 +291,10 @@ export class VirviSceneRoom extends Room {
         return
       }
       const ok =
-        !revoked && claims?.kind === 'scene' && claims.sceneId === this.sceneId && !!actor?.userId && claims.id === actor.userId && this.passExpiry.has(client.sessionId)
+        !revoked && claims?.kind === 'scene' && claims.sceneId === this.sceneId && !!actor?.userId && claims.id === actor.userId &&
+        this.passExpiry.has(client.sessionId) &&
+        // Switching linked wallets in the same Virvi account needs a fresh join.
+        (!claims.worldPart || (!!actor.wallet && claims.wallet?.toLowerCase() === actor.wallet.toLowerCase()))
       if (!ok) {
         client.send('virvi_error', { code: 'auth_renew_refused', messageType: 'auth_renew' })
         return
@@ -489,9 +502,17 @@ export class VirviSceneRoom extends Room {
     // Open to everyone in the room by design (Multiplayer Events); limited per client, and only its id and data go on
     // LIV-158: the server stamps who sent it (`from`), so scene code can't be fooled by a claimed sender. A client's
     // messages stay in order while its access is looked up.
+    this.onMessage('world_handoff', (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'world_handoff')) return
+      routeWorldHandoff(this.sceneId, client, this.clients, (id) => {
+        const meta = this.clientMeta.get(id)
+        if (!meta || isSuspended(meta.userId)) return
+        return { sceneId: meta.sceneId, source: meta.source, expires: this.passExpiry.get(id) ?? 0, linked: this.linkedPass.has(id), part: this.worldParts.get(id) }
+      }, message, Date.now())
+    })
     this.onMessage('user_message', (client, message) => {
       const relay = relayUserMessage(message)
-      if (!relay || !this.relayLimit.take(client.sessionId, 'user_message')) return
+      if (!relay || relay.messageId === WORLD_HANDOFF_ID || !this.relayLimit.take(client.sessionId, 'user_message')) return
       const prev = this.messageChains.get(client.sessionId) ?? Promise.resolve()
       const next = prev.then(async () => {
         const actor = (client.auth ?? null) as Actor | null
@@ -537,11 +558,11 @@ export class VirviSceneRoom extends Room {
     // Any visitor's scene says whether the stream is on (what it sees in the scene's room); a report every 10 s at most
     // per client. Staff send the key's times, which only the scene's Decentraland admins can read.
     this.onMessage('dcl_stream', async (client, message) => {
-      if (!this.sceneId || typeof message?.live !== 'boolean' || !this.dclReportDue(client.sessionId)) return
+      if (!this.sceneId || !this.canReportCast(client.sessionId) || typeof message?.live !== 'boolean' || !this.dclReportDue(client.sessionId)) return
       try { await recordStreamReport(this.sceneId, message.live) } catch (err) { console.error('[VirviSceneRoom] dcl_stream failed:', err) }
     })
     this.onMessage('dcl_stream_key', async (client, message) => {
-      if (!this.sceneId || !this.dclReportDue(`${client.sessionId}|key`)) return
+      if (!this.sceneId || !this.canReportCast(client.sessionId) || !this.dclReportDue(`${client.sessionId}|key`)) return
       const createdAt = Number(message?.createdAt)
       const endsAt = Number(message?.endsAt)
       if (!Number.isFinite(createdAt) || !Number.isFinite(endsAt)) return
@@ -938,6 +959,7 @@ export class VirviSceneRoom extends Room {
     this.clientMeta.delete(client.sessionId)
     this.publishPresence()
     this.passExpiry.delete(client.sessionId)
+    this.worldParts.delete(client.sessionId)
     this.linkedPass.delete(client.sessionId)
     this.accessCache.delete(client.sessionId)
     this.lastAccess.delete(client.sessionId)

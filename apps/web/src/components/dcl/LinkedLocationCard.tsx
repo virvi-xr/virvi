@@ -1,6 +1,7 @@
 'use client'
 // Card on Sync & Worlds for a Decentraland World or Genesis City LAND parcels linked for self-deployment via SDK / Creator Hub.
 import { useState } from 'react'
+import { MultiSceneWorldPanel } from './MultiSceneWorldPanel'
 import { useApi, type DclDestination, type DclLinkedLocation } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import { signErrorMessage } from '@/lib/deploy'
@@ -29,6 +30,7 @@ export function LinkedLocationCard({
   const { t } = useI18n()
   const api = useApi()
   const [busy, setBusy] = useState<'unlink' | 'adopt' | null>(null)
+  const [layout, setLayout] = useState(location.worldLayout ?? null)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -102,7 +104,7 @@ export function LinkedLocationCard({
 
         {canManage && (
           <div className="flex flex-wrap items-center gap-2">
-            {location.kind === 'world' && location.adoptable && (
+            {location.kind === 'world' && location.adoptable && !layout && (
               <button type="button" onClick={adopt} disabled={busy !== null} className={secondaryBtn}>
                 {busy === 'adopt' ? t('dcl.connecting') : t('linkDcl.letVirviDeployBtn')}
               </button>
@@ -130,6 +132,11 @@ export function LinkedLocationCard({
           {copied ? t('sceneEd.finish.copied') : t('sceneEd.finish.copy')}
         </button>
       </div>
+
+      {location.kind === 'world' && location.worldName && canManage && (
+        <MultiSceneWorldPanel sceneId={sceneId} setupId={location.id} world={location.worldName}
+          saved={layout} onSaved={setLayout} />
+      )}
 
       {error && <p className="text-xs text-red-300" role="alert">{error}</p>}
     </div>

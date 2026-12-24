@@ -6,9 +6,8 @@
  * stream key, and browser Cast links right from the Virvi HUD — without needing
  * Decentraland's separate Admin Tools smart item installed.
  *
- * Security: credentials stay strictly in-memory in the client HUD and are NEVER
- * sent to Virvi's server. Only the non-secret expiry timestamps (createdAt / endsAt)
- * are shared with Virvi for expiry warnings.
+ * This HUD client shares only key times for warnings. Separate, explicitly
+ * authorized server relay pairing is handled by dcl-cast-relay.ts.
  */
 
 import { gatekeeperUrl } from './dcl-stream-watch.js'

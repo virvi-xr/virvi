@@ -122,7 +122,7 @@ export class Virvi {
     })
   }
 
-  private _binding: { sceneId: string | null; locationId: string | null } | null = null
+  private _binding: { sceneId: string | null; locationId: string | null; worldPart?: import('@virvixr/shared').WorldPartBinding } | null = null
   private _editingStatus: EditingStatus | null = null
   /** What the last sign-in used, so `signInAgain()` repeats it and a changed binding reconnects the same way. */
   private signInConfig: VirviInitConfig | null = null
@@ -161,7 +161,7 @@ export class Virvi {
   get scenes(): Scene[] { return this._scenes }
   get httpClient(): VirviHttpClient { return this.http }
   /** The scene the server bound this sign-in to (in-world scene pass), or null when unbound / not signed in. */
-  get binding(): { sceneId: string | null; locationId: string | null } | null { return this._binding }
+  get binding(): { sceneId: string | null; locationId: string | null; worldPart?: import('@virvixr/shared').WorldPartBinding } | null { return this._binding }
   /** The server's editing status from the last sign-in: null until signed in, or when the server sent none.
    * (`editing` is the transform-editing API.) */
   get editingStatus(): EditingStatus | null { return this._editingStatus }

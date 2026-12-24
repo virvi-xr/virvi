@@ -4,6 +4,14 @@
 # environment variables at runtime. See .env.example for full reference.
 # =============================================================================
 
+# Build the Cast worker separately so the runtime needs neither Go nor a compiler.
+FROM golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS cast-worker
+WORKDIR /relay
+COPY apps/cast-relay/go.mod apps/cast-relay/go.sum ./
+RUN go mod download
+COPY apps/cast-relay/*.go ./
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o /virvi-cast-relay .
+
 # ── Stage 1: Build ───────────────────────────────────────────────────────────
 # Pinned by digest so a build of the same commit later uses the same Node (LIV-165: reproducible website files)
 FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS builder
@@ -84,6 +92,7 @@ RUN apk add --no-cache ffmpeg font-dejavu fontconfig
 
 # Copy the entire built monorepo owned by non-root `node` user (LIV-258)
 COPY --from=builder --chown=node:node /app ./
+COPY --from=cast-worker --chmod=0555 /virvi-cast-relay /app/virvi-cast-relay
 
 # Create uploads/private directories and make entrypoint executable
 RUN mkdir -p /app/uploads /app/private \

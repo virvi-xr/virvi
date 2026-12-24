@@ -81,6 +81,46 @@ describe("Decentraland's own stream in the scene room", () => {
   beforeEach(async () => { await resetDb(); gs = await startGameServer(); app = await testApp() })
   afterEach(async () => { await app.close(); await gs.stop() })
 
+  it('relays a World handoff only to the same rider in a different part and keeps the Gardens authoritative', async () => {
+    const owner = await createUser()
+    const { scene, preset } = await createScene(owner)
+    await createElement(preset.id, { type: 'video', name: 'Stage', properties: { liveSrc: SRC, enableLiveStream: true, playlist: [] } })
+    const pass = (id: string, setupId = 'world') => tokenFor(owner, {
+      kind: 'scene', wallet: '0x' + 'a'.repeat(40), sceneId: scene.id, worldPart: { setupId, id, source: 'gardens' }
+    })
+    const mountain = await joinScene(gs.url, scene.id, pass('mountain'))
+    const park = await joinScene(gs.url, scene.id, pass('park'))
+    const other = await joinScene(gs.url, scene.id, pass('park','different'))
+    const visitor = await joinScene(gs.url, scene.id)
+    const id = 'virvi.world.handoff.v1'
+    try {
+      mountain.room.send('user_message', { messageId:id, data:'public spoof' })
+      visitor.room.send('world_handoff', {data:'guest spoof'})
+      mountain.room.send('world_handoff', {data:'gear'})
+      expect(await park.waitFor('user_message')).toMatchObject({ messageId:id, data:'gear', from:{wallet:'0x'+'a'.repeat(40)} })
+      await Promise.all([other.expectNone('user_message'),visitor.expectNone('user_message')])
+      mountain.room.send('dcl_stream', {live:false})
+      park.room.send('dcl_stream_key', {createdAt:Date.now()-H, endsAt:Date.now()+2*H})
+      await mountain.expectNone('scene_video_status')
+      expect(await dclStreamState(scene.id)).toMatchObject({ known:false, keyEndsAt:null })
+      park.room.send('auth_renew', { sessionToken: tokenFor(owner, {
+        kind: 'scene', wallet: '0x' + 'b'.repeat(40), sceneId: scene.id,
+        worldPart: { setupId: 'world', id: 'gardens', source: 'gardens' }
+      }) })
+      expect(await park.waitFor('virvi_error')).toMatchObject({code:'auth_renew_refused'})
+      park.room.send('auth_renew',{sessionToken:pass('gardens')})
+      await park.waitFor('auth_renew_ack')
+      park.room.send('dcl_stream', {live:true})
+      await until(async ()=>(await dclStreamState(scene.id)).live===true)
+      park.room.send('auth_renew',{sessionToken:pass('park','other')})
+      await park.waitFor('auth_renew_ack')
+      mountain.room.send('world_handoff', {data:'late gear'})
+      await park.expectNone('user_message')
+    } finally {
+      for (const c of [visitor,other,park,mountain]) c.room.leave()
+    }
+  })
+
   it('any visitor reports on or off and the screens hear it; only staff send key times', async () => {
     const owner = await createUser()
     const visitor = await createUser()

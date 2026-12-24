@@ -8,7 +8,9 @@ import { locationSetups } from '../src/db/schema.js'
 import { createSetup } from './helpers/setups.js'
 import { FakeDclDirectory } from './helpers/fake-dcl.js'
 import { setDclDirectory } from '../src/analytics/dcl-directory.js'
-import { bindSceneRequest, locationKeyForContext } from '../src/auth/scene-binding.js'
+import { setWorldsClient, type LiveEntity } from '../src/services/dcl/worlds-client.js'
+import { FakeWorldsClient } from './helpers/fake-worlds.js'
+import { bindSceneRequest, locationKeyForContext, explainBinding } from '../src/auth/scene-binding.js'
 
 const ctx = (o: Partial<{ sceneId: string; parcel: string; serverName: string; hostname: string }> = {}) => ({
   sceneId: o.sceneId ?? 'bafyA',
@@ -61,6 +63,46 @@ describe('scene binding', () => {
     dir.worldOwners.set('myworld.dcl.eth', owner.wallet!)
     setDclDirectory(dir)
     expect((await bindSceneRequest(ctx({ serverName: 'myworld.dcl.eth', parcel: '0,0', hostname: 'worlds-content-server.decentraland.org/world/myworld.dcl.eth' }), '0xa')).sceneId).toBe(scene.id)
+  })
+
+  it('binds just the configured active parts in one World, including after a redeploy', async () => {
+    const world = 'snow.dcl.eth'
+    const owner = await createUser({ wallet: '0x00000000000000000000000000000000000000a4' })
+    const { scene } = await createScene(owner)
+    const location = await createAnalyticsScene({ kind:'world', locationKey:'world:'+world, worldName:world })
+    const link = await createSetup(location.id, scene.id)
+    const parts = [
+      {id:'gardens',name:'Gardens',base:'0,0'}, {id:'mountain',name:'Mountain',base:'0,19'},
+      {id:'park',name:'Park',base:'52,19'},
+    ]
+    await db.update(locationSetups).set({ deploymentEntityId:'retired', worldLayout:{version:1,world,source:'gardens',scenes:parts} }).where(eq(locationSetups.id,link.id))
+    const directory = new FakeDclDirectory()
+    const api = new FakeWorldsClient()
+    directory.worldOwners.set(world,owner.wallet!)
+    setDclDirectory(directory)
+    setWorldsClient(api)
+    const install = (park: string) => {
+      const live = [...parts,{id:'unrelated',base:'-5,2'}].map(({id,base}) => ({
+        id:id==='park'?park:id, pointers:[base], metadata:{scene:{base}},
+      } as LiveEntity))
+      api.entities.set(world,live)
+      directory.worlds.set(world,{sceneUrns:live.map(e=>'urn:decentraland:entity:'+e.id+'?baseUrl=example')})
+    }
+    const request = (sceneId:string) => ctx({sceneId,serverName:world,hostname:'worlds-content-server.decentraland.org/world/'+world,parcel:'0,0'})
+    const bind = (id:string)=>bindSceneRequest(request(id),'0xa')
+    try {
+      install('park')
+      for (const {id} of parts) {
+        expect(await bind(id)).toEqual({ locationId:location.id, sceneId:scene.id, worldPart:{setupId:link.id,id,source:'gardens'} })
+        expect(await explainBinding(request(id),'0xa',scene.id)).toBeNull()
+      }
+      for (const id of ['unrelated','retired','unknown']) expect((await bind(id)).sceneId).toBeNull()
+      install('updated')
+      expect((await bind('park')).sceneId).toBeNull()
+      expect((await bind('updated')).worldPart?.id).toBe('park')
+      directory.worldOwners.delete(world)
+      expect((await bind('updated')).sceneId).toBeNull()
+    } finally { setWorldsClient(null) }
   })
 
   it('no location, or a location with no active setup → visitor binding', async () => {

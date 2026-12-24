@@ -252,7 +252,8 @@ export class DclAdapter implements VirviPlatformAdapter {
       url,
       init: { method: init.method, headers: { 'Content-Type': 'application/json', ...init.headers }, ...(bodyless ? {} : { body: init.body }) },
     })
-    return { status: response.ok ? 200 : (response.status || 500), body: response.body || '' }
+    // A 204 is distinct from permission to continue a Cast pairing (200).
+    return { status: response.status || (response.ok ? 200 : 500), body: response.body || '' }
   }
 
   async getSceneInfo(): Promise<SceneInfo> {

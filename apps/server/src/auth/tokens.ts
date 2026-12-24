@@ -16,6 +16,7 @@ export interface SessionClaims {
   kind?: TokenKind
   sceneId?: string | null
   locationId?: string | null
+  worldPart?: import('@virvixr/shared').WorldPartBinding
   /** Set on a Hyperfy HUD pass, Second Life HUD pass, AR pass, Studio pass, or Decentraland preview pass; checked on every request. */
   via?: 'hyperfy' | 'ar' | 'studio' | 'second_life' | 'preview'
   pairingId?: string

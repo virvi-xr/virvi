@@ -6,7 +6,7 @@ import type { SessionUser } from './sessions.js'
 import type { SceneBinding } from './scene-binding.js'
 
 export function sceneClaims(user: { id: string; role: string }, wallet: string | null, b: SceneBinding): SessionClaims {
-  return { id: user.id, email: null, role: user.role, orgId: null, wallet, verified: true, kind: 'scene', sceneId: b.sceneId, locationId: b.locationId }
+  return { id: user.id, email: null, role: user.role, orgId: null, wallet, verified: true, kind: 'scene', sceneId: b.sceneId, locationId: b.locationId, ...(b.worldPart ? { worldPart: b.worldPart } : {}) }
 }
 
 /**

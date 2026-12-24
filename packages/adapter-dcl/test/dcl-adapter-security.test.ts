@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+const signedFetch = vi.hoisted(() => vi.fn())
+vi.mock('~system/SignedFetch', () => ({ signedFetch }))
+
 const sdk = vi.hoisted(() => {
   const stub = () => ({})
   const component = { createOrReplace: stub, getMutableOrNull: stub, getOrNull: () => null, has: () => false, deleteFrom: stub }
@@ -49,6 +52,18 @@ describe('DclAdapter security hardening', () => {
 
   afterEach(() => {
     globalThis.fetch = origFetch
+  })
+
+  it('preserves an empty Cast relay response and never retries a private request unsigned', async () => {
+    const url = 'https://api.virvi.io/api/dcl/cast-relay/fixture/park'
+    globalThis.fetch = vi.fn()
+    signedFetch.mockResolvedValueOnce({ ok: true, status: 204, body: '' })
+    const res = await adapter.signedOnlyRequest(url, { method: 'GET', body: '' })
+    expect(res).toEqual({ status: 204, body: '' })
+    expect(signedFetch.mock.calls[0][0].init).not.toHaveProperty('body')
+    signedFetch.mockRejectedValueOnce(new Error('failed'))
+    await expect(adapter.signedOnlyRequest(url, { method: 'POST', body: '{}' })).rejects.toThrow('failed')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
   it('isSafeExternalUrl rejects backslash host confusion, credentials, invalid ports, and control chars', () => {

@@ -3,8 +3,7 @@
  * unit-tested; index.ts wires it to the runtime.
  *
  * - Whether the scene's stream is on: any visitor's scene sees the stream's track in the scene's room
- *   (getActiveVideoStreams). Decentraland's RTMP stream joins as `<uuid>-streamer`, which tells it apart from people
- *   sharing a screen with Cast. Sent on a change, and every couple of minutes while on.
+ *   (getActiveVideoStreams). Detect both the RTMP ingress and Cast speakers, excluding audience participants. Sent on a change, and every couple of minutes while on.
  * - The stream key's times: only the scene's Decentraland owner or admins can read them (signed by the scene, as
  *   Decentraland's own admin tools do), so only Virvi staff's scenes ask, every half hour. Only the times are sent on,
  *   never the key.
@@ -13,9 +12,10 @@ export const STREAM_CHECK_S = 20
 export const STREAM_HEARTBEAT_S = 120
 export const KEY_CHECK_S = 30 * 60
 
-/** Whether the scene's room has Decentraland's RTMP stream in it. */
+/** Whether the room has a native Cast speaker or RTMP ingress. */
 export function streamerLive(streams: Array<{ identity?: unknown }> | null | undefined): boolean {
-  return !!streams?.some((s) => typeof s?.identity === 'string' && s.identity.endsWith('-streamer'))
+  return !!streams?.some((s) => typeof s?.identity === 'string' &&
+    (s.identity.endsWith('-streamer') || /^stream:[^:]+:[0-9a-f-]{36}$/i.test(s.identity)))
 }
 
 const ZONE_REALM_HOST = /^https?:\/\/(?:[^/?#:@\s]+\.)?decentraland\.zone(?::\d{1,5})?(?:[/?#]|$)/i

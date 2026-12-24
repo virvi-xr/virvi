@@ -7,7 +7,7 @@ sidebar:
 
 ## Scenes
 
-A **scene** is the top-level container for a virtual space. It represents one deployable unit — a Decentraland parcel, a Hyperfy world, a Second Life region.
+A **scene** is the top-level container for a virtual space. It owns presets, media and access settings. A [Multi-Scene World](/docs/dashboard/decentraland-stream/#multi-scene-worlds) connects several Decentraland SDK projects to one Virvi scene. A [venue](/docs/dashboard/venues/) adds optional booking controls to a scene.
 
 ### Performance
 

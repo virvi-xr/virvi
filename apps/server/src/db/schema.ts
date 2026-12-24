@@ -2304,6 +2304,8 @@ export const locationSetups = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     endReason: setupEndReasonEnum('end_reason'),
+    // Saved per active SDK link. Never copy a layout when ownership changes.
+    worldLayout: jsonb('world_layout').$type<import('@virvixr/shared').MultiSceneWorld>(),
   },
   (t) => ({
     oneActive: uniqueIndex('location_setups_one_active_uq').on(t.analyticsSceneId).where(sql`${t.endedAt} IS NULL`),
@@ -5951,4 +5953,20 @@ export const operatorContinuityState = pgTable('operator_continuity_state', {
   discordAlertSentAt: timestamp('discord_alert_sent_at', { withTimezone: true }),
   hudAlertSentAt: timestamp('hud_alert_sent_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+// Separate from location_setups, which is also returned by the SDK and dashboard.
+// Only encrypted, short-lived grants and public deployment IDs are kept here.
+export const worldCastRelays = pgTable('world_cast_relays', {
+  setupId: uuid('setup_id').primaryKey().references(() => locationSetups.id, { onDelete: 'cascade' }),
+  generation: uuid('generation').notNull().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  wallet: text('wallet').notNull(),
+  grants: jsonb('grants').$type<Record<string, { entity: string; expiresAt: number; box: string }>>().notNull().default({}),
+  state: text('state').notNull().default('pairing'),
+  parts: jsonb('parts').$type<Record<string, string>>().notNull().default({}),
+  lease: uuid('lease'),
+  leaseUntil: timestamp('lease_until', { withTimezone: true }),
+  bookingId: uuid('booking_id'),
+  waitClear: boolean('wait_clear').notNull().default(false),
 })

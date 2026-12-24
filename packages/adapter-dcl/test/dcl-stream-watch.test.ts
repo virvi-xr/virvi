@@ -7,6 +7,8 @@ describe("Decentraland stream state (LIV-245)", () => {
   it("knows Decentraland's RTMP stream from people sharing a screen", () => {
     expect(streamerLive([{ identity: '0xabc' }, { identity: '1f0e-uuid-streamer' }])).toBe(true)
     expect(streamerLive([{ identity: '0xabc' }])).toBe(false)
+    expect(streamerLive([{ identity: 'stream:show:73042418-4eef-4eef-a6cc-19373a751205' }])).toBe(true)
+    expect(streamerLive([{ identity: 'stream:show:fake' }])).toBe(false)
     expect(streamerLive(null)).toBe(false)
   })
   it('reads the key times; picks the gatekeeper for the realm', () => {
