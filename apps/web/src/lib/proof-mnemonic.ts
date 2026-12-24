@@ -13,9 +13,10 @@ import {
   utf8Encode,
   zeroizeBytes,
 } from '@virvixr/proof-verify'
+import { PROOF_V2_RECOVERY_DOMAIN } from './proof-pq'
 
 export const RECOVERY_PHRASE_KDF_SALT = 'virvi-proof-recovery-v3'
-export const RECOVERY_PQ_DOMAIN = 'virvi-proof:recovery:v2:pq'
+export const RECOVERY_PQ_DOMAIN = PROOF_V2_RECOVERY_DOMAIN
 
 export interface DerivedHybridRecoveryMaterial {
   algorithm: 'Ed25519'

@@ -48,7 +48,8 @@ describe('Virvi Proof 24-word hybrid Post-Quantum recovery phrase', () => {
 
     const pqPub = base64UrlToBytes(signed.material.pqPublicKey)
     const pqSig = base64UrlToBytes(signed.pqSignature)
-    expect(verifyPqBytes('ML-DSA-87', pqSig, bytes, pqPub, RECOVERY_PQ_DOMAIN)).toBe(true)
+    expect(RECOVERY_PQ_DOMAIN).toBe('virvi-proof:recovery:v2')
+    expect(verifyPqBytes('ML-DSA-87', pqSig, bytes, pqPub, 'virvi-proof:recovery:v2')).toBe(true)
   })
 
   it('encodes compact QR payloads, renders SVG, and picks 2 distinct quiz indices', async () => {
