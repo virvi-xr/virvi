@@ -38,9 +38,12 @@ import {
 } from '@/lib/proof'
 import type { AllowedPqAlgorithm, ProofSecurityLevel, VirviProofArtifact } from '@virvixr/proof-verify'
 import ProfileBannerAvatar, { initialsOf } from '@/components/proof/ProfileBannerAvatar'
-import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
+import SecurityPolicyPanel, { PendingRecoveryHoldBanner } from '@/components/proof/SecurityPolicyPanel'
+import HardeningCoach from '@/components/proof/HardeningCoach'
 import WelcomeDropCard from '@/components/proof/WelcomeDropCard'
 import FloatingToast from '@/components/FloatingToast'
+import { evaluateIdentityHardening, type IdentityTabId } from '@/lib/proof-hardening'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import {
   applyIdentityOrder,
   collapseAllIdentities,
@@ -70,6 +73,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   const [dragArmedId, setDragArmedId] = useState<string | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
+  const [activeTabs, setActiveTabs] = useState<Record<string, IdentityTabId>>({})
+  const [createFormOpen, setCreateFormOpen] = useState(false)
+
+  const setIdentityTab = useCallback((identityId: string, tab: IdentityTabId) => {
+    setActiveTabs((prev) => ({ ...prev, [identityId]: tab }))
+  }, [])
 
   useEffect(() => {
     const saved = readIdentityCardPrefs(user?.id)
@@ -861,6 +870,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 </h2>
                 {orderedIdentities.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreateFormOpen((v) => !v)}
+                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                    >
+                      {createFormOpen ? 'Hide New Identity' : '+ New Identity'}
+                    </button>
                     {anyCollapsed && (
                       <button
                         type="button"
@@ -883,6 +899,25 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 )}
               </div>
 
+              {orderedIdentities.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-gray-500">Jump to:</span>
+                  {orderedIdentities.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        handleExpandCard(item.id)
+                        document.getElementById(`identity-card-${item.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                      }}
+                      className="rounded-full border border-gray-800 bg-gray-900/70 px-2.5 py-1 font-mono text-[11px] text-gray-300 hover:border-blue-500/60 hover:text-white"
+                    >
+                      @{item.handle}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {!loading && identities.length === 0 && (
                 <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-6 text-sm text-gray-400">
                   {t('identity.pmNoIdentities')}
@@ -894,6 +929,8 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 const revokedCreds = ident.credentials.filter((c) => c.status !== 'active')
                 const archivedCredCount = revokedCreds.filter((c) => Boolean(c.archivedAt)).length
                 const activeBindingCount = (ident.bindings ?? []).filter((b) => b.status === 'active').length
+                const activeTab: IdentityTabId = activeTabs[ident.id] ?? 'overview'
+                const hardening = evaluateIdentityHardening(ident)
                 const isBusy = busyId === ident.id
                 const isCollapsed = collapsedSet.has(ident.id)
                 const canReorder = orderedIdentities.length > 1
@@ -946,6 +983,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
                 return (
                   <article
+                    id={`identity-card-${ident.id}`}
                     key={ident.id}
                     draggable={dragArmedId === ident.id}
                     onDragStart={(e) => handleCardDragStart(e, ident.id)}
@@ -1550,8 +1588,236 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       </form>
                     )}
 
-                    {/* Enrolled Credentials */}
-                    <div className="mt-6">
+                    {/* Always-Pinned Emergency Recovery Hold Alert (never hidden inside a tab) */}
+                    {token && (
+                      <div className="mt-4">
+                        <PendingRecoveryHoldBanner
+                          token={token}
+                          identity={ident}
+                          busy={isBusy}
+                          setBusy={(val) => setBusyId(val ? ident.id : null)}
+                          onError={setError}
+                          onNotice={setNotice}
+                          onReload={refresh}
+                        />
+                      </div>
+                    )}
+
+                    {/* Continuous 5-Stage Hardening Coach */}
+                    <div className="mt-5">
+                      <HardeningCoach
+                        identity={ident}
+                        onNavigateTab={(tab) => setIdentityTab(ident.id, tab)}
+                      />
+                    </div>
+
+                    {/* 5 Focused Workspace Tabs (WAI-ARIA roving tabindex) */}
+                    <div
+                      role="tablist"
+                      aria-label={`Manage @${ident.handle}`}
+                      onKeyDown={rovingKeys}
+                      className="mt-5 flex flex-wrap gap-1.5 border-b border-gray-800 pb-3"
+                    >
+                      {(
+                        [
+                          { id: 'overview' as const, label: 'Overview & Prove', badge: null },
+                          {
+                            id: 'accounts' as const,
+                            label: 'Accounts',
+                            badge: String(hardening.activeAccountCount),
+                            tone: hardening.activeAccountCount > 0 ? 'emerald' : 'amber',
+                          },
+                          {
+                            id: 'devices' as const,
+                            label: 'Devices & Keys',
+                            badge:
+                              hardening.activePqCount > 0
+                                ? `${hardening.activeDeviceCount} · PQ`
+                                : String(hardening.activeDeviceCount),
+                            tone: hardening.activePqCount > 0 ? 'indigo' : 'neutral',
+                          },
+                          {
+                            id: 'recovery' as const,
+                            label: 'Recovery & Backup',
+                            badge: hardening.activeRecoveryCount > 0 ? '✓' : 'Needs backup',
+                            tone: hardening.activeRecoveryCount > 0 ? 'emerald' : 'amber',
+                          },
+                          {
+                            id: 'safety' as const,
+                            label: 'Safety & AI Agents',
+                            badge: null,
+                            tone: 'neutral',
+                          },
+                        ] as const
+                      ).map((tab, tabIdx) => {
+                        const selected = activeTab === tab.id
+                        return (
+                          <button
+                            key={tab.id}
+                            id={`tab-${ident.id}-${tab.id}`}
+                            role="tab"
+                            type="button"
+                            aria-selected={selected}
+                            aria-controls={`panel-${ident.id}-${tab.id}`}
+                            tabIndex={rovingTabIndex(selected, tabIdx, true)}
+                            onClick={() => setIdentityTab(ident.id, tab.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              selected
+                                ? 'border-blue-500/70 bg-blue-600/20 text-white'
+                                : 'border-gray-800 bg-gray-950/60 text-gray-400 hover:border-gray-700 hover:text-gray-200'
+                            }`}
+                          >
+                            <span>{tab.label}</span>
+                            {tab.badge && (
+                              <span
+                                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  tab.tone === 'emerald'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : tab.tone === 'amber'
+                                      ? 'bg-amber-500/20 text-amber-200'
+                                      : tab.tone === 'indigo'
+                                        ? 'bg-indigo-500/20 text-indigo-200'
+                                        : 'bg-gray-800 text-gray-300'
+                                }`}
+                              >
+                                {tab.badge}
+                              </span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    {/* TAB 1: Overview & Prove (Daily Actions + At-a-Glance Posture) */}
+                    {activeTab === 'overview' && (
+                      <div
+                        id={`panel-${ident.id}-overview`}
+                        role="tabpanel"
+                        aria-labelledby={`tab-${ident.id}-overview`}
+                        className="mt-5 space-y-5"
+                      >
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="rounded-xl border border-blue-900/60 bg-blue-950/20 p-4 flex flex-col justify-between gap-3">
+                            <div>
+                              <h4 className="text-sm font-semibold text-white">Generate a Quick Proof</h4>
+                              <p className="mt-1 text-xs leading-relaxed text-gray-300">
+                                Sign a reusable cryptographic statement or file hash with your passkey (and ML-DSA
+                                post-quantum key when enabled).
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setQuickOpenId((prev) => (prev === ident.id ? null : ident.id))}
+                              className="self-start rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                            >
+                              {quickOpenId === ident.id ? 'Hide Quick Proof Form' : 'Open Quick Proof Form'}
+                            </button>
+                          </div>
+                          <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-4 flex flex-col justify-between gap-3">
+                            <div>
+                              <h4 className="text-sm font-semibold text-white">Share Public Identity &amp; Verify</h4>
+                              <p className="mt-1 text-xs leading-relaxed text-gray-300">
+                                Share your public proof page so anyone can verify your linked accounts, issue a live
+                                challenge, or check proofs offline.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <a
+                                href={`/proof/${encodeURIComponent(ident.handle)}/`}
+                                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                              >
+                                View @{ident.handle} ↗
+                              </a>
+                              <a
+                                href="/proof/verify/"
+                                className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500"
+                              >
+                                Open Verifier
+                              </a>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 4 Clickable Posture Summary Tiles */}
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                          <button
+                            type="button"
+                            onClick={() => setIdentityTab(ident.id, 'accounts')}
+                            className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5 text-left hover:border-blue-500/50 transition-colors"
+                          >
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                              Linked Accounts
+                            </p>
+                            <p className="mt-1 text-lg font-bold text-white">{hardening.activeAccountCount}</p>
+                            <p className="mt-0.5 text-[11px] text-gray-400">
+                              {hardening.activeAccountCount > 0
+                                ? 'Wallet, social & domain proofs'
+                                : 'Link your first account →'}
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIdentityTab(ident.id, 'devices')}
+                            className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5 text-left hover:border-blue-500/50 transition-colors"
+                          >
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                              Signing Devices
+                            </p>
+                            <p className="mt-1 text-lg font-bold text-white">
+                              {hardening.activeDeviceCount}{' '}
+                              <span className="text-xs font-normal text-indigo-300">
+                                {hardening.activePqCount > 0 ? '· Post-Quantum ✓' : '· PQ optional'}
+                              </span>
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-gray-400">
+                              {hardening.independentFactorCount} independent{' '}
+                              {hardening.independentFactorCount === 1 ? 'factor' : 'factors'}
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIdentityTab(ident.id, 'recovery')}
+                            className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5 text-left hover:border-blue-500/50 transition-colors"
+                          >
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                              Device-Loss Backup
+                            </p>
+                            <p
+                              className={`mt-1 text-lg font-bold ${
+                                hardening.activeRecoveryCount > 0 ? 'text-emerald-300' : 'text-amber-300'
+                              }`}
+                            >
+                              {hardening.activeRecoveryCount > 0 ? 'Protected ✓' : 'Needs Backup'}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-gray-400">
+                              24-word phrase &amp; Trusted Guardians
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIdentityTab(ident.id, 'safety')}
+                            className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5 text-left hover:border-blue-500/50 transition-colors"
+                          >
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                              Safety &amp; AI Agents
+                            </p>
+                            <p className="mt-1 text-lg font-bold text-white">Configure</p>
+                            <p className="mt-0.5 text-[11px] text-gray-400">
+                              Duress Alarm, AI delegation &amp; logs
+                            </p>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 3: Devices & Keys (Enrolled Credentials + Post-Quantum) */}
+                    {activeTab === 'devices' && (
+                    <div
+                      id={`panel-${ident.id}-devices`}
+                      role="tabpanel"
+                      aria-labelledby={`tab-${ident.id}-devices`}
+                      className="mt-5"
+                    >
                       <h4 className="text-sm font-semibold text-white">
                         {t('identity.pmCredsTitle', {
                           active: String(activeCreds.length),
@@ -1999,9 +2265,16 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         )
                       })()}
                     </div>
+                    )}
 
-                    {/* External Account Bindings & Compromised Wallet Protection (LIV-271) */}
-                    <div className="mt-6 border-t border-gray-800 pt-5">
+                    {/* TAB 2: Accounts (External Account Bindings & Compromised Wallet Protection) */}
+                    {activeTab === 'accounts' && (
+                    <div
+                      id={`panel-${ident.id}-accounts`}
+                      role="tabpanel"
+                      aria-labelledby={`tab-${ident.id}-accounts`}
+                      className="mt-5"
+                    >
                       {(() => {
                         const { visible: visibleBindings, archived: archivedBindings } = partitionManagedBindings(ident.bindings)
                         const renderBindingRow = (b: (typeof visibleBindings)[number]) => (
@@ -2537,10 +2810,16 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         </form>
                       )}
                     </div>
+                    )}
 
-                    {/* Security Policy, Offline Recovery Kit, Incident Notice & Portability Export (LIV-272) */}
-                    {token && (
-                      <div className="mt-6 border-t border-gray-800 pt-5">
+                    {/* TAB 4: Recovery & Backup (3-Layer Safety Net, 24-Word Phrase, Guardians & Hold Policy) */}
+                    {activeTab === 'recovery' && token && (
+                      <div
+                        id={`panel-${ident.id}-recovery`}
+                        role="tabpanel"
+                        aria-labelledby={`tab-${ident.id}-recovery`}
+                        className="mt-5"
+                      >
                         <SecurityPolicyPanel
                           token={token}
                           identity={ident}
@@ -2549,28 +2828,50 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           onError={setError}
                           onNotice={setNotice}
                           onReload={refresh}
+                          mode="recovery"
+                          onJumpToDevices={() => setIdentityTab(ident.id, 'devices')}
                         />
                       </div>
                     )}
 
-                    {/* Recent Continuity Events */}
-                    <div className="mt-6 border-t border-gray-800 pt-4">
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-                        {t('identity.pmRecentEvents', { count: String(ident.continuityLog.length) })}
-                      </h4>
-                      <ul className="mt-2 space-y-1 text-xs text-gray-400">
-                        {ident.continuityLog.slice(-5).reverse().map((ev) => (
-                          <li key={ev.id} className="flex flex-wrap justify-between gap-2">
-                            <span>
-                              #{ev.seq} · {eventLabel(ev.eventType)}
-                            </span>
-                            <span className="font-mono text-[11px] text-gray-500">
-                              {new Date(ev.occurredAt).toLocaleString()}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                    {/* TAB 5: Safety & AI Agents (Duress Alarm, Delegated Agents, Incident Notice & Continuity Log) */}
+                    {activeTab === 'safety' && token && (
+                      <div
+                        id={`panel-${ident.id}-safety`}
+                        role="tabpanel"
+                        aria-labelledby={`tab-${ident.id}-safety`}
+                        className="mt-5 space-y-5"
+                      >
+                        <SecurityPolicyPanel
+                          token={token}
+                          identity={ident}
+                          busy={isBusy}
+                          setBusy={(val) => setBusyId(val ? ident.id : null)}
+                          onError={setError}
+                          onNotice={setNotice}
+                          onReload={refresh}
+                          mode="safety"
+                        />
+
+                        <details className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
+                          <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-gray-300 hover:text-white">
+                            {t('identity.pmRecentEvents', { count: String(ident.continuityLog.length) })}
+                          </summary>
+                          <ul className="mt-3 space-y-1.5 text-xs text-gray-400">
+                            {ident.continuityLog.slice(-15).reverse().map((ev) => (
+                              <li key={ev.id} className="flex flex-wrap justify-between gap-2">
+                                <span>
+                                  #{ev.seq} · {eventLabel(ev.eventType)}
+                                </span>
+                                <span className="font-mono text-[11px] text-gray-500">
+                                  {new Date(ev.occurredAt).toLocaleString()}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      </div>
+                    )}
                     </div>
                     </>
                     )}
@@ -2579,7 +2880,8 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
               })}
             </section>
 
-            {/* Create New Identity Form */}
+            {/* Create New Identity Form (always shown for 0 identities; toggled by '+ New Identity' once created) */}
+            {(identities.length === 0 || createFormOpen) && (
             <section className="mt-10 rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
               <h2 className="text-lg font-semibold text-white">{t('identity.pmCreateTitle')}</h2>
               <p className="mt-1 text-sm text-gray-400">
@@ -2694,6 +2996,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 </button>
               </form>
             </section>
+            )}
           </>
         )}
     </div>
