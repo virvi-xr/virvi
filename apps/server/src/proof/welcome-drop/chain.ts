@@ -21,8 +21,8 @@ export const VIRVI_PROOF_WELCOME_DROP_ABI = [
   'function amountPerClaim() view returns (uint256)',
   'function paused() view returns (bool)',
   'function signer() view returns (address)',
-  'function claimedWallet(address) view returns (bool)',
-  'function claimedAccount(bytes32) view returns (bool)',
+  'function walletClaimed(address) view returns (bool)',
+  'function accountClaimed(bytes32) view returns (bool)',
   'event Claimed(address indexed wallet, bytes32 indexed accountRef, uint256 amount)',
 ] as const
 
@@ -198,8 +198,8 @@ class RpcWelcomeDropChain implements WelcomeDropChainClient {
     accountRef: string,
   ): Promise<{ walletClaimed: boolean; accountClaimed: boolean }> {
     const [w, a] = await Promise.all([
-      this.#view(contractAddress, 'claimedWallet', [getAddress(wallet)]),
-      this.#view(contractAddress, 'claimedAccount', [accountRef]),
+      this.#view(contractAddress, 'walletClaimed', [getAddress(wallet)]),
+      this.#view(contractAddress, 'accountClaimed', [accountRef]),
     ])
     return { walletClaimed: Boolean(w[0]), accountClaimed: Boolean(a[0]) }
   }
