@@ -89,7 +89,19 @@ export interface PublicProofCredential {
   revokeCategory?: 'device_upgrade' | 'device_lost' | 'compromised' | 'other' | null
   revokedByCredentialId: string | null
   archivedAt?: string | null
+  linkedLoginPasskeyId?: string | null
   createdAt: string
+}
+
+export interface LinkableAccountPasskey {
+  id: string
+  label: string
+  deviceType: 'singleDevice' | 'multiDevice'
+  backedUp: boolean
+  transports: string[]
+  lastUsedAt: string | null
+  createdAt: string
+  alreadyInProof: { identityId: string; handle: string; status: string } | null
 }
 
 export type BindingKind = 'ethereum' | 'dns' | 'website' | 'github' | 'discord' | 'x'
@@ -110,7 +122,19 @@ export interface PublicProofBinding {
   compromisedAt: string | null
   compromiseNote: string | null
   archivedAt?: string | null
+  linkedLoginPasskeyId?: string | null
   createdAt: string
+}
+
+export interface LinkableAccountPasskey {
+  id: string
+  label: string
+  deviceType: 'singleDevice' | 'multiDevice'
+  backedUp: boolean
+  transports: string[]
+  lastUsedAt: string | null
+  createdAt: string
+  alreadyInProof: { identityId: string; handle: string; status: string } | null
 }
 
 /**
@@ -1036,7 +1060,10 @@ export function publicManifestDownloadUrl(handleOrUrn: string): string {
   return `${API_URL}/api/proof/profiles/${encodeURIComponent(handleOrUrn)}/manifest.json?download=1`
 }
 
-export function listMyIdentities(token: string): Promise<{ identities: ManagedProofIdentity[] }> {
+export function listMyIdentities(token: string): Promise<{
+  identities: ManagedProofIdentity[]
+  accountPasskeys?: LinkableAccountPasskey[]
+}> {
   return proofJson('/api/proof/me/identities', { headers: authHeader(token) })
 }
 
@@ -1050,27 +1077,36 @@ export async function createIdentityWithWebAuthn(
     bio?: string
     credentialLabel?: string
     authenticatorPreference?: AuthenticatorPreference
+    existingPasskeyId?: string
+    enableForLogin?: boolean
   },
 ) {
   const started = await proofJson<{
     ceremonyId: string
-    options: PublicKeyCredentialCreationOptionsJSON
+    ceremonyMode?: 'existing_passkey' | 'new_passkey'
+    options: PublicKeyCredentialCreationOptionsJSON | PublicKeyCredentialRequestOptionsJSON
   }>('/api/proof/identities/create/options', {
     method: 'POST',
     headers: authHeader(token),
     body: JSON.stringify(input),
   })
 
-  const attestation = await startRegistration({ optionsJSON: withPrfRegistrationExtension(started.options) })
+  const response =
+    started.ceremonyMode === 'existing_passkey'
+      ? await startAuthentication({ optionsJSON: started.options as PublicKeyCredentialRequestOptionsJSON })
+      : await startRegistration({
+          optionsJSON: withPrfRegistrationExtension(started.options as PublicKeyCredentialCreationOptionsJSON),
+        })
 
-  return proofJson<{ identity: ManagedProofIdentity; credential: PublicProofCredential }>(
-    '/api/proof/identities/create/verify',
-    {
-      method: 'POST',
-      headers: authHeader(token),
-      body: JSON.stringify({ ceremonyId: started.ceremonyId, response: attestation }),
-    },
-  )
+  return proofJson<{
+    identity: ManagedProofIdentity
+    credential: PublicProofCredential
+    alsoEnabledForLogin?: boolean
+  }>('/api/proof/identities/create/verify', {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ ceremonyId: started.ceremonyId, response }),
+  })
 }
 
 export async function performStepUp(
@@ -1397,21 +1433,34 @@ export async function enrollAdditionalCredential(
   identityId: string,
   label: string,
   authenticatorPreference: AuthenticatorPreference = 'security_key',
+  opts?: { existingPasskeyId?: string; enableForLogin?: boolean },
 ) {
   const stepUp = await performStepUp(token, identityId, 'credential_enroll')
 
   const started = await proofJson<{
     ceremonyId: string
-    options: PublicKeyCredentialCreationOptionsJSON
+    ceremonyMode?: 'existing_passkey' | 'new_passkey'
+    options: PublicKeyCredentialCreationOptionsJSON | PublicKeyCredentialRequestOptionsJSON
   }>(`/api/proof/identities/${encodeURIComponent(identityId)}/credentials/enroll/options`, {
     method: 'POST',
     headers: authHeader(token),
-    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, label, authenticatorPreference }),
+    body: JSON.stringify({
+      stepUpToken: stepUp.stepUpToken,
+      label,
+      authenticatorPreference,
+      ...(opts?.existingPasskeyId ? { existingPasskeyId: opts.existingPasskeyId } : {}),
+      ...(typeof opts?.enableForLogin === 'boolean' ? { enableForLogin: opts.enableForLogin } : {}),
+    }),
   })
 
-  const attestation = await startRegistration({ optionsJSON: withPrfRegistrationExtension(started.options) })
+  const response =
+    started.ceremonyMode === 'existing_passkey'
+      ? await startAuthentication({ optionsJSON: started.options as PublicKeyCredentialRequestOptionsJSON })
+      : await startRegistration({
+          optionsJSON: withPrfRegistrationExtension(started.options as PublicKeyCredentialCreationOptionsJSON),
+        })
 
-  return proofJson<{ credential: PublicProofCredential; event: PublicProofEvent }>(
+  return proofJson<{ credential: PublicProofCredential; event: PublicProofEvent; alsoEnabledForLogin?: boolean }>(
     `/api/proof/identities/${encodeURIComponent(identityId)}/credentials/enroll/verify`,
     {
       method: 'POST',
@@ -1419,8 +1468,22 @@ export async function enrollAdditionalCredential(
       body: JSON.stringify({
         ceremonyId: started.ceremonyId,
         stepUpToken: stepUp.stepUpToken,
-        response: attestation,
+        response,
       }),
+    },
+  )
+}
+
+export async function enableProofCredentialForLogin(
+  token: string,
+  identityId: string,
+  credentialId: string,
+) {
+  return proofJson<{ loginPasskeyId: string; alreadyEnabled: boolean }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/credentials/${encodeURIComponent(credentialId)}/enable-login`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
     },
   )
 }
@@ -1434,17 +1497,26 @@ export async function revokeCredentialWithStepUp(
   reason: string,
   archive = false,
   category: CredentialRevokeCategory = 'other',
+  alsoRevokeLoginPasskey = false,
 ) {
   const stepUp = await performStepUp(token, identityId, 'credential_revoke', credentialId)
 
-  return proofJson<{ credential: PublicProofCredential; event: PublicProofEvent }>(
-    `/api/proof/identities/${encodeURIComponent(identityId)}/credentials/${encodeURIComponent(credentialId)}/revoke`,
-    {
-      method: 'POST',
-      headers: authHeader(token),
-      body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason, category, archive }),
-    },
-  )
+  return proofJson<{
+    credential: PublicProofCredential
+    event: PublicProofEvent
+    loginPasskeyRevoked?: boolean
+    loginPasskeyRevokeSkippedReason?: 'last_sign_in_method'
+  }>(`/api/proof/identities/${encodeURIComponent(identityId)}/credentials/${encodeURIComponent(credentialId)}/revoke`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({
+      stepUpToken: stepUp.stepUpToken,
+      reason,
+      category,
+      archive,
+      alsoRevokeLoginPasskey,
+    }),
+  })
 }
 
 export async function setCredentialArchived(

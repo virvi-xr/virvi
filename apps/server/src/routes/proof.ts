@@ -80,6 +80,7 @@ import {
   completeRecoveryMethodEnrollment,
   consumeDuressStepUp,
   createLiveChallenge,
+  enableProofCredentialForLogin,
   exportIdentityArchive,
   finishCredentialEnrollment,
   finishIdentityCreation,
@@ -95,6 +96,7 @@ import {
   getPublicRecoveryStatus,
   initiatePublicTimeDelayedRecovery,
   initiateTimeDelayedRecovery,
+  listLinkableAccountPasskeys,
   listUserIdentities,
   objectToRecoveryRequest,
   publishIncidentNotice,
@@ -542,8 +544,11 @@ export default async function proofRoutes(app: FastifyInstance) {
   // WebAuthn User Verification (UV) — a stolen session JWT alone can never mutate an identity.
 
   app.get('/me/identities', { preHandler: [requireInteractiveAccount] }, async (request, reply) => {
-    const items = await listUserIdentities(request.user.id)
-    return reply.send({ identities: items })
+    const [items, accountPasskeys] = await Promise.all([
+      listUserIdentities(request.user.id),
+      listLinkableAccountPasskeys(request.user.id),
+    ])
+    return reply.send({ identities: items, accountPasskeys })
   })
 
   app.post<{
@@ -555,6 +560,8 @@ export default async function proofRoutes(app: FastifyInstance) {
       bannerUrl?: unknown
       credentialLabel?: unknown
       authenticatorPreference?: unknown
+      existingPasskeyId?: unknown
+      enableForLogin?: unknown
     }
   }>(
     '/identities/create/options',
@@ -571,6 +578,8 @@ export default async function proofRoutes(app: FastifyInstance) {
           bannerUrl: body.bannerUrl,
           credentialLabel: body.credentialLabel,
           authenticatorPreference: body.authenticatorPreference,
+          existingPasskeyId: body.existingPasskeyId,
+          enableForLogin: body.enableForLogin,
         })
         return reply.send(result)
       } catch (err) {
@@ -580,7 +589,7 @@ export default async function proofRoutes(app: FastifyInstance) {
   )
 
   app.post<{
-    Body: { ceremonyId?: string; response?: RegistrationResponseJSON }
+    Body: { ceremonyId?: string; response?: RegistrationResponseJSON | AuthenticationResponseJSON }
   }>(
     '/identities/create/verify',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -590,7 +599,7 @@ export default async function proofRoutes(app: FastifyInstance) {
         const result = await finishIdentityCreation({
           userId: request.user.id,
           ceremonyId: body.ceremonyId ?? '',
-          response: body.response as RegistrationResponseJSON,
+          response: body.response as RegistrationResponseJSON | AuthenticationResponseJSON,
         })
         return reply.status(201).send(result)
       } catch (err) {
@@ -662,7 +671,13 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string }
-    Body: { stepUpToken?: string; label?: unknown; authenticatorPreference?: unknown }
+    Body: {
+      stepUpToken?: string
+      label?: unknown
+      authenticatorPreference?: unknown
+      existingPasskeyId?: unknown
+      enableForLogin?: unknown
+    }
   }>(
     '/identities/:id/credentials/enroll/options',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -678,6 +693,8 @@ export default async function proofRoutes(app: FastifyInstance) {
           stepUpToken: body.stepUpToken ?? '',
           label: body.label,
           authenticatorPreference: body.authenticatorPreference,
+          existingPasskeyId: body.existingPasskeyId,
+          enableForLogin: body.enableForLogin,
         })
         return reply.send(result)
       } catch (err) {
@@ -688,7 +705,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string }
-    Body: { ceremonyId?: string; stepUpToken?: string; response?: RegistrationResponseJSON }
+    Body: { ceremonyId?: string; stepUpToken?: string; response?: RegistrationResponseJSON | AuthenticationResponseJSON }
   }>(
     '/identities/:id/credentials/enroll/verify',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -703,9 +720,31 @@ export default async function proofRoutes(app: FastifyInstance) {
           identityId: request.params.id,
           ceremonyId: body.ceremonyId ?? '',
           stepUpToken: body.stepUpToken ?? '',
-          response: body.response as RegistrationResponseJSON,
+          response: body.response as RegistrationResponseJSON | AuthenticationResponseJSON,
         })
         return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; credentialId: string }
+  }>(
+    '/identities/:id/credentials/:credentialId/enable-login',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.credentialId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or credential not found' })
+      }
+      try {
+        const result = await enableProofCredentialForLogin({
+          userId: request.user.id,
+          identityId: request.params.id,
+          credentialId: request.params.credentialId,
+        })
+        return reply.send(result)
       } catch (err) {
         return handleProofError(err, reply)
       }
@@ -826,7 +865,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string; credentialId: string }
-    Body: { stepUpToken?: string; reason?: unknown; category?: unknown; archive?: unknown }
+    Body: { stepUpToken?: string; reason?: unknown; category?: unknown; archive?: unknown; alsoRevokeLoginPasskey?: unknown }
   }>(
     '/identities/:id/credentials/:credentialId/revoke',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -844,6 +883,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           reason: body.reason,
           category: body.category,
           archive: body.archive,
+          alsoRevokeLoginPasskey: body.alsoRevokeLoginPasskey,
         })
         return reply.send(result)
       } catch (err) {

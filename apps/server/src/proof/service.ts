@@ -3,6 +3,7 @@ import sharp from 'sharp'
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createStorage } from '../storage/index.js'
 import { isUuid } from '../auth/scene-from.js'
+import { countSignInMethods } from '../auth/sign-in-methods.js'
 import { emitWebhook } from '../webhooks/webhooks.js'
 import { onProofBindingVerified } from './welcome-drop/service.js'
 import {
@@ -48,6 +49,7 @@ import {
   identityChallenges,
   identityCredentials,
   identityDelegations,
+  identityDuressConfigs,
   identityProofArtifacts,
   identityRecoveryMethods,
   identityRecoveryRequests,
@@ -55,6 +57,7 @@ import {
   identitySecurityPolicies,
   identityWebauthnCeremonies,
   userAuthMethods,
+  userPasskeys,
   users,
 } from '../db/schema.js'
 import {
@@ -328,13 +331,75 @@ function formatPublicCredential(c: typeof identityCredentials.$inferSelect) {
   }
 }
 
-function formatOwnerCredential(c: typeof identityCredentials.$inferSelect) {
+function formatOwnerCredential(
+  c: typeof identityCredentials.$inferSelect,
+  linkedLoginPasskeyId: string | null = null,
+) {
   return {
     ...formatPublicCredential(c),
     hasEncryptedSeedVault: Boolean(c.encryptedSeedVault),
     vaultKdf: c.encryptedSeedVault?.kdf ?? null,
     vaultWrappingCredentialId: c.encryptedSeedVault?.wrappingCredentialId ?? null,
+    linkedLoginPasskeyId,
   }
+}
+
+const ZERO_AAGUID_STR = '00000000-0000-0000-0000-000000000000'
+
+type DbOrTx = Pick<typeof db, 'select' | 'insert' | 'update'>
+
+/** Keep the matching account login passkey's monotonic counter in sync when a shared passkey signs a Proof ceremony. */
+async function syncUserPasskeyCounter(
+  exec: DbOrTx,
+  userId: string,
+  credentialId: string,
+  nextCount: number,
+  now: Date,
+) {
+  await exec
+    .update(userPasskeys)
+    .set({
+      counter: sql`GREATEST(${userPasskeys.counter}, ${nextCount})`,
+      lastUsedAt: now,
+    })
+    .where(
+      and(
+        eq(userPasskeys.userId, userId),
+        eq(userPasskeys.credentialId, credentialId),
+        isNull(userPasskeys.revokedAt),
+      ),
+    )
+}
+
+/** Register a newly-created Proof WebAuthn credential for account sign-in as well (idempotent on credentialId). */
+async function upsertLoginPasskeyFromProof(
+  exec: DbOrTx,
+  params: {
+    userId: string
+    credentialId: string
+    publicKeyCose: string
+    counter: number
+    transports: string[]
+    deviceType: 'singleDevice' | 'multiDevice'
+    backedUp: boolean
+    label: string
+  },
+): Promise<boolean> {
+  const inserted = await exec
+    .insert(userPasskeys)
+    .values({
+      userId: params.userId,
+      credentialId: params.credentialId,
+      publicKey: params.publicKeyCose,
+      counter: params.counter,
+      transports: params.transports,
+      deviceType: params.deviceType,
+      backedUp: params.backedUp,
+      label: params.label.slice(0, 80) || 'Passkey',
+    })
+    .onConflictDoNothing({ target: userPasskeys.credentialId })
+    .returning({ id: userPasskeys.id })
+  return inserted.length > 0
 }
 
 function formatPublicEvent(e: typeof identitySecurityEvents.$inferSelect) {
@@ -428,6 +493,8 @@ export async function startIdentityCreation(params: {
   bannerUrl?: unknown
   credentialLabel?: unknown
   authenticatorPreference?: unknown
+  existingPasskeyId?: unknown
+  enableForLogin?: unknown
 }) {
   const checked = validateHandle(params.handle)
   if (!checked.ok) {
@@ -437,7 +504,11 @@ export async function startIdentityCreation(params: {
   const bio = cleanText(params.bio, 500, 'bio', false)
   const avatarUrl = cleanImageUrl(params.avatarUrl, 'avatarUrl')
   const bannerUrl = cleanImageUrl(params.bannerUrl, 'bannerUrl')
-  const credentialLabel = cleanText(params.credentialLabel, 80, 'credentialLabel', false) || 'Primary Passkey'
+  const existingPasskeyId =
+    typeof params.existingPasskeyId === 'string' && params.existingPasskeyId.trim()
+      ? params.existingPasskeyId.trim()
+      : null
+  const enableForLogin = params.enableForLogin !== false
 
   // Enforce per-account cap and handle uniqueness before creating a ceremony
   const existingOwned = await db
@@ -461,6 +532,95 @@ export async function startIdentityCreation(params: {
     throw new ProofError(409, 'handle_taken', 'That handle is already claimed')
   }
 
+  // Optional: reuse an existing Virvi login passkey so the user doesn't end up with duplicate passkeys
+  if (existingPasskeyId) {
+    if (!isUuid(existingPasskeyId)) {
+      throw new ProofError(400, 'invalid_passkey', 'Invalid account passkey ID')
+    }
+    const [loginPasskey] = await db
+      .select()
+      .from(userPasskeys)
+      .where(
+        and(
+          eq(userPasskeys.id, existingPasskeyId),
+          eq(userPasskeys.userId, params.userId),
+          isNull(userPasskeys.revokedAt),
+        ),
+      )
+      .limit(1)
+    if (!loginPasskey) {
+      throw new ProofError(404, 'passkey_not_found', 'Account passkey not found or has been revoked')
+    }
+    const [alreadyUsed] = await db
+      .select({ id: identityCredentials.id })
+      .from(identityCredentials)
+      .where(eq(identityCredentials.credentialId, loginPasskey.credentialId))
+      .limit(1)
+    if (alreadyUsed) {
+      throw new ProofError(
+        409,
+        'credential_exists',
+        'That passkey is already registered on a Virvi Proof identity',
+      )
+    }
+
+    const credentialLabel =
+      cleanText(params.credentialLabel, 80, 'credentialLabel', false) || loginPasskey.label || 'Primary Passkey'
+    const identityId = randomUUID()
+    const identityUrn = `urn:virvi:identity:${identityId}`
+    const nonce = randomBytes(32).toString('base64url')
+    const actionContext = {
+      identityId,
+      identityUrn,
+      handle: checked.handle,
+      displayName,
+      bio,
+      avatarUrl,
+      bannerUrl,
+      credentialLabel,
+      ceremonyMode: 'existing_passkey',
+      existingPasskeyId: loginPasskey.id,
+      existingCredentialId: loginPasskey.credentialId,
+    }
+    const challengeBytes = sha384Bytes(
+      canonicalJson({ domain: CREATE_DOMAIN, nonce, actionContext }),
+    )
+    const options = await generateAuthenticationOptions({
+      rpID: config.proof.rpId,
+      challenge: challengeBytes,
+      userVerification: 'required',
+      allowCredentials: [
+        {
+          id: loginPasskey.credentialId,
+          transports: (loginPasskey.transports as AuthenticatorTransportFuture[]) || undefined,
+        },
+      ],
+      timeout: CEREMONY_TTL_MS,
+    })
+
+    const expiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
+    const [ceremony] = await db
+      .insert(identityWebauthnCeremonies)
+      .values({
+        userId: params.userId,
+        identityId: null,
+        purpose: 'identity_create',
+        challengeHash: sha384Hex(options.challenge),
+        challenge: options.challenge,
+        actionContext,
+        expiresAt,
+      })
+      .returning()
+
+    return {
+      ceremonyId: ceremony.id,
+      expiresAt: expiresAt.toISOString(),
+      ceremonyMode: 'existing_passkey' as const,
+      options,
+    }
+  }
+
+  const credentialLabel = cleanText(params.credentialLabel, 80, 'credentialLabel', false) || 'Primary Passkey'
   const identityId = randomUUID()
   const identityUrn = `urn:virvi:identity:${identityId}`
   const nonce = randomBytes(32).toString('base64url')
@@ -473,6 +633,8 @@ export async function startIdentityCreation(params: {
     avatarUrl,
     bannerUrl,
     credentialLabel,
+    ceremonyMode: 'new_passkey',
+    enableForLogin,
   }
   const challengeBytes = sha384Bytes(
     canonicalJson({ domain: CREATE_DOMAIN, nonce, actionContext }),
@@ -511,6 +673,7 @@ export async function startIdentityCreation(params: {
   return {
     ceremonyId: ceremony.id,
     expiresAt: expiresAt.toISOString(),
+    ceremonyMode: 'new_passkey' as const,
     options: optionsWithHints,
   }
 }
@@ -518,7 +681,7 @@ export async function startIdentityCreation(params: {
 export async function finishIdentityCreation(params: {
   userId: string
   ceremonyId: string
-  response: RegistrationResponseJSON
+  response: RegistrationResponseJSON | AuthenticationResponseJSON
 }) {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
@@ -527,7 +690,7 @@ export async function finishIdentityCreation(params: {
     throw new ProofError(410, 'ceremony_expired_or_used', 'Registration ceremony expired or already used')
   }
   if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
-    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn registration response is required')
+    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn response is required')
   }
 
   const [ceremony] = await db
@@ -548,10 +711,212 @@ export async function finishIdentityCreation(params: {
     throw new ProofError(410, 'ceremony_expired_or_used', 'Registration ceremony expired or already used')
   }
 
+  const ctx = ceremony.actionContext as {
+    identityId: string
+    identityUrn: string
+    handle: string
+    displayName: string
+    bio: string
+    avatarUrl: string | null
+    bannerUrl?: string | null
+    credentialLabel: string
+    ceremonyMode?: 'existing_passkey' | 'new_passkey'
+    existingPasskeyId?: string
+    existingCredentialId?: string
+    enableForLogin?: boolean
+  }
+
+  // Branch A: Reuse an existing account login passkey (verified with fresh UV=true authentication assertion)
+  if (ctx.ceremonyMode === 'existing_passkey' && ctx.existingPasskeyId) {
+    const [loginPasskey] = await db
+      .select()
+      .from(userPasskeys)
+      .where(
+        and(
+          eq(userPasskeys.id, ctx.existingPasskeyId),
+          eq(userPasskeys.userId, params.userId),
+          isNull(userPasskeys.revokedAt),
+        ),
+      )
+      .limit(1)
+    if (!loginPasskey || loginPasskey.credentialId !== params.response.id) {
+      throw new ProofError(403, 'passkey_mismatch', 'Use the selected Virvi login passkey to finish creating your identity')
+    }
+
+    const storage = classifyStorageClass({
+      credentialDeviceType: loginPasskey.deviceType,
+      credentialBackedUp: loginPasskey.backedUp,
+    })
+
+    let authVerification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
+    try {
+      authVerification = await verifyAuthenticationResponse({
+        response: params.response as AuthenticationResponseJSON,
+        expectedChallenge: ceremony.challenge,
+        expectedOrigin: config.proof.expectedOrigins,
+        expectedRPID: config.proof.rpId,
+        requireUserVerification: true,
+        credential: {
+          id: loginPasskey.credentialId,
+          publicKey: isoBase64URL.toBuffer(loginPasskey.publicKey),
+          counter: storage.storageClass === 'synced' ? 0 : Number(loginPasskey.counter),
+          transports: (loginPasskey.transports as AuthenticatorTransportFuture[]) || undefined,
+        },
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebAuthn verification failed'
+      if (/counter/i.test(msg)) throw new ProofError(409, 'counter_regression', msg)
+      throw new ProofError(400, 'webauthn_verification_failed', msg)
+    }
+
+    if (!authVerification.verified || !authVerification.authenticationInfo.userVerified) {
+      throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
+    }
+
+    const counterCheck = validateSignCount({
+      storageClass: storage.storageClass,
+      previousCount: Number(loginPasskey.counter),
+      newCount: authVerification.authenticationInfo.newCounter,
+    })
+    if (!counterCheck.ok) {
+      throw new ProofError(409, 'counter_regression', counterCheck.error)
+    }
+
+    let parsedKey: ReturnType<typeof parseCosePublicKey>
+    try {
+      parsedKey = parseCosePublicKey(isoBase64URL.toBuffer(loginPasskey.publicKey))
+    } catch (err) {
+      throw new ProofError(
+        400,
+        'unsupported_algorithm',
+        err instanceof Error ? err.message : 'Unsupported signing key algorithm',
+      )
+    }
+
+    const publicKeyCose = loginPasskey.publicKey
+    const keyFingerprint = sha384Hex(publicKeyCose)
+    const now = new Date()
+    const genesisFingerprint = computeGenesisFingerprint({
+      urn: ctx.identityUrn,
+      genesisPublicKeyCose: publicKeyCose,
+      createdAtIso: now.toISOString(),
+    })
+
+    try {
+      return await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-create:${params.userId}`}))`)
+        const existingOwned = await tx
+          .select({ id: identities.id })
+          .from(identities)
+          .where(eq(identities.ownerUserId, params.userId))
+        if (existingOwned.length >= config.proof.maxIdentitiesPerUser) {
+          throw new ProofError(
+            409,
+            'identity_limit_reached',
+            `You can manage up to ${config.proof.maxIdentitiesPerUser} Virvi Proof identities per account`,
+          )
+        }
+
+        const [identity] = await tx
+          .insert(identities)
+          .values({
+            id: ctx.identityId,
+            urn: ctx.identityUrn,
+            ownerUserId: params.userId,
+            handle: ctx.handle,
+            displayName: ctx.displayName,
+            bio: ctx.bio,
+            avatarUrl: ctx.avatarUrl,
+            bannerUrl: ctx.bannerUrl ?? null,
+            genesisFingerprint,
+            status: 'active',
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning()
+
+        const [credential] = await tx
+          .insert(identityCredentials)
+          .values({
+            identityId: identity.id,
+            credentialId: loginPasskey.credentialId,
+            label: ctx.credentialLabel,
+            kind: 'webauthn',
+            algorithm: parsedKey.algorithm,
+            publicKeyCose,
+            publicKeyJwk: parsedKey.jwk,
+            keyFingerprint,
+            aaguid: ZERO_AAGUID_STR,
+            backupEligible: storage.backupEligible,
+            backupState: storage.backupState,
+            storageClass: storage.storageClass,
+            attestationType: 'none',
+            transports: loginPasskey.transports ?? [],
+            signCount: counterCheck.nextCount,
+            status: 'active',
+            isGenesis: true,
+            authorizedByCredentialId: null,
+            lastUsedAt: now,
+            createdAt: now,
+          })
+          .returning()
+
+        await syncUserPasskeyCounter(tx, params.userId, loginPasskey.credentialId, counterCheck.nextCount, now)
+
+        const event = await appendSecurityEvent(tx, {
+          identityId: identity.id,
+          identityUrn: identity.urn,
+          eventType: 'identity_created',
+          actorCredentialId: credential.id,
+          targetCredentialId: credential.id,
+          payload: {
+            handle: identity.handle,
+            displayName: identity.displayName,
+            genesisFingerprint,
+            credentialRef: `cred_${credential.id}`,
+            keyFingerprint,
+            algorithm: credential.algorithm,
+            storageClass: credential.storageClass,
+            attestationType: credential.attestationType,
+            reusedLoginPasskey: true,
+          },
+          assertion: sanitizeAssertion(params.response as AuthenticationResponseJSON),
+          occurredAt: now,
+        })
+
+        return {
+          identity: {
+            id: identity.id,
+            urn: identity.urn,
+            handle: identity.handle,
+            displayName: identity.displayName,
+            bio: identity.bio,
+            avatarUrl: identity.avatarUrl,
+            genesisFingerprint: identity.genesisFingerprint,
+            shortGenesisFingerprint: formatShortFingerprint(identity.genesisFingerprint),
+            status: identity.status,
+            createdAt: identity.createdAt.toISOString(),
+          },
+          credential: formatOwnerCredential(credential, loginPasskey.id),
+          event: formatPublicEvent(event),
+          alsoEnabledForLogin: true,
+        }
+      })
+    } catch (err) {
+      if (err instanceof ProofError) throw err
+      const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code
+      if (code === '23505') {
+        throw new ProofError(409, 'conflict', 'Handle or credential is already registered')
+      }
+      throw err
+    }
+  }
+
+  // Branch B: Register a brand-new passkey (and optionally enable it for Virvi account login too)
   let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>
   try {
     verification = await verifyRegistrationResponse({
-      response: params.response,
+      response: params.response as RegistrationResponseJSON,
       expectedChallenge: ceremony.challenge,
       expectedOrigin: config.proof.expectedOrigins,
       expectedRPID: config.proof.rpId,
@@ -591,17 +956,6 @@ export async function finishIdentityCreation(params: {
     credentialBackedUp: info.credentialBackedUp,
   })
   const attestationType = classifyAttestationType(info.fmt)
-
-  const ctx = ceremony.actionContext as {
-    identityId: string
-    identityUrn: string
-    handle: string
-    displayName: string
-    bio: string
-    avatarUrl: string | null
-    bannerUrl?: string | null
-    credentialLabel: string
-  }
 
   const now = new Date()
   const genesisFingerprint = computeGenesisFingerprint({
@@ -655,7 +1009,7 @@ export async function finishIdentityCreation(params: {
           publicKeyCose,
           publicKeyJwk: parsedKey.jwk,
           keyFingerprint,
-          aaguid: info.aaguid || '00000000-0000-0000-0000-000000000000',
+          aaguid: info.aaguid || ZERO_AAGUID_STR,
           backupEligible: storage.backupEligible,
           backupState: storage.backupState,
           storageClass: storage.storageClass,
@@ -668,6 +1022,20 @@ export async function finishIdentityCreation(params: {
           createdAt: now,
         })
         .returning()
+
+      let alsoEnabledForLogin = false
+      if (ctx.enableForLogin !== false) {
+        alsoEnabledForLogin = await upsertLoginPasskeyFromProof(tx, {
+          userId: params.userId,
+          credentialId: info.credential.id,
+          publicKeyCose,
+          counter: info.credential.counter,
+          transports: info.credential.transports ?? [],
+          deviceType: info.credentialDeviceType,
+          backedUp: info.credentialBackedUp,
+          label: ctx.credentialLabel,
+        })
+      }
 
       const event = await appendSecurityEvent(tx, {
         identityId: identity.id,
@@ -685,7 +1053,7 @@ export async function finishIdentityCreation(params: {
           storageClass: credential.storageClass,
           attestationType: credential.attestationType,
         },
-        assertion: sanitizeRegistrationAssertion(params.response),
+        assertion: sanitizeRegistrationAssertion(params.response as RegistrationResponseJSON),
         occurredAt: now,
       })
 
@@ -704,9 +1072,11 @@ export async function finishIdentityCreation(params: {
         },
         credential: formatPublicCredential(credential),
         event: formatPublicEvent(event),
+        alsoEnabledForLogin,
       }
     })
   } catch (err) {
+    if (err instanceof ProofError) throw err
     const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code
     if (code === '23505') {
       throw new ProofError(409, 'conflict', 'Handle or credential is already registered')
@@ -1038,13 +1408,16 @@ export async function finishStepUp(params: {
   const tokenExpiresAt = new Date(Date.now() + STEP_UP_TOKEN_TTL_MS)
 
   await db.transaction(async (tx) => {
+    const now = new Date()
     await tx
       .update(identityCredentials)
       .set({
         signCount: counterCheck.nextCount,
-        lastUsedAt: new Date(),
+        lastUsedAt: now,
       })
       .where(eq(identityCredentials.id, cred.id))
+
+    await syncUserPasskeyCounter(tx, params.userId, cred.credentialId, counterCheck.nextCount, now)
 
     await tx
       .update(identityWebauthnCeremonies)
@@ -1316,6 +1689,8 @@ export async function startCredentialEnrollment(params: {
   stepUpToken: string
   label?: unknown
   authenticatorPreference?: unknown
+  existingPasskeyId?: unknown
+  enableForLogin?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
@@ -1325,7 +1700,11 @@ export async function startCredentialEnrollment(params: {
       'Fresh WebAuthn user verification from an existing credential is required before enrolling a new credential',
     )
   }
-  const label = cleanText(params.label, 80, 'label', false) || 'Additional Passkey / Security Key'
+  const existingPasskeyId =
+    typeof params.existingPasskeyId === 'string' && params.existingPasskeyId.trim()
+      ? params.existingPasskeyId.trim()
+      : null
+  const enableForLogin = params.enableForLogin !== false
 
   // Pre-check that stepUpToken is valid and unconsumed (it will be consumed atomically on finish)
   const tokenHash = sha384Hex(params.stepUpToken)
@@ -1348,6 +1727,87 @@ export async function startCredentialEnrollment(params: {
     throw new ProofError(403, 'step_up_invalid_or_expired', 'Valid step-up authorization for credential_enroll is required')
   }
 
+  // Optional: enroll an already-registered Virvi login passkey as a Proof factor (1 tap, zero duplicates)
+  if (existingPasskeyId) {
+    if (!isUuid(existingPasskeyId)) {
+      throw new ProofError(400, 'invalid_passkey', 'Invalid account passkey ID')
+    }
+    const [loginPasskey] = await db
+      .select()
+      .from(userPasskeys)
+      .where(
+        and(
+          eq(userPasskeys.id, existingPasskeyId),
+          eq(userPasskeys.userId, params.userId),
+          isNull(userPasskeys.revokedAt),
+        ),
+      )
+      .limit(1)
+    if (!loginPasskey) {
+      throw new ProofError(404, 'passkey_not_found', 'Account passkey not found or has been revoked')
+    }
+    const [alreadyUsed] = await db
+      .select({ id: identityCredentials.id })
+      .from(identityCredentials)
+      .where(eq(identityCredentials.credentialId, loginPasskey.credentialId))
+      .limit(1)
+    if (alreadyUsed) {
+      throw new ProofError(
+        409,
+        'credential_exists',
+        'This passkey is already registered on a Virvi Proof identity',
+      )
+    }
+
+    const label = cleanText(params.label, 80, 'label', false) || loginPasskey.label || 'Virvi Login Passkey'
+    const nonce = randomBytes(32).toString('base64url')
+    const actionContext = {
+      label,
+      stepUpCeremonyId: stepUpRow.id,
+      ceremonyMode: 'existing_passkey',
+      existingPasskeyId: loginPasskey.id,
+      existingCredentialId: loginPasskey.credentialId,
+    }
+    const challengeBytes = sha384Bytes(
+      canonicalJson({ domain: ENROLL_DOMAIN, identityUrn: identity.urn, nonce, actionContext }),
+    )
+    const options = await generateAuthenticationOptions({
+      rpID: config.proof.rpId,
+      challenge: challengeBytes,
+      userVerification: 'required',
+      allowCredentials: [
+        {
+          id: loginPasskey.credentialId,
+          transports: (loginPasskey.transports as AuthenticatorTransportFuture[]) || undefined,
+        },
+      ],
+      timeout: CEREMONY_TTL_MS,
+    })
+
+    const expiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
+    const [ceremony] = await db
+      .insert(identityWebauthnCeremonies)
+      .values({
+        userId: params.userId,
+        identityId: identity.id,
+        purpose: 'credential_enroll',
+        challengeHash: sha384Hex(options.challenge),
+        challenge: options.challenge,
+        actionContext,
+        expiresAt,
+      })
+      .returning()
+
+    return {
+      ceremonyId: ceremony.id,
+      expiresAt: expiresAt.toISOString(),
+      ceremonyMode: 'existing_passkey' as const,
+      options,
+    }
+  }
+
+  const label = cleanText(params.label, 80, 'label', false) || 'Additional Passkey / Security Key'
+
   const existingCreds = await db
     .select({
       credentialId: identityCredentials.credentialId,
@@ -1357,7 +1817,7 @@ export async function startCredentialEnrollment(params: {
     .where(eq(identityCredentials.identityId, identity.id))
 
   const nonce = randomBytes(32).toString('base64url')
-  const actionContext = { label, stepUpCeremonyId: stepUpRow.id }
+  const actionContext = { label, stepUpCeremonyId: stepUpRow.id, ceremonyMode: 'new_passkey', enableForLogin }
   const challengeBytes = sha384Bytes(
     canonicalJson({ domain: ENROLL_DOMAIN, identityUrn: identity.urn, nonce, actionContext }),
   )
@@ -1402,6 +1862,7 @@ export async function startCredentialEnrollment(params: {
   return {
     ceremonyId: ceremony.id,
     expiresAt: expiresAt.toISOString(),
+    ceremonyMode: 'new_passkey' as const,
     options: optionsWithHints,
   }
 }
@@ -1411,7 +1872,7 @@ export async function finishCredentialEnrollment(params: {
   identityId: string
   ceremonyId: string
   stepUpToken: string
-  response: RegistrationResponseJSON
+  response: RegistrationResponseJSON | AuthenticationResponseJSON
 }) {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
@@ -1420,7 +1881,7 @@ export async function finishCredentialEnrollment(params: {
     throw new ProofError(410, 'ceremony_expired_or_used', 'Registration ceremony expired or already used')
   }
   if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
-    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn registration response is required')
+    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn response is required')
   }
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
 
@@ -1443,10 +1904,163 @@ export async function finishCredentialEnrollment(params: {
     throw new ProofError(410, 'ceremony_expired_or_used', 'Enrollment ceremony expired or already used')
   }
 
+  const ctx = ceremony.actionContext as {
+    label?: string
+    ceremonyMode?: 'existing_passkey' | 'new_passkey'
+    existingPasskeyId?: string
+    enableForLogin?: boolean
+  }
+  const label = ctx.label || 'Additional Passkey'
+
+  // Branch A: Reuse an existing account login passkey
+  if (ctx.ceremonyMode === 'existing_passkey' && ctx.existingPasskeyId) {
+    const [loginPasskey] = await db
+      .select()
+      .from(userPasskeys)
+      .where(
+        and(
+          eq(userPasskeys.id, ctx.existingPasskeyId),
+          eq(userPasskeys.userId, params.userId),
+          isNull(userPasskeys.revokedAt),
+        ),
+      )
+      .limit(1)
+    if (!loginPasskey || loginPasskey.credentialId !== params.response.id) {
+      throw new ProofError(403, 'passkey_mismatch', 'Use the selected Virvi login passkey to complete enrollment')
+    }
+
+    const storage = classifyStorageClass({
+      credentialDeviceType: loginPasskey.deviceType,
+      credentialBackedUp: loginPasskey.backedUp,
+    })
+
+    let authVerification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
+    try {
+      authVerification = await verifyAuthenticationResponse({
+        response: params.response as AuthenticationResponseJSON,
+        expectedChallenge: ceremony.challenge,
+        expectedOrigin: config.proof.expectedOrigins,
+        expectedRPID: config.proof.rpId,
+        requireUserVerification: true,
+        credential: {
+          id: loginPasskey.credentialId,
+          publicKey: isoBase64URL.toBuffer(loginPasskey.publicKey),
+          counter: storage.storageClass === 'synced' ? 0 : Number(loginPasskey.counter),
+          transports: (loginPasskey.transports as AuthenticatorTransportFuture[]) || undefined,
+        },
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebAuthn enrollment verification failed'
+      if (/counter/i.test(msg)) throw new ProofError(409, 'counter_regression', msg)
+      throw new ProofError(400, 'webauthn_verification_failed', msg)
+    }
+
+    if (!authVerification.verified || !authVerification.authenticationInfo.userVerified) {
+      throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
+    }
+
+    const counterCheck = validateSignCount({
+      storageClass: storage.storageClass,
+      previousCount: Number(loginPasskey.counter),
+      newCount: authVerification.authenticationInfo.newCounter,
+    })
+    if (!counterCheck.ok) {
+      throw new ProofError(409, 'counter_regression', counterCheck.error)
+    }
+
+    let parsedKey: ReturnType<typeof parseCosePublicKey>
+    try {
+      parsedKey = parseCosePublicKey(isoBase64URL.toBuffer(loginPasskey.publicKey))
+    } catch (err) {
+      throw new ProofError(
+        400,
+        'unsupported_algorithm',
+        err instanceof Error ? err.message : 'Unsupported signing key algorithm',
+      )
+    }
+
+    const publicKeyCose = loginPasskey.publicKey
+    const keyFingerprint = sha384Hex(publicKeyCose)
+    const now = new Date()
+
+    try {
+      return await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+        const stepUp = await consumeStepUpToken(tx, {
+          userId: params.userId,
+          identityId: identity.id,
+          stepUpToken: params.stepUpToken,
+          expectedAction: 'credential_enroll',
+        })
+
+        const [credential] = await tx
+          .insert(identityCredentials)
+          .values({
+            identityId: identity.id,
+            credentialId: loginPasskey.credentialId,
+            label,
+            kind: 'webauthn',
+            algorithm: parsedKey.algorithm,
+            publicKeyCose,
+            publicKeyJwk: parsedKey.jwk,
+            keyFingerprint,
+            aaguid: ZERO_AAGUID_STR,
+            backupEligible: storage.backupEligible,
+            backupState: storage.backupState,
+            storageClass: storage.storageClass,
+            attestationType: 'none',
+            transports: loginPasskey.transports ?? [],
+            signCount: counterCheck.nextCount,
+            status: 'active',
+            isGenesis: false,
+            authorizedByCredentialId: stepUp.authorizingCredentialId,
+            lastUsedAt: now,
+          })
+          .returning()
+
+        await syncUserPasskeyCounter(tx, params.userId, loginPasskey.credentialId, counterCheck.nextCount, now)
+
+        const event = await appendSecurityEvent(tx, {
+          identityId: identity.id,
+          identityUrn: identity.urn,
+          eventType: 'credential_enrolled',
+          actorCredentialId: stepUp.authorizingCredentialId,
+          targetCredentialId: credential.id,
+          payload: {
+            credentialRef: `cred_${credential.id}`,
+            label: credential.label,
+            keyFingerprint,
+            algorithm: credential.algorithm,
+            storageClass: credential.storageClass,
+            attestationType: credential.attestationType,
+            authorizedByCredentialRef: `cred_${stepUp.authorizingCredentialId}`,
+            reusedLoginPasskey: true,
+          },
+          assertion: stepUp.assertion,
+        })
+
+        return {
+          credential: formatOwnerCredential(credential, loginPasskey.id),
+          event: formatPublicEvent(event),
+          alsoEnabledForLogin: true,
+        }
+      })
+    } catch (err) {
+      if (err instanceof ProofError) throw err
+      const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code
+      if (code === '23505') {
+        throw new ProofError(409, 'credential_exists', 'This authenticator credential is already registered')
+      }
+      throw err
+    }
+  }
+
+  // Branch B: Register a brand-new passkey / hardware security key
   let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>
   try {
     verification = await verifyRegistrationResponse({
-      response: params.response,
+      response: params.response as RegistrationResponseJSON,
       expectedChallenge: ceremony.challenge,
       expectedOrigin: config.proof.expectedOrigins,
       expectedRPID: config.proof.rpId,
@@ -1483,7 +2097,6 @@ export async function finishCredentialEnrollment(params: {
     credentialBackedUp: info.credentialBackedUp,
   })
   const attestationType = classifyAttestationType(info.fmt)
-  const label = (ceremony.actionContext.label as string) || 'Additional Passkey'
 
   try {
     return await db.transaction(async (tx) => {
@@ -1508,7 +2121,7 @@ export async function finishCredentialEnrollment(params: {
           publicKeyCose,
           publicKeyJwk: parsedKey.jwk,
           keyFingerprint,
-          aaguid: info.aaguid || '00000000-0000-0000-0000-000000000000',
+          aaguid: info.aaguid || ZERO_AAGUID_STR,
           backupEligible: storage.backupEligible,
           backupState: storage.backupState,
           storageClass: storage.storageClass,
@@ -1520,6 +2133,20 @@ export async function finishCredentialEnrollment(params: {
           authorizedByCredentialId: stepUp.authorizingCredentialId,
         })
         .returning()
+
+      let alsoEnabledForLogin = false
+      if (ctx.enableForLogin !== false) {
+        alsoEnabledForLogin = await upsertLoginPasskeyFromProof(tx, {
+          userId: params.userId,
+          credentialId: info.credential.id,
+          publicKeyCose,
+          counter: info.credential.counter,
+          transports: info.credential.transports ?? [],
+          deviceType: info.credentialDeviceType,
+          backedUp: info.credentialBackedUp,
+          label,
+        })
+      }
 
       const event = await appendSecurityEvent(tx, {
         identityId: identity.id,
@@ -1542,6 +2169,7 @@ export async function finishCredentialEnrollment(params: {
       return {
         credential: formatPublicCredential(credential),
         event: formatPublicEvent(event),
+        alsoEnabledForLogin,
       }
     })
   } catch (err) {
@@ -1552,6 +2180,83 @@ export async function finishCredentialEnrollment(params: {
     }
     throw err
   }
+}
+
+/** Opt an existing active Virvi Proof WebAuthn credential into Virvi account sign-in as well. */
+export async function enableProofCredentialForLogin(params: {
+  userId: string
+  identityId: string
+  credentialId: string
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const [cred] = await db
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.id, params.credentialId),
+        eq(identityCredentials.identityId, identity.id),
+        eq(identityCredentials.status, 'active'),
+      ),
+    )
+    .limit(1)
+  if (!cred) {
+    throw new ProofError(404, 'credential_not_found', 'Active credential not found on this identity')
+  }
+  if (cred.kind !== 'webauthn') {
+    throw new ProofError(400, 'not_webauthn', 'Only WebAuthn passkeys and security keys can sign in to Virvi')
+  }
+
+  // Never allow a designated duress decoy passkey to be enabled as a normal account login passkey
+  const [duressCfg] = await db
+    .select({ duressCredentialId: identityDuressConfigs.duressCredentialId })
+    .from(identityDuressConfigs)
+    .where(eq(identityDuressConfigs.identityId, identity.id))
+    .limit(1)
+  if (duressCfg?.duressCredentialId === cred.id) {
+    throw new ProofError(409, 'duress_credential_not_allowed', 'A designated Duress Proof key cannot be enabled for Virvi account sign-in')
+  }
+
+  const [existing] = await db
+    .select()
+    .from(userPasskeys)
+    .where(eq(userPasskeys.credentialId, cred.credentialId))
+    .limit(1)
+
+  if (existing) {
+    if (existing.userId !== params.userId) {
+      throw new ProofError(409, 'credential_exists', 'This passkey is linked to a different Virvi account')
+    }
+    if (existing.revokedAt) {
+      const [restored] = await db
+        .update(userPasskeys)
+        .set({
+          revokedAt: null,
+          counter: Math.max(Number(existing.counter), cred.signCount),
+          label: cred.label.slice(0, 80) || existing.label,
+        })
+        .where(eq(userPasskeys.id, existing.id))
+        .returning({ id: userPasskeys.id })
+      return { loginPasskeyId: restored.id, alreadyEnabled: false }
+    }
+    return { loginPasskeyId: existing.id, alreadyEnabled: true }
+  }
+
+  const [created] = await db
+    .insert(userPasskeys)
+    .values({
+      userId: params.userId,
+      credentialId: cred.credentialId,
+      publicKey: cred.publicKeyCose,
+      counter: cred.signCount,
+      transports: cred.transports ?? [],
+      deviceType: cred.backupEligible ? 'multiDevice' : 'singleDevice',
+      backedUp: cred.backupState,
+      label: cred.label.slice(0, 80) || 'Passkey',
+    })
+    .returning({ id: userPasskeys.id })
+
+  return { loginPasskeyId: created.id, alreadyEnabled: false }
 }
 
 // ── 3b. Post-Quantum Credential Enrollment (FIPS 204 ML-DSA + Opaque Seed Vault) ──
@@ -1884,6 +2589,7 @@ export async function revokeCredential(params: {
   reason?: unknown
   category?: unknown
   archive?: unknown
+  alsoRevokeLoginPasskey?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   const category: CredentialRevokeCategory =
@@ -1900,6 +2606,7 @@ export async function revokeCredential(params: {
           : 'Revoked by identity controller'
   const reason = cleanText(params.reason, 240, 'reason', false) || defaultReason
   const archive = params.archive === true
+  const alsoRevokeLoginPasskey = params.alsoRevokeLoginPasskey === true
 
   const out = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
@@ -1975,9 +2682,37 @@ export async function revokeCredential(params: {
       occurredAt: now,
     })
 
+    let loginPasskeyRevoked = false
+    let loginPasskeyRevokeSkippedReason: 'last_sign_in_method' | undefined
+    if (alsoRevokeLoginPasskey && target.kind === 'webauthn') {
+      await tx.execute(sql`SELECT id FROM users WHERE id = ${params.userId} FOR UPDATE`)
+      const [matchingLogin] = await tx
+        .select({ id: userPasskeys.id })
+        .from(userPasskeys)
+        .where(
+          and(
+            eq(userPasskeys.userId, params.userId),
+            eq(userPasskeys.credentialId, target.credentialId),
+            isNull(userPasskeys.revokedAt),
+          ),
+        )
+        .limit(1)
+      if (matchingLogin) {
+        const counts = await countSignInMethods(params.userId, tx)
+        if (counts.totalMethods > 1) {
+          await tx.update(userPasskeys).set({ revokedAt: now }).where(eq(userPasskeys.id, matchingLogin.id))
+          loginPasskeyRevoked = true
+        } else {
+          loginPasskeyRevokeSkippedReason = 'last_sign_in_method'
+        }
+      }
+    }
+
     return {
       credential: formatPublicCredential(revoked),
       event: formatPublicEvent(event),
+      loginPasskeyRevoked,
+      ...(loginPasskeyRevokeSkippedReason ? { loginPasskeyRevokeSkippedReason } : {}),
     }
   })
 
@@ -2227,6 +2962,11 @@ export async function listUserIdentities(userId: string) {
     continuityLog: ReturnType<typeof formatPublicEvent>[]
     chainIntegrity: ReturnType<typeof verifyEventChain>
   }> = []
+  const activeLoginPasskeys = await db
+    .select({ id: userPasskeys.id, credentialId: userPasskeys.credentialId })
+    .from(userPasskeys)
+    .where(and(eq(userPasskeys.userId, userId), isNull(userPasskeys.revokedAt)))
+  const loginPasskeyByCredId = new Map(activeLoginPasskeys.map((p) => [p.credentialId, p.id]))
   const now = new Date()
   for (const row of rows) {
     const creds = await db
@@ -2329,7 +3069,7 @@ export async function listUserIdentities(userId: string) {
       updatedAt: row.updatedAt.toISOString(),
       policy,
       factorIndependence,
-      credentials: creds.map(formatOwnerCredential),
+      credentials: creds.map((c) => formatOwnerCredential(c, loginPasskeyByCredId.get(c.credentialId) ?? null)),
       bindings: bindings.map(formatPublicBinding),
       pendingBindings,
       recoveryMethods: recoveryMethods.map(formatPublicRecoveryMethod),
@@ -2339,6 +3079,48 @@ export async function listUserIdentities(userId: string) {
     })
   }
   return result
+}
+
+/** Active Virvi account login passkeys for `userId`, annotated with whether each is already in Virvi Proof. */
+export async function listLinkableAccountPasskeys(userId: string) {
+  const passkeys = await db
+    .select()
+    .from(userPasskeys)
+    .where(and(eq(userPasskeys.userId, userId), isNull(userPasskeys.revokedAt)))
+    .orderBy(desc(userPasskeys.createdAt))
+
+  if (passkeys.length === 0) return []
+
+  const credIds = passkeys.map((p) => p.credentialId)
+  const existingProof = await db
+    .select({
+      credentialId: identityCredentials.credentialId,
+      identityId: identities.id,
+      handle: identities.handle,
+      status: identityCredentials.status,
+    })
+    .from(identityCredentials)
+    .innerJoin(identities, eq(identities.id, identityCredentials.identityId))
+    .where(inArray(identityCredentials.credentialId, credIds))
+
+  const proofByCredId = new Map<string, { identityId: string; handle: string; status: string }>()
+  for (const row of existingProof) {
+    proofByCredId.set(row.credentialId, { identityId: row.identityId, handle: row.handle, status: row.status })
+  }
+
+  return passkeys.map((p) => {
+    const linked = proofByCredId.get(p.credentialId) ?? null
+    return {
+      id: p.id,
+      label: p.label,
+      deviceType: p.deviceType,
+      backedUp: p.backedUp,
+      transports: p.transports ?? [],
+      lastUsedAt: p.lastUsedAt ? p.lastUsedAt.toISOString() : null,
+      createdAt: p.createdAt.toISOString(),
+      alreadyInProof: linked,
+    }
+  })
 }
 
 async function resolvePublicIdentity(handleOrUrn: string) {
@@ -2988,10 +3770,12 @@ export async function completeQuickProof(params: {
       throw new ProofError(409, 'counter_regression', counterCheck.error)
     }
 
+    const now = new Date()
     await db
       .update(identityCredentials)
-      .set({ signCount: counterCheck.nextCount, lastUsedAt: new Date() })
+      .set({ signCount: counterCheck.nextCount, lastUsedAt: now })
       .where(eq(identityCredentials.id, cred.id))
+    await syncUserPasskeyCounter(db, params.userId, cred.credentialId, counterCheck.nextCount, now)
 
     verifiedWebAuthnCred = cred
   }
@@ -3791,6 +4575,7 @@ export async function completeLiveChallengeResponse(params: {
       .update(identityCredentials)
       .set({ signCount: nextWebAuthnSignCount, lastUsedAt: now })
       .where(eq(identityCredentials.id, verifiedWebAuthnCred.id))
+    await syncUserPasskeyCounter(db, params.userId, verifiedWebAuthnCred.credentialId, nextWebAuthnSignCount, now)
   }
   if (proofVersion === 2 && ctx.pqCredentialRowId) {
     await db

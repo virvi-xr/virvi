@@ -2988,7 +2988,16 @@ function useRealApi() {
     // Account Passkeys & passwordless migration (LIV-293)
     getPasskeys: () =>
       apiFetch<{
-        passkeys: Array<{ id: string; label: string; deviceType: 'singleDevice' | 'multiDevice'; backedUp: boolean; transports: string[]; lastUsedAt: string | null; createdAt: string }>
+        passkeys: Array<{
+          id: string
+          label: string
+          deviceType: 'singleDevice' | 'multiDevice'
+          backedUp: boolean
+          transports: string[]
+          lastUsedAt: string | null
+          createdAt: string
+          proofIdentities?: Array<{ identityId: string; handle: string }>
+        }>
         hasPassword: boolean
         canRemovePassword: boolean
       }>('/api/auth/passkeys'),

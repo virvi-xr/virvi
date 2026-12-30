@@ -11,6 +11,7 @@ import {
   checkHandleAvailability,
   completeExternalBindingWithAutoStepUp,
   createIdentityWithWebAuthn,
+  enableProofCredentialForLogin,
   enrollAdditionalCredential,
   enrollPqCredentialWithStepUp,
   eventLabel,
@@ -34,6 +35,7 @@ import {
   type AuthenticatorPreference,
   type BindingKind,
   type CredentialRevokeCategory,
+  type LinkableAccountPasskey,
   type ManagedProofIdentity,
 } from '@/lib/proof'
 import type { AllowedPqAlgorithm, ProofSecurityLevel, VirviProofArtifact } from '@virvixr/proof-verify'
@@ -184,22 +186,32 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   const [bio, setBio] = useState('')
   const [credentialLabel, setCredentialLabel] = useState(() => t('identity.pmDefaultCredLabel'))
   const [createAuthPref, setCreateAuthPref] = useState<AuthenticatorPreference>('any')
+  const [createPasskeyChoice, setCreatePasskeyChoice] = useState<string>('auto')
+  const [createEnableForLogin, setCreateEnableForLogin] = useState(true)
   const [creating, setCreating] = useState(false)
+  const [accountPasskeys, setAccountPasskeys] = useState<LinkableAccountPasskey[]>([])
 
   // Per-identity action state
   const [busyId, setBusyId] = useState<string | null>(null)
   const [newKeyLabels, setNewKeyLabels] = useState<Record<string, string>>({})
-  const [newKeyPrefs, setNewKeyPrefs] = useState<Record<string, AuthenticatorPreference>>({})
+  const [newKeyPrefs, setNewKeyPrefs] = useState<Record<string, string>>({})
+  const [newKeyEnableLogin, setNewKeyEnableLogin] = useState<Record<string, boolean>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDisplayName, setEditDisplayName] = useState('')
   const [editBio, setEditBio] = useState('')
   const [editAvatarUrl, setEditAvatarUrl] = useState('')
   const [editBannerUrl, setEditBannerUrl] = useState('')
   const [uploadingMedia, setUploadingMedia] = useState<'avatar' | 'banner' | null>(null)
-  const [revokeTarget, setRevokeTarget] = useState<{ identityId: string; credentialId: string; label: string } | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<{
+    identityId: string
+    credentialId: string
+    label: string
+    linkedLoginPasskeyId: string | null
+  } | null>(null)
   const [revokeCategory, setRevokeCategory] = useState<CredentialRevokeCategory>('device_upgrade')
   const [revokeReason, setRevokeReason] = useState('')
   const [revokeArchive, setRevokeArchive] = useState(false)
+  const [revokeAlsoLoginPasskey, setRevokeAlsoLoginPasskey] = useState(false)
   const [quickOpenId, setQuickOpenId] = useState<string | null>(null)
   const [quickRecipient, setQuickRecipient] = useState('')
   const [quickPlatform, setQuickPlatform] = useState('')
@@ -266,6 +278,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     try {
       const data = await listMyIdentities(token)
       setIdentities(data.identities)
+      setAccountPasskeys(data.accountPasskeys ?? [])
     } catch (err) {
       setError(err instanceof Error ? err.message : t('identity.pmLoadErr'))
     } finally {
@@ -294,6 +307,23 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     return () => clearTimeout(timer)
   }, [handle])
 
+  const linkableAccountPasskeys = useMemo(
+    () => accountPasskeys.filter((p) => !p.alreadyInProof),
+    [accountPasskeys],
+  )
+
+  const effectiveCreateChoice =
+    createPasskeyChoice === 'auto'
+      ? linkableAccountPasskeys[0]
+        ? `existing:${linkableAccountPasskeys[0].id}`
+        : 'new'
+      : createPasskeyChoice.startsWith('existing:') &&
+          !linkableAccountPasskeys.some((p) => `existing:${p.id}` === createPasskeyChoice)
+        ? linkableAccountPasskeys[0]
+          ? `existing:${linkableAccountPasskeys[0].id}`
+          : 'new'
+        : createPasskeyChoice
+
   async function handleCreateIdentity(e: FormEvent) {
     e.preventDefault()
     if (!token) return
@@ -301,18 +331,33 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     setError(null)
     setNotice(null)
     try {
+      const usingExistingId = effectiveCreateChoice.startsWith('existing:')
+        ? effectiveCreateChoice.slice('existing:'.length)
+        : undefined
+      const selectedExisting = usingExistingId
+        ? linkableAccountPasskeys.find((p) => p.id === usingExistingId)
+        : undefined
       const created = await createIdentityWithWebAuthn(token, {
         handle: handle.trim(),
         displayName: displayName.trim(),
         bio: bio.trim(),
-        credentialLabel: credentialLabel.trim() || t('identity.pmDefaultCredLabel'),
+        credentialLabel:
+          credentialLabel.trim() || selectedExisting?.label || t('identity.pmDefaultCredLabel'),
         authenticatorPreference: createAuthPref,
+        ...(usingExistingId ? { existingPasskeyId: usingExistingId } : { enableForLogin: createEnableForLogin }),
       })
       setHandle('')
       setDisplayName('')
       setBio('')
       setCredentialLabel(t('identity.pmDefaultCredLabel'))
-      setNotice(t('identity.pmCreated', { handle: created.identity.handle }))
+      setCreatePasskeyChoice('auto')
+      setNotice(
+        usingExistingId
+          ? `${t('identity.pmCreated', { handle: created.identity.handle })} Your existing Virvi login passkey now signs both account login and Virvi Proof.`
+          : created.alsoEnabledForLogin
+            ? `${t('identity.pmCreated', { handle: created.identity.handle })} This passkey also signs you in to Virvi.`
+            : t('identity.pmCreated', { handle: created.identity.handle }),
+      )
       setCollapsedIds((prev) => setCollapsedState(prev, created.identity.id, false))
       await refresh()
     } catch (err) {
@@ -324,19 +369,61 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
   async function handleEnrollKey(identityId: string) {
     if (!token) return
-    const pref = newKeyPrefs[identityId] ?? 'security_key'
-    const defaultLabel = pref === 'security_key' ? t('identity.pmDefaultHwLabel') : t('identity.pmDefaultExtraLabel')
+    const rawChoice = newKeyPrefs[identityId] ?? 'security_key'
+    const usingExistingId = rawChoice.startsWith('existing:') ? rawChoice.slice('existing:'.length) : undefined
+    const selectedExisting = usingExistingId
+      ? linkableAccountPasskeys.find((p) => p.id === usingExistingId)
+      : undefined
+    const pref: AuthenticatorPreference =
+      rawChoice === 'platform' || rawChoice === 'any' || rawChoice === 'security_key'
+        ? rawChoice
+        : 'security_key'
+    const defaultLabel =
+      selectedExisting?.label ||
+      (pref === 'security_key' ? t('identity.pmDefaultHwLabel') : t('identity.pmDefaultExtraLabel'))
     const label = (newKeyLabels[identityId] || '').trim() || defaultLabel
+    const enableForLogin = newKeyEnableLogin[identityId] !== false
     setBusyId(identityId)
     setError(null)
     setNotice(null)
     try {
-      await enrollAdditionalCredential(token, identityId, label, pref)
+      const res = await enrollAdditionalCredential(token, identityId, label, pref, {
+        ...(usingExistingId ? { existingPasskeyId: usingExistingId } : { enableForLogin }),
+      })
       setNewKeyLabels((prev) => ({ ...prev, [identityId]: '' }))
-      setNotice(t('identity.pmEnrolled', { label }))
+      if (usingExistingId) {
+        setNewKeyPrefs((prev) => ({ ...prev, [identityId]: 'security_key' }))
+      }
+      setNotice(
+        usingExistingId
+          ? `${t('identity.pmEnrolled', { label })} (shared with your Virvi login passkey — no duplicate created)`
+          : res.alsoEnabledForLogin
+            ? `${t('identity.pmEnrolled', { label })} (also enabled for Virvi sign-in)`
+            : t('identity.pmEnrolled', { label }),
+      )
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : t('identity.pmEnrollErr'))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleEnableCredForLogin(identityId: string, credentialId: string, label: string) {
+    if (!token) return
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await enableProofCredentialForLogin(token, identityId, credentialId)
+      setNotice(
+        res.alreadyEnabled
+          ? `${label} is already enabled for Virvi sign-in.`
+          : `${label} is now also enabled for Virvi account sign-in — you can use the same passkey for both.`,
+      )
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not enable passkey for Virvi sign-in.')
     } finally {
       setBusyId(null)
     }
@@ -349,7 +436,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     setError(null)
     setNotice(null)
     try {
-      await revokeCredentialWithStepUp(
+      const res = await revokeCredentialWithStepUp(
         token,
         revokeTarget.identityId,
         revokeTarget.credentialId,
@@ -363,16 +450,22 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 : t('identity.secKitRevokeReason')),
         revokeArchive,
         revokeCategory,
+        Boolean(revokeTarget.linkedLoginPasskeyId && revokeAlsoLoginPasskey),
       )
-      setNotice(
-        revokeArchive
-          ? t('identity.pmRevokeArchivedNotice', { label: revokeTarget.label })
-          : t('identity.pmRevokedNotice', { label: revokeTarget.label }),
-      )
+      const baseNotice = revokeArchive
+        ? t('identity.pmRevokeArchivedNotice', { label: revokeTarget.label })
+        : t('identity.pmRevokedNotice', { label: revokeTarget.label })
+      const loginSuffix = res.loginPasskeyRevoked
+        ? ' Also removed from Virvi account sign-in.'
+        : res.loginPasskeyRevokeSkippedReason === 'last_sign_in_method'
+          ? ' Kept enabled for Virvi sign-in because it is your only remaining sign-in method — add another sign-in method in Settings first to remove it.'
+          : ''
+      setNotice(`${baseNotice}${loginSuffix}`)
       setRevokeTarget(null)
       setRevokeCategory('device_upgrade')
       setRevokeReason('')
       setRevokeArchive(false)
+      setRevokeAlsoLoginPasskey(false)
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : t('identity.pmRevokeErr'))
@@ -1881,28 +1974,56 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[10px] text-gray-300">
                                   {c.algorithm}
                                 </span>
+                                {!isPq && c.linkedLoginPasskeyId && (
+                                  <span
+                                    title="This passkey works for both Virvi account sign-in and Virvi Proof signing"
+                                    className="rounded border border-emerald-800 bg-emerald-950/70 px-2 py-0.5 text-[10px] text-emerald-300"
+                                  >
+                                    Sign-In + Proof
+                                  </span>
+                                )}
                               </div>
                               <p className="mt-1 font-mono text-[11px] text-gray-400">
                                 {c.shortKeyFingerprint} · {isPq ? t('identity.pmPqEncryptedNote') : attestationLabel(c.attestationType)}
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              disabled={isBusy || isLastWebAuthn}
-                              title={
-                                isLastWebAuthn
-                                  ? t('identity.pmRevokeLastTitle')
-                                  : t('identity.pmRevokeTitle')
-                              }
-                              onClick={() => {
-                                setRevokeTarget({ identityId: ident.id, credentialId: c.id, label: c.label })
-                                setRevokeReason('')
-                                setRevokeArchive(false)
-                              }}
-                              className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              {isLastWebAuthn ? t('identity.pmLastActiveKey') : t('identity.pmRevoke')}
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!isPq && !c.linkedLoginPasskeyId && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  title="Allow this Virvi Proof passkey to also sign in to your Virvi account so you don't need separate passkeys"
+                                  onClick={() => void handleEnableCredForLogin(ident.id, c.id, c.label)}
+                                  className="rounded-lg border border-emerald-800/80 bg-emerald-950/40 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-40"
+                                >
+                                  Enable for Sign-In
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isBusy || isLastWebAuthn}
+                                title={
+                                  isLastWebAuthn
+                                    ? t('identity.pmRevokeLastTitle')
+                                    : t('identity.pmRevokeTitle')
+                                }
+                                onClick={() => {
+                                  setRevokeTarget({
+                                    identityId: ident.id,
+                                    credentialId: c.id,
+                                    label: c.label,
+                                    linkedLoginPasskeyId: c.linkedLoginPasskeyId ?? null,
+                                  })
+                                  setRevokeCategory('device_upgrade')
+                                  setRevokeReason('')
+                                  setRevokeArchive(false)
+                                  setRevokeAlsoLoginPasskey(false)
+                                }}
+                                className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                {isLastWebAuthn ? t('identity.pmLastActiveKey') : t('identity.pmRevoke')}
+                              </button>
+                            </div>
                           </div>
                           )
                         })}
@@ -1995,7 +2116,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             <select
                               id={`revoke-cat-${ident.id}`}
                               value={revokeCategory}
-                              onChange={(e) => setRevokeCategory(e.target.value as CredentialRevokeCategory)}
+                              onChange={(e) => {
+                                const next = e.target.value as CredentialRevokeCategory
+                                setRevokeCategory(next)
+                                if (revokeTarget.linkedLoginPasskeyId && (next === 'device_lost' || next === 'compromised')) {
+                                  setRevokeAlsoLoginPasskey(true)
+                                }
+                              }}
                               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                             >
                               <option value="device_upgrade">Routine device upgrade (shows calm Retired badge; continuity stays intact)</option>
@@ -2018,6 +2145,20 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                             />
                           </div>
+                          {revokeTarget.linkedLoginPasskeyId && (
+                            <label className="flex items-start gap-2 rounded-lg border border-amber-900/60 bg-amber-950/30 p-2.5 text-xs text-amber-100">
+                              <input
+                                type="checkbox"
+                                checked={revokeAlsoLoginPasskey}
+                                onChange={(e) => setRevokeAlsoLoginPasskey(e.target.checked)}
+                                className="mt-0.5 rounded border-amber-700 bg-gray-900"
+                              />
+                              <span>
+                                <strong>Also remove from Virvi account sign-in</strong> — recommended if this device was
+                                lost, stolen, or retired (skipped automatically if it is your only sign-in method).
+                              </span>
+                            </label>
+                          )}
                           <label className="flex items-start gap-2 text-xs text-gray-300">
                             <input
                               type="checkbox"
@@ -2057,7 +2198,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       </div>
 
                       {/* Add Another Credential */}
-                      <div className="mt-4 grid gap-2 sm:grid-cols-[220px_1fr_auto] sm:items-end">
+                      <div className="mt-4 grid gap-2 sm:grid-cols-[260px_1fr_auto] sm:items-end">
                         <div>
                           <label
                             htmlFor={`new-key-type-${ident.id}`}
@@ -2071,14 +2212,25 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             onChange={(e) =>
                               setNewKeyPrefs((prev) => ({
                                 ...prev,
-                                [ident.id]: e.target.value as AuthenticatorPreference,
+                                [ident.id]: e.target.value,
                               }))
                             }
                             className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
                           >
-                            <option value="security_key">{t('identity.pmAuthSecurityKey')}</option>
-                            <option value="platform">{t('identity.pmAuthPlatform')}</option>
-                            <option value="any">{t('identity.pmAuthAny')}</option>
+                            {linkableAccountPasskeys.length > 0 && (
+                              <optgroup label="Reuse existing Virvi login passkey">
+                                {linkableAccountPasskeys.map((pk) => (
+                                  <option key={pk.id} value={`existing:${pk.id}`}>
+                                    Virvi login passkey: {pk.label} ({pk.backedUp ? 'Synced' : 'Device-bound'})
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            <optgroup label="Register a new passkey or hardware key">
+                              <option value="security_key">{t('identity.pmAuthSecurityKey')}</option>
+                              <option value="platform">{t('identity.pmAuthPlatform')}</option>
+                              <option value="any">{t('identity.pmAuthAny')}</option>
+                            </optgroup>
                           </select>
                         </div>
                         <div>
@@ -2109,6 +2261,19 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           {isBusy ? t('identity.pmConfirmDevice') : t('identity.pmAddKey')}
                         </button>
                       </div>
+                      {!(newKeyPrefs[ident.id] ?? 'security_key').startsWith('existing:') && (
+                        <label className="mt-2 flex items-center gap-2 text-xs text-gray-300">
+                          <input
+                            type="checkbox"
+                            checked={newKeyEnableLogin[ident.id] !== false}
+                            onChange={(e) =>
+                              setNewKeyEnableLogin((prev) => ({ ...prev, [ident.id]: e.target.checked }))
+                            }
+                            className="rounded border-gray-600 bg-gray-900"
+                          />
+                          <span>Also allow this passkey to sign in to my Virvi account (avoids duplicate passkeys)</span>
+                        </label>
+                      )}
                       <p className="mt-1.5 text-[11px] text-gray-500">
                         {t('identity.pmHwTip1')} <strong>{t('identity.pmHwTip2')}</strong>{' '}
                         {t('identity.pmHwTip3')}
@@ -2955,23 +3120,51 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                   />
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="create-cred-type" className="block text-xs font-medium text-gray-300">
-                      {t('identity.pmGenesisTypeLabel')}
+                {linkableAccountPasskeys.length > 0 && (
+                  <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-3.5 space-y-2">
+                    <label htmlFor="create-passkey-source" className="block text-xs font-medium text-emerald-200">
+                      Passkey to use for Virvi Proof
                     </label>
                     <select
-                      id="create-cred-type"
-                      value={createAuthPref}
-                      onChange={(e) => setCreateAuthPref(e.target.value as AuthenticatorPreference)}
-                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
+                      id="create-passkey-source"
+                      value={effectiveCreateChoice}
+                      onChange={(e) => setCreatePasskeyChoice(e.target.value)}
+                      className="w-full rounded-lg border border-emerald-800/70 bg-gray-950 px-3 py-2 text-sm text-white"
                     >
-                      <option value="any">{t('identity.pmGenesisOptAny')}</option>
-                      <option value="security_key">{t('identity.pmGenesisOptHw')}</option>
-                      <option value="platform">{t('identity.pmGenesisOptPlatform')}</option>
+                      {linkableAccountPasskeys.map((pk) => (
+                        <option key={pk.id} value={`existing:${pk.id}`}>
+                          Use my Virvi login passkey: {pk.label} ({pk.backedUp ? 'Synced' : 'Device-bound'}) — Recommended
+                        </option>
+                      ))}
+                      <option value="new">Create a separate new passkey or hardware security key…</option>
                     </select>
+                    <p className="text-[11px] text-emerald-200/80">
+                      {effectiveCreateChoice.startsWith('existing:')
+                        ? 'One biometric tap links your existing Virvi login passkey to Virvi Proof — no duplicate passkey saved on your device.'
+                        : 'Creating a new passkey is best when enrolling a dedicated hardware security key like a YubiKey.'}
+                    </p>
                   </div>
-                  <div>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {!effectiveCreateChoice.startsWith('existing:') && (
+                    <div>
+                      <label htmlFor="create-cred-type" className="block text-xs font-medium text-gray-300">
+                        {t('identity.pmGenesisTypeLabel')}
+                      </label>
+                      <select
+                        id="create-cred-type"
+                        value={createAuthPref}
+                        onChange={(e) => setCreateAuthPref(e.target.value as AuthenticatorPreference)}
+                        className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
+                      >
+                        <option value="any">{t('identity.pmGenesisOptAny')}</option>
+                        <option value="security_key">{t('identity.pmGenesisOptHw')}</option>
+                        <option value="platform">{t('identity.pmGenesisOptPlatform')}</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className={effectiveCreateChoice.startsWith('existing:') ? 'sm:col-span-2' : ''}>
                     <label htmlFor="create-cred-label" className="block text-xs font-medium text-gray-300">
                       {t('identity.pmInitialKeyLabel')}
                     </label>
@@ -2986,6 +3179,20 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                     />
                   </div>
                 </div>
+
+                {!effectiveCreateChoice.startsWith('existing:') && (
+                  <label className="flex items-center gap-2 text-xs text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={createEnableForLogin}
+                      onChange={(e) => setCreateEnableForLogin(e.target.checked)}
+                      className="rounded border-gray-600 bg-gray-900"
+                    />
+                    <span>
+                      Also allow this passkey to sign in to my Virvi account (one passkey for both login and Virvi Proof)
+                    </span>
+                  </label>
+                )}
 
                 <button
                   type="submit"

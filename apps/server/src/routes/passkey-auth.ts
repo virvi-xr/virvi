@@ -17,7 +17,7 @@
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, desc, eq, gt, isNull, lt, or } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -31,7 +31,7 @@ import { isoBase64URL } from '@simplewebauthn/server/helpers'
 import { TERMS_VERSION, normalizeLocale } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
-import { passkeyAuthChallenges, userAuthMethods, userPasskeys, users } from '../db/schema.js'
+import { identities, identityCredentials, passkeyAuthChallenges, userAuthMethods, userPasskeys, users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { countSignInMethods } from '../auth/sign-in-methods.js'
 import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
@@ -69,7 +69,10 @@ async function requireAccountSession(request: FastifyRequest, reply: FastifyRepl
   }
 }
 
-function serializePasskey(row: typeof userPasskeys.$inferSelect) {
+function serializePasskey(
+  row: typeof userPasskeys.$inferSelect,
+  proofIdentities: Array<{ identityId: string; handle: string }> = [],
+) {
   return {
     id: row.id,
     label: row.label,
@@ -78,6 +81,7 @@ function serializePasskey(row: typeof userPasskeys.$inferSelect) {
     transports: row.transports ?? [],
     lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
+    proofIdentities,
   }
 }
 
@@ -340,6 +344,17 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
         .where(and(eq(userPasskeys.credentialId, response.id), isNull(userPasskeys.revokedAt)))
         .limit(1)
       if (!passkey) {
+        const [proofOnly] = await db
+          .select({ id: identityCredentials.id })
+          .from(identityCredentials)
+          .where(and(eq(identityCredentials.credentialId, response.id), eq(identityCredentials.status, 'active')))
+          .limit(1)
+        if (proofOnly) {
+          return reply.status(401).send({
+            error: 'proof_only_passkey',
+            message: 'This passkey is currently enabled for Virvi Proof only. Sign in with another method, then click "Enable for Sign-In" on it in Virvi Proof.',
+          })
+        }
         return reply.status(401).send({ error: 'passkey_not_found', message: 'Passkey not recognized or has been revoked.' })
       }
 
@@ -393,6 +408,22 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
         return reply.status(401).send({ error: 'passkey_replay_detected', message: 'Passkey counter replay detected. Sign in with another method and revoke this passkey.' })
       }
 
+      // Keep any shared Virvi Proof credential's monotonic sign_count in sync with this login assertion
+      if (newCounter > 0) {
+        await db
+          .update(identityCredentials)
+          .set({
+            signCount: sql`GREATEST(${identityCredentials.signCount}, ${newCounter})`,
+            lastUsedAt: now,
+          })
+          .where(
+            and(
+              eq(identityCredentials.credentialId, passkey.credentialId),
+              eq(identityCredentials.status, 'active'),
+            ),
+          )
+      }
+
       const trialId = await trialFromBearer(app, request)
       const merged = trialId && trialId !== user.id
         ? await mergeTrial(trialId, user.id, typeof request.body?.fromAction === 'string' ? request.body.fromAction : undefined).catch((e) => {
@@ -417,8 +448,31 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
         .orderBy(desc(userPasskeys.createdAt)),
       countSignInMethods(request.user.id),
     ])
+    const proofMap = new Map<string, Array<{ identityId: string; handle: string }>>()
+    if (rows.length > 0) {
+      const linkedProof = await db
+        .select({
+          credentialId: identityCredentials.credentialId,
+          identityId: identities.id,
+          handle: identities.handle,
+        })
+        .from(identityCredentials)
+        .innerJoin(identities, eq(identities.id, identityCredentials.identityId))
+        .where(
+          and(
+            eq(identities.ownerUserId, request.user.id),
+            eq(identityCredentials.status, 'active'),
+            inArray(identityCredentials.credentialId, rows.map((r) => r.credentialId)),
+          ),
+        )
+      for (const item of linkedProof) {
+        const list = proofMap.get(item.credentialId) ?? []
+        list.push({ identityId: item.identityId, handle: item.handle })
+        proofMap.set(item.credentialId, list)
+      }
+    }
     return reply.send({
-      passkeys: rows.map(serializePasskey),
+      passkeys: rows.map((r) => serializePasskey(r, proofMap.get(r.credentialId) ?? [])),
       hasPassword: counts.hasPassword,
       canRemovePassword: counts.hasPassword && (counts.passkeyCount > 0 || counts.otherMethodsCount > 0),
     })

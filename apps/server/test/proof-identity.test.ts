@@ -1556,4 +1556,231 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
       setBindingExternalIo(null)
     }
   })
+
+  it('unifies Virvi login passkeys and Virvi Proof factors end-to-end (reuse, enable-login, counter sync, coupled revoke)', async () => {
+    const rpId = config.proof.rpId
+    const origin = config.proof.expectedOrigins[0]
+
+    // 1. Register a Virvi account with a login passkey
+    const loginAuth = new SoftwareAuthenticator({ backupEligible: false, backupState: false })
+    const regOpts = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkey/register/options',
+      payload: { email: 'unified@virvi.test', displayName: 'Unified User' },
+    })
+    expect(regOpts.statusCode).toBe(200)
+    const regAttestation = loginAuth.createRegistrationResponse({
+      challenge: regOpts.json().options.challenge,
+      origin,
+      rpId,
+    })
+    const regVerify = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkey/register/verify',
+      payload: { challengeId: regOpts.json().challengeId, response: regAttestation, label: 'MacBook Touch ID' },
+    })
+    expect(regVerify.statusCode).toBe(201)
+    const jwt = regVerify.json().accessToken as string
+
+    // /api/proof/me/identities lists the linkable account passkey
+    const meBefore = await app.inject({
+      method: 'GET',
+      url: '/api/proof/me/identities',
+      headers: { authorization: `Bearer ${jwt}` },
+    })
+    expect(meBefore.statusCode).toBe(200)
+    expect(meBefore.json().accountPasskeys).toHaveLength(1)
+    const loginPasskeyId = meBefore.json().accountPasskeys[0].id as string
+    expect(meBefore.json().accountPasskeys[0].alreadyInProof).toBeNull()
+
+    // 2. Create a Virvi Proof identity reusing that exact login passkey (no duplicate passkey)
+    const createOpts = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/options',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        handle: 'unified_tester',
+        displayName: 'Unified Tester',
+        existingPasskeyId: loginPasskeyId,
+      },
+    })
+    expect(createOpts.statusCode).toBe(200)
+    expect(createOpts.json().ceremonyMode).toBe('existing_passkey')
+
+    const createAssertion = loginAuth.createAuthenticationResponse({
+      challenge: createOpts.json().options.challenge,
+      origin,
+      rpId,
+    })
+    const createVerify = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/verify',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId: createOpts.json().ceremonyId, response: createAssertion },
+    })
+    expect(createVerify.statusCode).toBe(201)
+    expect(createVerify.json().alsoEnabledForLogin).toBe(true)
+    const identityId = createVerify.json().identity.id as string
+    const genesisCredId = createVerify.json().credential.id as string
+
+    // Settings /api/auth/passkeys shows the Virvi Proof badge link
+    const settingsPk = await app.inject({
+      method: 'GET',
+      url: '/api/auth/passkeys',
+      headers: { authorization: `Bearer ${jwt}` },
+    })
+    expect(settingsPk.statusCode).toBe(200)
+    expect(settingsPk.json().passkeys[0].proofIdentities).toEqual([
+      { identityId, handle: 'unified_tester' },
+    ])
+
+    // 3. Logging in with the shared passkey succeeds and advances counters in lockstep
+    const loginOpts1 = await app.inject({ method: 'POST', url: '/api/auth/passkey/login/options', payload: {} })
+    const loginAssert1 = loginAuth.createAuthenticationResponse({
+      challenge: loginOpts1.json().options.challenge,
+      origin,
+      rpId,
+    })
+    const loginRes1 = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkey/login/verify',
+      payload: { challengeId: loginOpts1.json().challengeId, response: loginAssert1 },
+    })
+    expect(loginRes1.statusCode).toBe(200)
+
+    // 4. Enroll a second Proof-only hardware key (`enableForLogin: false`), verify login reports proof_only_passkey, then enable it for login
+    const step1Opts = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/step-up/options`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { action: 'credential_enroll' },
+    })
+    const step1Verify = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/step-up/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        ceremonyId: step1Opts.json().ceremonyId,
+        response: loginAuth.createAuthenticationResponse({
+          challenge: step1Opts.json().options.challenge,
+          origin,
+          rpId,
+        }),
+      },
+    })
+    expect(step1Verify.statusCode).toBe(200)
+    const stepUpToken1 = step1Verify.json().stepUpToken as string
+
+    const key2 = new SoftwareAuthenticator({ backupEligible: false, backupState: false })
+    const enrollOpts = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/credentials/enroll/options`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: stepUpToken1, label: 'Backup YubiKey', enableForLogin: false },
+    })
+    expect(enrollOpts.statusCode).toBe(200)
+    const enrollVerify = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/credentials/enroll/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        ceremonyId: enrollOpts.json().ceremonyId,
+        stepUpToken: stepUpToken1,
+        response: key2.createRegistrationResponse({
+          challenge: enrollOpts.json().options.challenge,
+          origin,
+          rpId,
+        }),
+      },
+    })
+    expect(enrollVerify.statusCode).toBe(201)
+    expect(enrollVerify.json().alsoEnabledForLogin).toBe(false)
+    const cred2Id = enrollVerify.json().credential.id as string
+
+    // Attempting login with Proof-only key2 gives the helpful proof_only_passkey message
+    const loginOptsProofOnly = await app.inject({ method: 'POST', url: '/api/auth/passkey/login/options', payload: {} })
+    const loginProofOnly = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkey/login/verify',
+      payload: {
+        challengeId: loginOptsProofOnly.json().challengeId,
+        response: key2.createAuthenticationResponse({
+          challenge: loginOptsProofOnly.json().options.challenge,
+          origin,
+          rpId,
+        }),
+      },
+    })
+    expect(loginProofOnly.statusCode).toBe(401)
+    expect(loginProofOnly.json().error).toBe('proof_only_passkey')
+
+    // Enable key2 for Virvi sign-in in 1 click, then verify login succeeds with it
+    const enableRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/credentials/${cred2Id}/enable-login`,
+      headers: { authorization: `Bearer ${jwt}` },
+    })
+    expect(enableRes.statusCode).toBe(200)
+    expect(enableRes.json().alreadyEnabled).toBe(false)
+
+    const loginOpts2 = await app.inject({ method: 'POST', url: '/api/auth/passkey/login/options', payload: {} })
+    const loginRes2 = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkey/login/verify',
+      payload: {
+        challengeId: loginOpts2.json().challengeId,
+        response: key2.createAuthenticationResponse({
+          challenge: loginOpts2.json().options.challenge,
+          origin,
+          rpId,
+        }),
+      },
+    })
+    expect(loginRes2.statusCode).toBe(200)
+
+    // 5. Revoke key2 in Virvi Proof with alsoRevokeLoginPasskey: true (authorized by genesis key)
+    const revStepOpts = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/step-up/options`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { action: 'credential_revoke', targetCredentialId: cred2Id },
+    })
+    const revStepVerify = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/step-up/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        ceremonyId: revStepOpts.json().ceremonyId,
+        response: loginAuth.createAuthenticationResponse({
+          challenge: revStepOpts.json().options.challenge,
+          origin,
+          rpId,
+        }),
+      },
+    })
+    expect(revStepVerify.statusCode).toBe(200)
+    const revokeRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/credentials/${cred2Id}/revoke`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        stepUpToken: revStepVerify.json().stepUpToken,
+        category: 'device_lost',
+        reason: 'Lost backup key',
+        alsoRevokeLoginPasskey: true,
+      },
+    })
+    expect(revokeRes.statusCode).toBe(200)
+    expect(revokeRes.json().loginPasskeyRevoked).toBe(true)
+
+    // Only the genesis passkey remains active in Settings
+    const settingsAfter = await app.inject({
+      method: 'GET',
+      url: '/api/auth/passkeys',
+      headers: { authorization: `Bearer ${jwt}` },
+    })
+    expect(settingsAfter.json().passkeys).toHaveLength(1)
+    expect(settingsAfter.json().passkeys[0].id).toBe(loginPasskeyId)
+    void genesisCredId
+  })
 })

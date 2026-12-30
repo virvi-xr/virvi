@@ -15,6 +15,7 @@ interface PasskeyItem {
   transports: string[]
   lastUsedAt: string | null
   createdAt: string
+  proofIdentities?: Array<{ identityId: string; handle: string }>
 }
 
 /** Account Passkeys & passwordless migration panel in Settings (LIV-293). */
@@ -136,6 +137,11 @@ export function PasskeysCard() {
                       <Badge tone={pk.backedUp ? 'info' : 'neutral'}>
                         {pk.backedUp ? t('settings.pkSynced') : t('settings.pkDeviceBound')}
                       </Badge>
+                      {pk.proofIdentities && pk.proofIdentities.length > 0 && (
+                        <Badge tone="success">
+                          Virvi Proof ({pk.proofIdentities.map((p) => `@${p.handle}`).join(', ')})
+                        </Badge>
+                      )}
                     </div>
                     <p className="mt-0.5 text-xs text-gray-500">
                       {t('settings.pkAddedDate', { date: new Date(pk.createdAt).toLocaleDateString() })}
@@ -145,7 +151,11 @@ export function PasskeysCard() {
                     </p>
                   </div>
                   <ConfirmAction
-                    prompt={t('settings.pkRemovePrompt', { label: pk.label })}
+                    prompt={
+                      pk.proofIdentities && pk.proofIdentities.length > 0
+                        ? `${t('settings.pkRemovePrompt', { label: pk.label })} Note: this passkey is also active in Virvi Proof (${pk.proofIdentities.map((p) => `@${p.handle}`).join(', ')}) — if this device was lost or stolen, revoke it in Virvi Proof too.`
+                        : t('settings.pkRemovePrompt', { label: pk.label })
+                    }
                     confirmLabel={t('settings.remove')}
                     danger
                     disabled={busy}
