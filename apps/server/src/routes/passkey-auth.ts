@@ -42,7 +42,7 @@ import { isUuid } from '../auth/scene-from.js'
 import { issueAccountSession } from '../auth/sessions.js'
 import { acceptTerms } from '../auth/terms.js'
 import { cleanAction, recordTrialEvent } from '../auth/trial-events.js'
-import { convertTrial, isTrialGone, mergeTrial, movedHeadsetsField, refuseExpiredTrial, trialFromBearer } from '../auth/trial-convert.js'
+import { convertTrial, isEmailRegistered, isTrialGone, mergeTrial, movedHeadsetsField, refuseExpiredTrial, trialFromBearer } from '../auth/trial-convert.js'
 
 const CHALLENGE_TTL_MS = 5 * 60_000
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
@@ -108,11 +108,7 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: 'invalid_input', message: 'Enter a valid email and display name.' })
       }
 
-      const [existingUser, existingAuth] = await Promise.all([
-        db.select({ id: users.id }).from(users).where(eq(users.email, rawEmail)).limit(1),
-        db.select({ id: userAuthMethods.id }).from(userAuthMethods).where(and(eq(userAuthMethods.type, 'email'), eq(userAuthMethods.identifier, rawEmail))).limit(1),
-      ])
-      if (existingUser.length > 0 || existingAuth.length > 0) {
+      if (await isEmailRegistered(rawEmail)) {
         return reply.status(409).send({ error: 'Email already registered', message: 'An account with this email already exists. Sign in instead.' })
       }
 
@@ -209,6 +205,10 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
       const cleanName = challengeRow.pendingDisplayName
       const initialLocale = challengeRow.pendingLocale
 
+      if (await isEmailRegistered(cleanEmail)) {
+        return reply.status(409).send({ error: 'Email already registered', message: 'An account with this email already exists.' })
+      }
+
       const trialId = await trialFromBearer(app, request)
       let user: typeof users.$inferSelect | undefined
 
@@ -238,8 +238,7 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
       }
 
       if (!user) {
-        const [existingUser] = await db.select({ id: users.id }).from(users).where(eq(users.email, cleanEmail)).limit(1)
-        if (existingUser) {
+        if (await isEmailRegistered(cleanEmail)) {
           return reply.status(409).send({ error: 'Email already registered', message: 'An account with this email already exists.' })
         }
         const role = await initialRoleForNewUser()

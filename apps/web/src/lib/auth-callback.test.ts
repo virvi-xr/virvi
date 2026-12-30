@@ -16,6 +16,11 @@ describe('callbackErrorMessage', () => {
   it('keeps the old message when there is no code at all', () => {
     expect(callbackErrorMessage(null)).toBe('Missing authentication parameters. Please try signing in again.')
   })
+  it('explains how to link when an OAuth email already belongs to another account', () => {
+    const msg = callbackErrorMessage('email_already_registered')
+    expect(msg).toMatch(/already exists/i)
+    expect(msg).toMatch(/link.*Settings/i)
+  })
 })
 
 describe('callbackBackToLogin', () => {

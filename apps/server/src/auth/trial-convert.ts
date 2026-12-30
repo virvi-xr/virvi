@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { users, userAuthMethods, studioUsageDays } from '../db/schema.js'
 import { config } from '../config.js'
@@ -129,10 +129,45 @@ export async function trialFromHeldToken(app: FastifyInstance, token: unknown): 
   return row?.isTrial && row.at && row.at.getTime() >= cutoff ? claims.id : null
 }
 
+/** Raised when a fresh OAuth sign-in carries an email that already belongs to another non-trial account. */
+export class OAuthEmailConflictError extends Error {
+  readonly code = 'email_already_registered' as const
+  constructor() {
+    super('An account with this email already exists')
+    this.name = 'OAuthEmailConflictError'
+  }
+}
+
+export const isOAuthEmailConflict = (err: unknown): err is OAuthEmailConflictError =>
+  err instanceof OAuthEmailConflictError || (err as { code?: unknown } | null)?.code === 'email_already_registered'
+
+/** True when any non-trial account or email auth method already claims `email` (case-insensitive). */
+export async function isEmailRegistered(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized) return false
+  const [existingUser, existingAuth] = await Promise.all([
+    db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.isTrial, false), sql`lower(trim(${users.email})) = ${normalized}`))
+      .limit(1),
+    db
+      .select({ id: userAuthMethods.id })
+      .from(userAuthMethods)
+      .where(and(eq(userAuthMethods.type, 'email'), sql`lower(trim(${userAuthMethods.identifier})) = ${normalized}`))
+      .limit(1),
+  ])
+  return existingUser.length > 0 || existingAuth.length > 0
+}
+
 /**
- * The end of a Google or Discord sign-in: finds or creates the account for this identity and answers with its session.
+ * The end of a Google, Apple, or Discord sign-in: finds or creates the account for this identity and answers with its session.
  * A trial is never carried through the provider (a crafted link could hand someone else's trial to the victim): the web
  * app's callback page moves the trial it holds with POST /api/auth/trial/adopt.
+ *
+ * When the provider identity is not yet linked, refuses to silently create a duplicate account if another non-trial user
+ * already owns the same email — never auto-links unauthenticated OAuth logins into an existing account either, so callers
+ * can direct the person to sign in first and link the provider from Settings.
  */
 export async function finishOAuth(app: FastifyInstance, identity: OAuthIdentity) {
   const existing = await db.query.userAuthMethods.findFirst({
@@ -141,10 +176,20 @@ export async function finishOAuth(app: FastifyInstance, identity: OAuthIdentity)
   })
   if (existing) return issueAccountSession(app, existing.user, 'oauth')
 
-  const email = identity.email?.toLowerCase() || null
+  const email = identity.email?.trim().toLowerCase() || null
+  if (email && (await isEmailRegistered(email))) {
+    throw new OAuthEmailConflictError()
+  }
+
   // Auto-promote the first user to admin in single/scalable mode
   const role = await initialRoleForNewUser()
-  const [newUser] = await db.insert(users).values({ displayName: identity.displayName, email, emailVerifiedAt: email && identity.emailVerified ? new Date() : null, role }).returning()
-  await db.insert(userAuthMethods).values({ userId: newUser.id, type: 'oauth', identifier: identity.identifier, metadata: identity.metadata })
+  const newUser = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(users)
+      .values({ displayName: identity.displayName, email, emailVerifiedAt: email && identity.emailVerified ? new Date() : null, role })
+      .returning()
+    await tx.insert(userAuthMethods).values({ userId: created.id, type: 'oauth', identifier: identity.identifier, metadata: identity.metadata })
+    return created
+  })
   return issueAccountSession(app, newUser, 'oauth')
 }

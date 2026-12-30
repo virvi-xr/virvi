@@ -31,7 +31,7 @@ import { trialClaims } from '../auth/trial.js'
 import { issueAccountSession } from '../auth/sessions.js'
 import { createOAuthCode } from './auth-handoff.js'
 import { recordTrialEvent, cleanAction } from '../auth/trial-events.js'
-import { convertTrial, finishOAuth, isTrialGone, mergeTrial, movedHeadsetsField, refuseExpiredTrial, trialFromBearer } from '../auth/trial-convert.js'
+import { convertTrial, finishOAuth, isEmailRegistered, isOAuthEmailConflict, isTrialGone, mergeTrial, movedHeadsetsField, refuseExpiredTrial, trialFromBearer } from '../auth/trial-convert.js'
 import { hostedWorldsBlockingDelete } from '../hyperfy/hosting.js'
 import { deleteImportFiles, importsGoingWith } from '../services/import/imports.js'
 import { CREDENTIAL_RATE_LIMIT } from '../auth/credential-rate-limit.js'
@@ -259,15 +259,8 @@ export default async function authRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'Invalid registration input' })
     }
 
-    // Check if email is already registered
-    const existing = await db.query.userAuthMethods.findFirst({
-      where: and(
-        eq(userAuthMethods.type, 'email'),
-        eq(userAuthMethods.identifier, cleanEmail),
-      ),
-    })
-
-    if (existing) {
+    // Check if email is already registered (password, passkey, or OAuth account)
+    if (await isEmailRegistered(cleanEmail)) {
       return reply.status(409).send({ error: 'Email already registered' })
     }
 
@@ -296,11 +289,8 @@ export default async function authRoutes(app: FastifyInstance) {
       if (user) recordTrialEvent('signed_up', trialId, cleanAction(request.body.fromAction))
     }
     if (!user) {
-      if (trialId) {
-        const taken = await db.query.userAuthMethods.findFirst({
-          where: and(eq(userAuthMethods.type, 'email'), eq(userAuthMethods.identifier, cleanEmail)),
-        })
-        if (taken) return reply.status(409).send({ error: 'Email already registered' })
+      if (trialId && (await isEmailRegistered(cleanEmail))) {
+        return reply.status(409).send({ error: 'Email already registered' })
       }
       const role = await initialRoleForNewUser()
       try {
@@ -761,6 +751,9 @@ export default async function authRoutes(app: FastifyInstance) {
         // To the website with a single-use code it exchanges for the session (never the tokens themselves)
         return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
+        if (isOAuthEmailConflict(err)) {
+          return reply.redirect(`${config.publicUrl}/auth/callback?error=email_already_registered`)
+        }
         request.log.error(err, 'Google OAuth callback error')
         return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
       }
@@ -820,6 +813,9 @@ export default async function authRoutes(app: FastifyInstance) {
         }
         return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
+        if (isOAuthEmailConflict(err)) {
+          return reply.redirect(`${config.publicUrl}/auth/callback?error=email_already_registered`)
+        }
         // The message names the step that failed; it never carries the key or the client secret
         request.log.error({ msg: (err as Error).message }, 'Apple OAuth callback error')
         return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
@@ -1163,6 +1159,9 @@ export default async function authRoutes(app: FastifyInstance) {
         // To the website with a single-use code it exchanges for the session (never the tokens themselves)
         return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
+        if (isOAuthEmailConflict(err)) {
+          return reply.redirect(`${config.publicUrl}/auth/callback?error=email_already_registered`)
+        }
         request.log.error(err, 'Discord OAuth callback error')
         if (linkCtx) {
           return reply.redirect(appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'oauth_failed' }))

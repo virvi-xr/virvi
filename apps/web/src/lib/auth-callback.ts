@@ -17,6 +17,8 @@ export function callbackErrorMessage(code: string | null): string {
       return FAILED
     case 'state_mismatch':
       return "This sign-in wasn't started in this browser, or it took too long. Please sign in again from here."
+    case 'email_already_registered':
+      return 'An account with this email already exists. Sign in with your passkey or original sign-in method first, then link this account in Settings.'
     case 'missing_code':
     case 'invalid_token':
     case 'token_exchange_failed':

@@ -7,7 +7,7 @@ import { users, userAuthMethods, studioDesigns, studioUsageDays, scenes, sceneIm
 import { config } from '../src/config.js'
 import { TRIAL_DAY, reservePrompt } from '../src/studio/quota.js'
 import { issueTrialSession } from '../src/auth/trial.js'
-import { finishOAuth, mergeTrial } from '../src/auth/trial-convert.js'
+import { finishOAuth, isOAuthEmailConflict, mergeTrial } from '../src/auth/trial-convert.js'
 import { memoryStudioStore, setStudioStore } from '../src/studio/store.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
@@ -355,5 +355,63 @@ describe('converting and merging a trial', () => {
     await app.inject({ method: 'POST', url: '/api/auth/login', headers: t.headers, payload: { email: 'm@test.dev', password: 'hunter2hunter2' } })
     expect(await db.select().from(studioUsageDays).where(eq(studioUsageDays.day, TRIAL_DAY))).toEqual([])
     void acct; void reg
+  })
+
+  it('finishOAuth refuses to create a duplicate account when an existing account already owns the email', async () => {
+    const existing = await createUser({ email: 'silver@test.dev', name: 'Silver' })
+    let caught: unknown = null
+    try {
+      await finishOAuth(app, {
+        type: 'oauth',
+        identifier: 'discord:999888777',
+        email: 'Silver@Test.dev',
+        emailVerified: true,
+        displayName: 'Silver',
+        metadata: { provider: 'discord' },
+      })
+    } catch (err) {
+      caught = err
+    }
+    expect(isOAuthEmailConflict(caught)).toBe(true)
+    const rows = await db.select().from(users).where(sql`lower(trim(${users.email})) = 'silver@test.dev'`)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].id).toBe(existing.id)
+  })
+
+  it('finishOAuth still signs into an existing account once that OAuth identity is linked to it', async () => {
+    const existing = await createUser({ email: 'linked@test.dev', name: 'Linked' })
+    await db.insert(userAuthMethods).values({
+      userId: existing.id,
+      type: 'oauth',
+      identifier: 'discord:111222333',
+      metadata: { provider: 'discord', email: 'linked@test.dev' },
+    })
+    const session = await finishOAuth(app, {
+      type: 'oauth',
+      identifier: 'discord:111222333',
+      email: 'linked@test.dev',
+      emailVerified: true,
+      displayName: 'Linked',
+      metadata: { provider: 'discord' },
+    })
+    expect(session.user.id).toBe(existing.id)
+  })
+
+  it('POST /api/auth/register rejects an email already owned by a passkey or OAuth account', async () => {
+    await finishOAuth(app, {
+      type: 'oauth',
+      identifier: 'discord:444555666',
+      email: 'oauth-only@test.dev',
+      emailVerified: true,
+      displayName: 'OAuthOnly',
+      metadata: { provider: 'discord' },
+    })
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'OAuth-Only@Test.dev', password: 'hunter2hunter2', displayName: 'Dup' },
+    })
+    expect(res.statusCode).toBe(409)
+    expect(res.json().error).toBe('Email already registered')
   })
 })
