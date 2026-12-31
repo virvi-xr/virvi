@@ -107,6 +107,15 @@ export async function signWalletChallenge(): Promise<{ address: string; nonce: s
   if (!challengeRes.ok) throw new Error(await errorMessage(challengeRes, 'Could not start wallet sign-in'))
   const { nonce, message } = await challengeRes.json()
 
+  // The wallet checks the site that opened it, which can differ from the API host.
+  const { host, origin } = window.location
+  const lines: string[] = typeof message === 'string' ? message.split('\n') : []
+  const uris = lines.filter((line) => line.startsWith('URI:'))
+  if (lines[0] !== `${host} wants you to sign in with your Ethereum account:` ||
+      uris.length !== 1 || uris[0] !== `URI: ${origin}`) {
+    throw new Error('Wallet sign-in stopped because the request does not match this site. Check the address and reload the page.')
+  }
+
   const signature = (await wallet.request({ method: 'personal_sign', params: [toHex(message), address] })) as string
   return { address, nonce, signature }
 }

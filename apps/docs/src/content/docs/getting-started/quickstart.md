@@ -51,6 +51,7 @@ DATABASE_URL="postgresql://vlm:vlm_dev@localhost:5432/vlm" npx drizzle-kit push
 # Start the API server on :3010 (restarts on changes)
 DATABASE_URL="postgresql://vlm:vlm_dev@localhost:5432/vlm" \
 JWT_SECRET="dev-secret" \
+WEB_APP_URL=http://localhost:3000 \
 pnpm dev
 ```
 

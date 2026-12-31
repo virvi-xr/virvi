@@ -21,16 +21,20 @@ import { CREDENTIAL_RATE_LIMIT } from '../auth/credential-rate-limit.js'
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const TTL_MS = 5 * 60_000
 
-function siweOrigin(): { host: string; origin: string } {
+// Both configured hosts serve the dashboard. The signing page can differ from the
+// API receiving this POST. Never let an arbitrary Origin or Host name the site.
+function siweOrigin(origin: string | undefined): URL | null {
   for (const candidate of [config.webAppUrl, config.publicUrl]) {
     try {
       const u = new URL(candidate)
-      return { host: u.host, origin: u.origin }
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') continue
+      // Non-browser clients without an Origin keep the canonical dashboard URL.
+      if (origin === undefined || origin === u.origin) return u
     } catch {
       /* try the next candidate */
     }
   }
-  return { host: 'localhost', origin: 'http://localhost' }
+  return null
 }
 
 export default async function walletAuthRoutes(app: FastifyInstance) {
@@ -67,8 +71,9 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
   app.post<{ Body: { address?: string } }>('/api/auth/wallet/challenge', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const address = request.body?.address
     if (typeof address !== 'string' || !ADDRESS_RE.test(address)) return reply.status(400).send({ error: 'address must be a 0x wallet address' })
+    const url = siweOrigin(request.headers.origin)
+    if (!url) return reply.status(403).send({ error: 'Wallet sign-in is not available on this site.' })
     const nonce = randomBytes(16).toString('hex')
-    const url = siweOrigin()
     const issuedAt = new Date()
     const expiresAt = new Date(issuedAt.getTime() + TTL_MS)
     const message = [
@@ -103,7 +108,10 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
     }
     // Single use: delete first so a failed attempt also burns the nonce.
     const [challenge] = await db.delete(walletChallenges).where(eq(walletChallenges.nonce, nonce)).returning()
-    if (!challenge || challenge.expiresAt < new Date() || challenge.address !== address.toLowerCase()) {
+    // The stored, signed URI binds the challenge to the same scheme, host and port.
+    const url = siweOrigin(request.headers.origin)
+    if (!challenge || challenge.expiresAt < new Date() || challenge.address !== address.toLowerCase() ||
+        !url || !challenge.message.includes(`\nURI: ${url.origin}\n`)) {
       return reply.status(401).send({ error: 'Challenge expired or invalid' })
     }
     let recovered: string
