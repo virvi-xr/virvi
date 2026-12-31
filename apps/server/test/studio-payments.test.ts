@@ -23,9 +23,10 @@ describe('studio payments', () => {
   let fly: ReturnType<typeof fakeFly>
   const prev = {
     enabled: config.studioEnabled, key: config.stripeSecretKey, billing: config.billingEnabled,
-    secret: config.stripeWebhookSecret, image: config.studioWorkerImage,
+    secret: config.stripeWebhookSecret, image: config.studioWorkerImage, webAppUrl: config.webAppUrl,
   }
   beforeAll(() => {
+    ;(config as any).webAppUrl = 'https://web.example/'
     ;(config as any).studioEnabled = true
     ;(config as any).studioWorkerImage = 'registry.fly.io/vlm-studio-worker:test'
     ;(config as any).stripeSecretKey = 'sk_test_studio'
@@ -33,6 +34,7 @@ describe('studio payments', () => {
     ;(config as any).stripeWebhookSecret = WEBHOOK_SECRET
   })
   afterAll(() => {
+    ;(config as any).webAppUrl = prev.webAppUrl
     ;(config as any).studioEnabled = prev.enabled
     ;(config as any).studioWorkerImage = prev.image
     ;(config as any).stripeSecretKey = prev.key
@@ -88,8 +90,8 @@ describe('studio payments', () => {
     expect(s.line_items[0].price_data.currency).toBe('usd')
     expect(s.metadata).toEqual({ vlm_user_id: u.id, vlm_studio_payment_id: pay.id })
     expect(s.payment_intent_data.metadata).toEqual({ vlm_user_id: u.id, vlm_studio_payment_id: pay.id })
-    expect(new URL(s.success_url).pathname + new URL(s.success_url).search).toBe(`/studio/${d.id}?payment=${pay.id}`)
-    expect(new URL(s.cancel_url).pathname + new URL(s.cancel_url).search).toBe(`/studio/${d.id}`)
+    expect(s.success_url).toBe(`https://web.example/studio/${d.id}?payment=${pay.id}`)
+    expect(s.cancel_url).toBe(`https://web.example/studio/${d.id}`)
     // Stripe's minimum is 30 minutes from when it receives the request, so the session asks for 31
     expect(s.expires_at * 1000 - before).toBeGreaterThan(1850_000)
     expect(s.expires_at * 1000 - before).toBeLessThan(1870_000)

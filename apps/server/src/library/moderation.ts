@@ -2,6 +2,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { assetLibraryItems, moderationActions, moderationAppeals, users } from '../db/schema.js'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { isUuid } from '../auth/scene-from.js'
 import { sendEmail } from '../services/email.js'
 import { ShareError } from './sharing.js'
@@ -32,7 +33,7 @@ export async function appealTakedown(assetId: string, userId: string, message: u
       <h2>An owner appealed a takedown</h2>
       <p>Model: <b>${escapeHtml(asset.name)}</b><br>Model id: ${asset.id}</p>
       <p>${escapeHtml(appeal.message)}</p>
-      <p><a href="${config.publicUrl}/admin">Open the admin page</a></p>`).catch((err) => console.error('[moderation] appeal email failed:', err instanceof Error ? err.message : err))
+      <p><a href="${dashboardUrl('/admin')}">Open the admin page</a></p>`).catch((err) => console.error('[moderation] appeal email failed:', err instanceof Error ? err.message : err))
   }
   return appeal
 }

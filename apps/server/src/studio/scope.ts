@@ -2,6 +2,7 @@ import { and, desc, eq, gt, inArray, max, ne } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { studioFlags, studioPauses, studioScopeEvents, users } from '../db/schema.js'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { sendEmail } from '../services/email.js'
 import { promptStatus, type Exec } from './quota.js'
 
@@ -88,7 +89,7 @@ export async function maybeFlag(userId: string, now: Date): Promise<'opened' | n
     <p>${escapeHtml(u?.email ?? userId)} (${escapeHtml(plan)} plan) has ${events.length} turn-downs in the studio since
     ${since.toISOString().slice(0, 16).replace('T', ' ')} UTC.</p>
     <ul>${latest}</ul>
-    <p><a href="${config.publicUrl}/admin/studio">Review it on the Studio flags page</a>: dismiss it, or pause their studio access.</p>`)
+    <p><a href="${dashboardUrl('/admin/studio')}">Review it on the Studio flags page</a>: dismiss it, or pause their studio access.</p>`)
   return 'opened'
 }
 

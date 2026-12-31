@@ -1,6 +1,7 @@
 import { db } from '../db/connection.js'
 import { arReports } from '../db/schema.js'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { sendEmail } from '../services/email.js'
 
 /** What a visitor can pick in the Quest menu's "Report this space". */
@@ -29,7 +30,7 @@ export async function createArReport(
         `
     <h2>A Virvi Spaces visitor reported a space</h2>
     <p>Space: <b>${name}</b><br>Space id: ${space.id}<br>Scene id: ${space.sceneId}<br>Reason: ${reason}<br>Platform: ${platform}<br>Time: ${row.createdAt.toISOString()}</p>
-    <p><a href="${config.publicUrl}/admin">Open the admin page</a></p>
+    <p><a href="${dashboardUrl('/admin')}">Open the admin page</a></p>
   `,
       ),
     )

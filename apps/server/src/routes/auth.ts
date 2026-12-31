@@ -13,6 +13,7 @@ import { deleteMyGiveawayData, giveawaysBlockingDelete } from '../giveaways/acco
 import { handOverDesigns } from '../studio/handover.js'
 import { authenticate } from '../middleware/auth.js'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { sendPasswordResetEmail } from '../services/email.js'
 import { initialRoleForNewUser } from '../auth/roles.js'
 import { linkWalletGrants } from '../auth/permissions.js'
@@ -49,11 +50,6 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 const MAX_PASSWORD_LEN = 256
 const MAX_DISPLAY_NAME_LEN = 120
 const MAX_EMAIL_LEN = 254
-
-function safeOAuthError(raw: string | undefined): string {
-  const cleaned = typeof raw === 'string' ? raw.replace(CONTROL_CHAR_RE, '').trim().slice(0, 80) : ''
-  return encodeURIComponent(cleaned || 'missing_code')
-}
 
 /**
  * Sign-in rule 1: the live dashboard approval for this preview (wallet and signed scene id) on the scene, with the
@@ -154,34 +150,9 @@ function sanitizeLinkReturnTo(raw: unknown): string {
   return trimmed
 }
 
-function sanitizeLinkReturnOrigin(request: FastifyRequest): string {
-  const allowed = new Set<string>()
-  for (const raw of [config.webAppUrl, config.publicUrl, config.proof.issuer, ...config.proof.expectedOrigins]) {
-    if (!raw) continue
-    try {
-      allowed.add(new URL(raw).origin)
-    } catch {
-      // ignore invalid
-    }
-  }
-  const reqOrigin = request.headers.origin
-  if (typeof reqOrigin === 'string') {
-    try {
-      const origin = new URL(reqOrigin).origin
-      if (allowed.has(origin)) return origin
-    } catch {
-      // ignore invalid
-    }
-  }
-  try {
-    return new URL(config.webAppUrl).origin
-  } catch {
-    return config.publicUrl
-  }
-}
-
-function appendQuery(baseUrl: string, path: string, params: Record<string, string>): string {
-  const url = new URL(path, baseUrl)
+// Link state carries only a relative path. Even an older cookie cannot choose the destination host.
+function discordReturn(path: string, params: Record<string, string>): string {
+  const url = new URL(dashboardUrl() + path)
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v)
   }
@@ -220,13 +191,17 @@ function oauthStateMatches(request: FastifyRequest, reply: FastifyReply, state: 
   return cookies.includes(`virvi_oauth_${state}=1`)
 }
 
-/** Where a finished social sign-in sends the browser: the website, with a single-use hand-off code and its state. */
+// The provider returns to the API, which checks its state cookie. The browser then needs
+// the dashboard origin again to find this tab's state and trial handover in sessionStorage.
 async function oauthDone(userId: string, state: string): Promise<string> {
   const params = new URLSearchParams({ code: await createOAuthCode(userId), state })
-  return `${config.publicUrl}/auth/callback?${params.toString()}`
+  return dashboardUrl(`/auth/callback?${params.toString()}`)
 }
 
-const STATE_MISMATCH = () => `${config.publicUrl}/auth/callback?error=state_mismatch`
+function oauthFailed(raw?: string): string {
+  const cleaned = typeof raw === 'string' ? raw.replace(CONTROL_CHAR_RE, '').trim().slice(0, 80) : ''
+  return dashboardUrl(`/auth/callback?error=${encodeURIComponent(cleaned || 'missing_code')}`)
+}
 
 const hashResetToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex')
 
@@ -708,9 +683,9 @@ export default async function authRoutes(app: FastifyInstance) {
       const { code, error: oauthError, state } = request.query
 
       if (oauthError || !code) {
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=${safeOAuthError(oauthError)}`)
+        return reply.redirect(oauthFailed(oauthError))
       }
-      if (!oauthStateMatches(request, reply, state)) return reply.redirect(STATE_MISMATCH())
+      if (!oauthStateMatches(request, reply, state)) return reply.redirect(oauthFailed('state_mismatch'))
 
       const redirectUri = `${config.oauthCallbackUrl}/api/auth/google/callback`
       const oauthClient = new OAuth2Client(config.googleClientId, config.googleClientSecret, redirectUri)
@@ -728,7 +703,7 @@ export default async function authRoutes(app: FastifyInstance) {
         const payload = ticket.getPayload()
 
         if (!payload || !payload.sub) {
-          return reply.redirect(`${config.publicUrl}/auth/callback?error=invalid_token`)
+          return reply.redirect(oauthFailed('invalid_token'))
         }
 
         const googleUserId = payload.sub
@@ -752,10 +727,10 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
         if (isOAuthEmailConflict(err)) {
-          return reply.redirect(`${config.publicUrl}/auth/callback?error=email_already_registered`)
+          return reply.redirect(oauthFailed('email_already_registered'))
         }
         request.log.error(err, 'Google OAuth callback error')
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
+        return reply.redirect(oauthFailed('oauth_failed'))
       }
     },
   )
@@ -789,9 +764,9 @@ export default async function authRoutes(app: FastifyInstance) {
       const oauthError = str(form.error)
       const state = str(form.state)
       if (oauthError || !code) {
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=${encodeURIComponent(oauthError || 'missing_code')}`)
+        return reply.redirect(oauthFailed(oauthError))
       }
-      if (!oauthStateMatches(request, reply, state)) return reply.redirect(STATE_MISMATCH())
+      if (!oauthStateMatches(request, reply, state)) return reply.redirect(oauthFailed('state_mismatch'))
       try {
         const { idToken, refreshToken } = await appleClient.exchangeCode(code, `${config.oauthCallbackUrl}/api/auth/apple/callback`)
         const identity = await verifyAppleIdTokenFresh(idToken)
@@ -814,11 +789,11 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
         if (isOAuthEmailConflict(err)) {
-          return reply.redirect(`${config.publicUrl}/auth/callback?error=email_already_registered`)
+          return reply.redirect(oauthFailed('email_already_registered'))
         }
         // The message names the step that failed; it never carries the key or the client secret
         request.log.error({ msg: (err as Error).message }, 'Apple OAuth callback error')
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
+        return reply.redirect(oauthFailed('oauth_failed'))
       }
     })
   })
@@ -877,9 +852,8 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.status(501).send({ error: 'Discord OAuth is not configured' })
       }
       const returnTo = sanitizeLinkReturnTo(request.body?.returnTo)
-      const returnOrigin = sanitizeLinkReturnOrigin(request)
       const linkToken = signDiscordLinkToken(
-        { purpose: 'discord_link_start', userId: request.user.id, returnTo, returnOrigin },
+        { purpose: 'discord_link_start', userId: request.user.id, returnTo },
         5 * 60_000,
       )
       return reply
@@ -954,15 +928,13 @@ export default async function authRoutes(app: FastifyInstance) {
         purpose?: string
         userId?: string
         returnTo?: string
-        returnOrigin?: string
       }>(request.query.linkToken)
       if (!decoded || decoded.purpose !== 'discord_link_start' || !decoded.userId) {
-        return reply.redirect(appendQuery(config.webAppUrl, '/settings', { discord_error: 'link_expired' }))
+        return reply.redirect(discordReturn('/settings', { discord_error: 'link_expired' }))
       }
       const returnTo = sanitizeLinkReturnTo(decoded.returnTo)
-      const returnOrigin = typeof decoded.returnOrigin === 'string' && decoded.returnOrigin ? decoded.returnOrigin : config.webAppUrl
       const signedLinkState = signDiscordLinkToken(
-        { purpose: 'discord_link', userId: decoded.userId, state, returnTo, returnOrigin },
+        { purpose: 'discord_link', userId: decoded.userId, state, returnTo },
         10 * 60_000,
       )
       cookies.push(linkStateCookie(request, state, signedLinkState, OAUTH_STATE_TTL_SEC))
@@ -986,7 +958,7 @@ export default async function authRoutes(app: FastifyInstance) {
       const { code, error: oauthError, state } = request.query
 
       // Inspect optional account-link cookie before clearing cookies
-      let linkCtx: { userId: string; returnTo: string; returnOrigin: string } | null = null
+      let linkCtx: { userId: string; returnTo: string } | null = null
       if (state && OAUTH_STATE.test(state)) {
         const rawLinkCookie = readCookie(request, `virvi_oauth_link_${state}`)
         if (rawLinkCookie) {
@@ -995,16 +967,11 @@ export default async function authRoutes(app: FastifyInstance) {
             userId?: string
             state?: string
             returnTo?: string
-            returnOrigin?: string
           }>(rawLinkCookie)
           if (decoded && decoded.purpose === 'discord_link' && decoded.userId && decoded.state === state) {
             linkCtx = {
               userId: decoded.userId,
               returnTo: sanitizeLinkReturnTo(decoded.returnTo),
-              returnOrigin:
-                typeof decoded.returnOrigin === 'string' && decoded.returnOrigin
-                  ? decoded.returnOrigin
-                  : config.webAppUrl,
             }
           }
         }
@@ -1022,10 +989,10 @@ export default async function authRoutes(app: FastifyInstance) {
         clearCookies()
         if (linkCtx) {
           return reply.redirect(
-            appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: (oauthError || 'missing_code').replace(CONTROL_CHAR_RE, '').slice(0, 80) }),
+            discordReturn(linkCtx.returnTo, { discord_error: (oauthError || 'missing_code').replace(CONTROL_CHAR_RE, '').slice(0, 80) }),
           )
         }
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=${safeOAuthError(oauthError)}`)
+        return reply.redirect(oauthFailed(oauthError))
       }
       const stateOk = Boolean(
         state &&
@@ -1035,9 +1002,9 @@ export default async function authRoutes(app: FastifyInstance) {
       clearCookies()
       if (!stateOk) {
         if (linkCtx) {
-          return reply.redirect(appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'state_mismatch' }))
+          return reply.redirect(discordReturn(linkCtx.returnTo, { discord_error: 'state_mismatch' }))
         }
-        return reply.redirect(STATE_MISMATCH())
+        return reply.redirect(oauthFailed('state_mismatch'))
       }
 
       const redirectUri = `${config.oauthCallbackUrl}/api/auth/discord/callback`
@@ -1060,10 +1027,10 @@ export default async function authRoutes(app: FastifyInstance) {
           request.log.error({ status: tokenRes.status }, 'Discord token exchange failed')
           if (linkCtx) {
             return reply.redirect(
-              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'token_exchange_failed' }),
+              discordReturn(linkCtx.returnTo, { discord_error: 'token_exchange_failed' }),
             )
           }
-          return reply.redirect(`${config.publicUrl}/auth/callback?error=token_exchange_failed`)
+          return reply.redirect(oauthFailed('token_exchange_failed'))
         }
 
         const tokenData = (await tokenRes.json()) as { access_token: string; token_type: string }
@@ -1077,10 +1044,10 @@ export default async function authRoutes(app: FastifyInstance) {
           request.log.error({ status: userRes.status }, 'Discord user fetch failed')
           if (linkCtx) {
             return reply.redirect(
-              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'user_fetch_failed' }),
+              discordReturn(linkCtx.returnTo, { discord_error: 'user_fetch_failed' }),
             )
           }
-          return reply.redirect(`${config.publicUrl}/auth/callback?error=user_fetch_failed`)
+          return reply.redirect(oauthFailed('user_fetch_failed'))
         }
 
         const discordUser = (await userRes.json()) as {
@@ -1112,7 +1079,7 @@ export default async function authRoutes(app: FastifyInstance) {
             .limit(1)
           if (!targetUser || targetUser.suspendedAt) {
             return reply.redirect(
-              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'account_unavailable' }),
+              discordReturn(linkCtx.returnTo, { discord_error: 'account_unavailable' }),
             )
           }
           const existing = await db.query.userAuthMethods.findFirst({
@@ -1120,7 +1087,7 @@ export default async function authRoutes(app: FastifyInstance) {
           })
           if (existing && existing.userId !== linkCtx.userId) {
             return reply.redirect(
-              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'already_linked' }),
+              discordReturn(linkCtx.returnTo, { discord_error: 'already_linked' }),
             )
           }
           if (existing) {
@@ -1137,7 +1104,7 @@ export default async function authRoutes(app: FastifyInstance) {
             })
           }
           return reply.redirect(
-            appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, {
+            discordReturn(linkCtx.returnTo, {
               discord_linked: '1',
               discord_user: discordUser.username,
             }),
@@ -1160,13 +1127,13 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
         if (isOAuthEmailConflict(err)) {
-          return reply.redirect(`${config.publicUrl}/auth/callback?error=email_already_registered`)
+          return reply.redirect(oauthFailed('email_already_registered'))
         }
         request.log.error(err, 'Discord OAuth callback error')
         if (linkCtx) {
-          return reply.redirect(appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'oauth_failed' }))
+          return reply.redirect(discordReturn(linkCtx.returnTo, { discord_error: 'oauth_failed' }))
         }
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
+        return reply.redirect(oauthFailed('oauth_failed'))
       }
     },
   )

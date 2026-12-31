@@ -124,7 +124,7 @@ describe('Sign in with Apple routes', () => {
     appleClient.revoke = async (t: string) => { revoked.push(t); if (revokeFails) throw new Error('Apple revoke failed (500)') }
   })
   afterEach(async () => {
-    for (const k of ['appleSigninServiceId', 'appleSigninTeamId', 'appleSigninKeyId', 'appleSigninPrivateKey']) (config as any)[k] = prev[k]
+    for (const k of ['appleSigninServiceId', 'appleSigninTeamId', 'appleSigninKeyId', 'appleSigninPrivateKey', 'webAppUrl']) (config as any)[k] = prev[k]
     appleClient.exchangeCode = origExchange
     appleClient.fetchJwks = origJwks
     appleClient.revoke = origRevoke
@@ -167,11 +167,13 @@ describe('Sign in with Apple routes', () => {
   })
 
   it('creates one user, takes the name from the first callback, and signs the same user in the second time', async () => {
+    Object.assign(config, { webAppUrl: 'https://dashboard.example/' })
     idToken = sign(liveClaims())
     const state = 'abcdefghijklmnop1234'
     const first = await callback({ code: 'c1', state, user: JSON.stringify({ name: { firstName: 'Jo', lastName: 'Park' }, email: 'jo@example.com' }) })
     expect(first.statusCode).toBe(302)
     const url = new URL(first.headers.location as string)
+    expect(url.origin).toBe('https://dashboard.example')
     expect(url.pathname).toBe('/auth/callback')
     expect(url.searchParams.get('code')).toBeTruthy()
     expect(url.searchParams.get('state')).toBe(state)

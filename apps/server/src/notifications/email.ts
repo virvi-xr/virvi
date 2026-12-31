@@ -6,7 +6,7 @@ import {
   type NotificationChannelPrefs,
   type VirviLocale,
 } from '@virvixr/shared'
-import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { db } from '../db/connection.js'
 import { notifications, notificationSettings, users } from '../db/schema.js'
 import { sendEmail } from '../services/email.js'
@@ -301,7 +301,7 @@ export function formatNotificationForEmail(
 ): { locale: VirviLocale; text: string; actionUrl: string } {
   const loc = resolveEmailLocale(locale)
   const s = STRINGS[loc]
-  const base = config.publicUrl.replace(/\/+$/, '')
+  const base = dashboardUrl()
 
   const inWorld = inWorldNoticeText(kind, data, loc)
   if (inWorld) {
@@ -404,7 +404,7 @@ export function formatNotificationForEmail(
 export function buildNotificationEmail(kind: string, data: Record<string, unknown>, locale?: string | null) {
   const { locale: loc, text, actionUrl } = formatNotificationForEmail(kind, data, locale)
   const s = STRINGS[loc]
-  const settingsUrl = `${config.publicUrl.replace(/\/+$/, '')}/settings`
+  const settingsUrl = dashboardUrl('/settings')
   const subject = `${s.subjectPrefix}: ${text.slice(0, 90)}`
   const html = wrapEmailHtml(
     loc,
@@ -424,7 +424,7 @@ export function buildNotificationDigestEmail(
 ) {
   const loc = resolveEmailLocale(locale)
   const s = STRINGS[loc]
-  const base = config.publicUrl.replace(/\/+$/, '')
+  const base = dashboardUrl()
   const settingsUrl = `${base}/settings`
   const capped = items.slice(0, MAX_DIGEST_ITEMS)
   const listHtml = capped

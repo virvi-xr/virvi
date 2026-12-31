@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { redactText } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { getLinearClient, isTransientLinearError, linearPaused, noteLinearOk, noteLinearTransient, type LinearClient } from './linear.js'
 import { DayBudget, ERROR_BUDGETS } from './limits.js'
 import { errorUserHash } from './user-hash.js'
@@ -227,7 +227,7 @@ export function reportComment(r: { description: string; createdAt: string; accou
   const quoted = redactText(r.description).replace(/\r/g, '').split('\n').map((l) => `> ${l.replace(/^[#>]+/, '')}`).join('\n')
   const lines = [`**User report** from ${who} · ${r.createdAt}${r.release ? ` · release ${r.release}` : ''}`, '', quoted]
   if (r.route) lines.push('', `Page: ${mdCode(r.route)}`)
-  lines.push('', `Details${r.screenshot ? ' and the screenshot' : ''} on the Errors page: ${config.publicUrl}/admin/errors?id=${r.signatureId}`)
+  lines.push('', `Details${r.screenshot ? ' and the screenshot' : ''} on the Errors page: ${dashboardUrl(`/admin/errors?id=${r.signatureId}`)}`)
   return lines.join('\n')
 }
 

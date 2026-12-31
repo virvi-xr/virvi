@@ -5,6 +5,7 @@ import {
   studioRenders, studioRevisions, users, type PaymentLine,
 } from '../db/schema.js'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { STRIPE_SAAS_TAX_CODE, ensureCustomer, getStripe } from '../integrations/stripe.js'
 import { allocateCredit, chargedCents, dueCentsOf, instantReportsUsed, isVirviAdmin, priceLines, quoteFinalize, QuoteError } from './pricing.js'
 import { addCredit, takeCredit } from './credit.js'
@@ -64,7 +65,6 @@ async function quoteMana(
   }
 }
 
-const appUrl = (path: string) => `${config.publicUrl.replace(/\/+$/, '')}${path}`
 // An open session is reused only for exactly the same lines: revisions, what each costs, which are waived or free, and
 // what credit pays of each
 const lineKey = (lines: PaymentLine[]) =>
@@ -333,8 +333,8 @@ export async function createFinalizeCheckout(
     })),
     metadata,
     payment_intent_data: { metadata },
-    success_url: appUrl(`/studio/${design.id}?payment=${pay.id}`),
-    cancel_url: appUrl(`/studio/${design.id}`),
+    success_url: dashboardUrl(`/studio/${design.id}?payment=${pay.id}`),
+    cancel_url: dashboardUrl(`/studio/${design.id}`),
     expires_at: Math.floor(expiresAt.getTime() / 1000),
   }, pay.id)
   return { url }
@@ -396,8 +396,8 @@ export async function createTopupCheckout(
       : [{ quantity: packs, price_data: { currency: 'usd', unit_amount: topupCents, product_data: { name: `${topupPrompts} Design Studio prompts`, tax_code: STRIPE_SAAS_TAX_CODE } } }],
     metadata,
     payment_intent_data: { metadata },
-    success_url: appUrl(`/studio?payment=${pay.id}`),
-    cancel_url: appUrl('/studio'),
+    success_url: dashboardUrl(`/studio?payment=${pay.id}`),
+    cancel_url: dashboardUrl('/studio'),
     expires_at: Math.floor(expiresAt.getTime() / 1000),
   }, pay.id)
   return { url }
@@ -829,7 +829,7 @@ async function mailHeldReport(userId: string, pieceName: string, revision: numbe
     <p>${esc(u?.email ?? userId)} reported that revision ${revision} of ${esc(pieceName)} fixed the agent's mistake. It's past
     the instant refunds for this piece, so it waits for you.</p>
     <blockquote>${esc(text)}</blockquote>
-    <p><a href="${appUrl('/admin/studio')}">Approve or decline it on the Studio flags page</a>.</p>`)
+    <p><a href="${dashboardUrl('/admin/studio')}">Approve or decline it on the Studio flags page</a>.</p>`)
 }
 
 /** The owner approves a held report: its line is refunded in full, the way it was paid, as an instant report would be. */

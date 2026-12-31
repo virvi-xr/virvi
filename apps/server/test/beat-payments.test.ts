@@ -51,15 +51,17 @@ describe('BEAT payments (LIV-11)', () => {
   let sceneA: string
   let image: typeof mediaAssets.$inferSelect
   const bytes = new Map<string, Buffer | (() => Promise<Buffer | null>)>()
-  const prev = { beats: config.beats, key: config.stripeSecretKey, billing: config.billingEnabled, secret: config.stripeWebhookSecret }
+  const prev = { beats: config.beats, key: config.stripeSecretKey, billing: config.billingEnabled, secret: config.stripeWebhookSecret, webAppUrl: config.webAppUrl }
   const setBeats = (patch: Record<string, unknown>) => { ;(config as any).beats = { ...config.beats, ...patch } }
 
   beforeAll(() => {
+    ;(config as any).webAppUrl = 'https://web.example/'
     ;(config as any).stripeSecretKey = 'sk_test_beats'
     ;(config as any).billingEnabled = true
     ;(config as any).stripeWebhookSecret = WEBHOOK_SECRET
   })
   afterAll(() => {
+    ;(config as any).webAppUrl = prev.webAppUrl
     ;(config as any).stripeSecretKey = prev.key
     ;(config as any).billingEnabled = prev.billing
     ;(config as any).stripeWebhookSecret = prev.secret
@@ -177,8 +179,8 @@ describe('BEAT payments (LIV-11)', () => {
       const s = stripe.calls.sessions[0]
       expect(s.metadata).toEqual({ kind: 'beat', paymentId: pay.id })
       // Back to the dashboard's BEAT page, which follows /scenes?id= under the static export
-      expect(s.success_url).toMatch(new RegExp(`/beats\\?id=${b.id}&payment=${pay.id}$`))
-      expect(s.cancel_url).toMatch(new RegExp(`/beats\\?id=${b.id}&payment=cancelled$`))
+      expect(s.success_url).toBe(`https://web.example/beats?id=${b.id}&payment=${pay.id}`)
+      expect(s.cancel_url).toBe(`https://web.example/beats?id=${b.id}&payment=cancelled`)
       expect(s.line_items.reduce((n: number, l: any) => n + l.price_data.unit_amount * l.quantity, 0)).toBe(600)
       expect((await beatOf(b.id)).status).toBe('draft')
     })

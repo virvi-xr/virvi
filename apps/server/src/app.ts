@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { config } from './config.js'
 import { withRawJson } from './http/raw-json.js'
 import { buildTrustProxy } from './http/trust-proxy.js'
+import { dashboardRedirect } from './http/dashboard-url.js'
 import { isDocsPath, registerDocsSite, sendDocsNotFound } from './http/docs-site.js'
 import { registerJwt } from './middleware/auth.js'
 import { registerSecurityHeaders } from './middleware/security-headers.js'
@@ -611,12 +612,17 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     })
   })
 
-  // Redirect accidental browser navigations to Next.js static-export RSC files (e.g. /proof/index.txt -> /proof/)
+  // Old links may point at the API host. Send page visits back to the same origin
+  // that holds browser sign-in state, including stale Next.js index.txt navigations.
+  const toDashboard = dashboardRedirect(config.publicUrl, config.webAppUrl)
   app.addHook('onRequest', async (request, reply) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return
-    const target = rscBrowserRedirectTarget(request.url, request.headers)
+    if (request.headers.upgrade || request.headers.rsc === '1') return
+    const page = rscBrowserRedirectTarget(request.url, request.headers)
+    const target = toDashboard(request.host, page ?? request.url) ?? page
     if (target) {
       reply.header('Cache-Control', 'no-store')
+      reply.header('Referrer-Policy', 'no-referrer')
       reply.header('Vary', 'RSC, Next-Router-State-Tree, Next-Router-Prefetch, Accept, Sec-Fetch-Dest')
       return reply.redirect(target, 302)
     }

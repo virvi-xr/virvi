@@ -3,6 +3,7 @@ import { CREDIT_MAX, shareLicense } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { assetLibraryItems, assetReports, roomSets, sceneLibrary, scenes, users } from '../db/schema.js'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { isUuid } from '../auth/scene-from.js'
 import { sendEmail } from '../services/email.js'
 import { withoutUploadCode } from './model-uploads.js'
@@ -138,7 +139,7 @@ export async function reportModel(assetId: string, reporterId: string, reason: u
       `<h2>Someone reported a shared 3D model</h2>
       <p>Model: <b>${escapeHtml(asset.name)}</b><br>Model id: ${asset.id}<br>Reason: ${reason}<br>Time: ${row.createdAt.toISOString()}</p>
       ${text ? `<p>${escapeHtml(text)}</p>` : ''}
-      <p><a href="${config.publicUrl}/admin">Open the admin page</a></p>`,
+      <p><a href="${dashboardUrl('/admin')}">Open the admin page</a></p>`,
     ).catch((err) => console.error('[asset-reports] report email failed:', err instanceof Error ? err.message : err))
   }
   return { created: true }

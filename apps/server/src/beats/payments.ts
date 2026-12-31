@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import { BEAT_CARD_MIN_CENTS, beatMinCardTopupCap, beatPriceCents, beatTopupCents, type BeatChain } from '@virvixr/shared'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { db } from '../db/connection.js'
 import { beatClaims, beatContracts, beatPayments, beats, mediaAssets } from '../db/schema.js'
 import { recordJobFailure } from '../errors/record.js'
@@ -31,7 +32,6 @@ const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', '
 const SEQUENCE: Record<BeatChain, string> = { 'polygon-amoy': 'beat_token_id_polygon_amoy_seq', polygon: 'beat_token_id_polygon_seq' }
 
 const isAmoy = (chain: BeatChain) => chain === 'polygon-amoy'
-const appUrl = (path: string) => `${config.publicUrl.replace(/\/+$/, '')}${path}`
 
 let storageOverride: StorageProvider | null = null
 let made: StorageProvider | null = null
@@ -177,8 +177,8 @@ async function checkout(
       metadata,
       payment_intent_data: { metadata },
       // The dashboard's BEAT page is /beats?id= (its static export has one page for every id, as /scenes?id=)
-      success_url: appUrl(`/beats?id=${row.id}&payment=${pay.id}`),
-      cancel_url: appUrl(`/beats?id=${row.id}&payment=cancelled`),
+      success_url: dashboardUrl(`/beats?id=${row.id}&payment=${pay.id}`),
+      cancel_url: dashboardUrl(`/beats?id=${row.id}&payment=cancelled`),
       expires_at: Math.floor(expiresAt.getTime() / 1000),
     })
   } catch (err) {

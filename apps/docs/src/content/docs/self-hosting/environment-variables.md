@@ -40,7 +40,7 @@ Never commit secret values. The tables describe each secret; they never show one
 |---|---|---|
 | `VIRVI_MODE` | `single` | `single`, `scalable` or `cloud`. See [Modes](#modes). |
 | `PORT` | `3010` | HTTP and WebSocket port. Both share it. |
-| `WEB_APP_URL` | `PUBLIC_URL` | Dashboard origin for upload and pairing links. Wallet sign-in accepts pages on either `WEB_APP_URL` or `PUBLIC_URL` and names the site open in the browser. If you run the dashboard separately, set its exact origin including any nonstandard port. |
+| `WEB_APP_URL` | `PUBLIC_URL` | Dashboard origin for sign-in, email links and checkout returns. When the dashboard has a separate host or port, page visits on the API host redirect here. Set the exact origin including any nonstandard port. Keep provider callbacks on the API host. |
 | `TRUST_PROXY_HOPS` | `1` | How many reverse proxies sit between the internet and the server. See [TRUST_PROXY_HOPS](#trust_proxy_hops). |
 | `RATE_LIMIT_MAX` | `300` | Requests per minute per client IP, for `/api/` routes only. Dashboard files, uploads and docs don't count. Sign-in routes have their own, stricter limit. |
 | `MAX_UPLOAD_MB` | `100` | Largest request body, in MB. |

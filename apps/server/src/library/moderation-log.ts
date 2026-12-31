@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { moderationActions, users } from '../db/schema.js'
-import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { sendEmail } from '../services/email.js'
 import { notifyTakedown } from '../notifications/notifications.js'
 
@@ -22,7 +22,7 @@ export async function emailOwner(ownerId: string | null, subject: string, html: 
   void sendEmail(owner.email, subject, html).catch((err) => console.error('[moderation] owner email failed:', err instanceof Error ? err.message : err))
 }
 
-export const modelsLink = () => `${config.publicUrl}/assets/`
+export const modelsLink = () => dashboardUrl('/assets/')
 
 /** Tells the owner their model was taken down, why, and how to appeal. */
 export async function noticeTakedown(asset: { id: string; name: string; uploadedBy: string | null }, reason: string) {

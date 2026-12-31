@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { assetLibraryItems, dmcaCounterNotices, dmcaNotices, users } from '../db/schema.js'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { isUuid } from '../auth/scene-from.js'
 import { noteSuspension } from '../auth/suspensions.js'
 import { sendEmail } from '../services/email.js'
@@ -169,7 +170,7 @@ export async function submitDmcaNotice(raw: Record<string, unknown>, reporterIp?
       <p><b>Claimant:</b> ${escapeHtml(claimantName)}${claimantOrganization ? ` (${escapeHtml(claimantOrganization)})` : ''} &lt;${escapeHtml(claimantEmail)}&gt;</p>
       <p><b>Copyrighted work:</b> ${escapeHtml(workDescription)}</p>
       <p><b>Allegedly infringing URL(s):</b><br>${infringingUrls.map((u) => escapeHtml(u)).join('<br>')}</p>
-      <p><a href="${config.publicUrl}/admin">Review in Virvi Admin Moderation</a></p>`,
+      <p><a href="${dashboardUrl('/admin')}">Review in Virvi Admin Moderation</a></p>`,
     ).catch((err) => console.error('[dmca] admin notification email failed:', err instanceof Error ? err.message : err))
   }
 
@@ -279,7 +280,7 @@ export async function submitDmcaCounterNotice(raw: Record<string, unknown>, user
       <p><b>Respondent:</b> ${escapeHtml(respondentName)} &lt;${escapeHtml(respondentEmail)}&gt;</p>
       <p><b>Removed material:</b> ${escapeHtml(removedMaterialDescription)}</p>
       <p><b>Statement:</b> ${escapeHtml(goodFaithStatement)}</p>
-      <p><a href="${config.publicUrl}/admin">Review in Virvi Admin Moderation</a></p>`,
+      <p><a href="${dashboardUrl('/admin')}">Review in Virvi Admin Moderation</a></p>`,
     ).catch((err) => console.error('[dmca] counter-notice admin email failed:', err instanceof Error ? err.message : err))
   }
 
@@ -386,7 +387,7 @@ export async function decideDmcaNotice(
 
   // Notify affected account (warning / strike notice + counter-notice link, or repeat-infringer suspension)
   if (decision === 'upheld' && outcome.ownerId) {
-    const dmcaLink = `${config.publicUrl}/dmca/#counter-notice`
+    const dmcaLink = dashboardUrl('/dmca/#counter-notice')
     const reason = outcome.autoSuspended
       ? `Your account was suspended under Virvi's repeat-infringer policy after ${outcome.activeStrikes} upheld DMCA notices (latest: ${outcome.updated.caseNumber}).`
       : `Content on your account was removed under DMCA notice ${outcome.updated.caseNumber} (strike ${outcome.activeStrikes} of ${DMCA_STRIKE_SUSPEND_THRESHOLD}). If you believe this was a mistake, file a counter-notice at /dmca.`

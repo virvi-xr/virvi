@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { notify } from '../notifications/notifications.js'
 import { clearPublicEventsCache } from './public-events.js'
 import { emailOwner, escapeHtml, logModeration, oneLine } from '../library/moderation-log.js'
@@ -304,7 +304,7 @@ export default async function adminRoutes(app: FastifyInstance) {
     if (!reason) return reply.status(400).send({ error: 'reason_required', message: 'Say what the warning is for (up to 1,000 characters).' })
     await logModeration({ targetType: 'user', targetId: u.id, action: 'warned', reason, actorId: request.user.id, ownerId: u.id })
     await notify(u.id, 'account_warning', { reason }).catch(() => {})
-    await emailOwner(u.id, 'A warning about your Virvi account', `<p>A Virvi admin reviewed your account and is warning you about this:</p><p>${escapeHtml(oneLine(reason))}</p><p>Please follow the <a href="${config.publicUrl}/terms/">Terms</a>. If it happens again, your account may be suspended. Reply to this email if you think this is a mistake.</p>`)
+    await emailOwner(u.id, 'A warning about your Virvi account', `<p>A Virvi admin reviewed your account and is warning you about this:</p><p>${escapeHtml(oneLine(reason))}</p><p>Please follow the <a href="${dashboardUrl('/terms/')}">Terms</a>. If it happens again, your account may be suspended. Reply to this email if you think this is a mistake.</p>`)
     return { warned: true }
   })
 

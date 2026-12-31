@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { studioDigestWeeks, studioMessages, studioPieces, studioRatings, studioRenders, studioRevisions, users } from '../db/schema.js'
-import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { sendEmail } from '../services/email.js'
 import { frameUrlExpiry, signRenderFrame } from './render-urls.js'
 import { decodeCursor, encodeCursor, DESIGN_KINDS } from './admin-designs.js'
@@ -227,7 +227,7 @@ export function digestEmail(d: Awaited<ReturnType<typeof weekDigest>>): { subjec
     ${tags ? `<h3>Top complaints</h3><ul>${tags}</ul>` : ''}
     ${notes ? `<h3>What people said</h3><ul>${notes}</ul>` : ''}
     ${auto ? `<h3>Could be checked automatically</h3><ul>${auto}</ul>` : ''}
-    <p><a href="${config.publicUrl}/admin/studio">Open the Studio admin page</a> for the review queue and the full digest.</p>`,
+    <p><a href="${dashboardUrl('/admin/studio')}">Open the Studio admin page</a> for the review queue and the full digest.</p>`,
   }
 }
 

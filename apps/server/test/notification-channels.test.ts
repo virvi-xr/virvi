@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { inWorldNoticeText, SUPPORTED_LOCALES } from '@virvixr/shared'
+import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { notifications, users } from '../src/db/schema.js'
 import {
@@ -15,6 +16,24 @@ import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
 describe('LIV-30: Per-channel notification preferences, email rate limits, daily digests, and 9-language i18n', () => {
+  it('links notifications, digests and preferences to the configured dashboard when the API is separate', () => {
+    const original = { webAppUrl: config.webAppUrl, publicUrl: config.publicUrl }
+    try {
+      Object.assign(config, { webAppUrl: 'https://web.example/', publicUrl: 'https://api.example' })
+      const instant = buildNotificationEmail('proof_security_alert', {})
+      const digest = buildNotificationDigestEmail([{ kind: 'studio_invite', data: { designId: 'a b' } }])
+      expect(instant.html).toContain('href="https://web.example/proof"')
+      expect(digest.html).toContain('href="https://web.example/studio/a%20b"')
+      expect(digest.html).toContain('href="https://web.example"')
+      for (const email of [instant, digest]) {
+        expect(email.html).toContain('href="https://web.example/settings"')
+        expect(email.html).not.toContain('https://api.example')
+      }
+    } finally {
+      Object.assign(config, original)
+    }
+  })
+
   it('renders localized in-world notices, instant emails, and daily digests for all 9 supported languages', () => {
     for (const locale of SUPPORTED_LOCALES) {
       const iw = inWorldNoticeText('beat_minted', { beatName: 'Opening Night', wallet: '0x1234567890abcdef1234567890abcdef12345678' }, locale)

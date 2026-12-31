@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer'
 import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { EMAIL_MESSAGES, interpolate, resolveEmailLocale, wrapEmailHtml } from './email-i18n.js'
 
 let transporter: ReturnType<typeof nodemailer.createTransport> | null = null
@@ -65,7 +66,7 @@ export async function sendDesignInviteEmail(to: string, designName: string, invi
 }
 
 export function buildPasswordResetEmail(token: string, locale?: string | null) {
-  const resetUrl = `${config.publicUrl}/auth/reset-password?token=${encodeURIComponent(token)}`
+  const resetUrl = dashboardUrl(`/auth/reset-password?token=${encodeURIComponent(token)}`)
   const loc = resolveEmailLocale(locale)
   const m = EMAIL_MESSAGES[loc]
   const html = wrapEmailHtml(loc, `
@@ -83,7 +84,7 @@ export async function sendPasswordResetEmail(to: string, token: string, locale?:
 }
 
 export function buildOrgInviteEmail(orgName: string, inviterName: string, token: string, locale?: string | null) {
-  const inviteUrl = `${config.publicUrl}/auth/invite?token=${encodeURIComponent(token)}`
+  const inviteUrl = dashboardUrl(`/auth/invite?token=${encodeURIComponent(token)}`)
   const loc = resolveEmailLocale(locale)
   const m = EMAIL_MESSAGES[loc]
   const subject = interpolate(m.orgInviteSubject, { orgName })

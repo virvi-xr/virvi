@@ -11,7 +11,7 @@ import { withLiveStatus } from './live-status.js'
 import { serializeSingleElement } from '../services/scene-serializer.js'
 import { assertPublicHttpUrl } from '../net/public-url.js'
 import { guardedAgent } from '../net/public-agent.js'
-import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { emailOwner, escapeHtml, logModeration, oneLine } from '../library/moderation-log.js'
 import { notifyCommunityStreamReviewed } from '../notifications/notifications.js'
 
@@ -317,6 +317,6 @@ export async function reviewCommunityStream(admin: Caller, id: string, action: u
   await emailOwner(row.ownerId, `Virvi community streams: ${oneLine(what)} ${said}`, `
     <p>${escapeHtml(what)} ${escapeHtml(said)}.</p>
     ${note ? `<p>From Virvi: ${escapeHtml(note)}</p>` : ''}
-    <p>See it on your <a href="${config.publicUrl}/streaming/">Streaming page</a>.</p>`)
+    <p>See it on your <a href="${dashboardUrl('/streaming/')}">Streaming page</a>.</p>`)
   return next
 }

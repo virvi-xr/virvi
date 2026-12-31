@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { emailVerificationTokens, users } from '../db/schema.js'
-import { config } from '../config.js'
+import { dashboardUrl } from '../http/dashboard-url.js'
 import { sendVerifyEmail } from '../services/email.js'
 
 /**
@@ -21,7 +21,7 @@ export class EmailVerifyError extends Error {
 }
 
 const hashToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex')
-export const verifyLink = (token: string) => `${config.publicUrl}/auth/verify-email?token=${encodeURIComponent(token)}`
+export const verifyLink = (token: string) => dashboardUrl(`/auth/verify-email?token=${encodeURIComponent(token)}`)
 const norm = (e: string) => e.trim().toLowerCase()
 
 /** Stores a new link for the address and returns its token (only the hash is kept). */

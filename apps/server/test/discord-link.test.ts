@@ -10,6 +10,7 @@ describe('Discord OAuth account linking', () => {
   let app: Awaited<ReturnType<typeof testApp>>
   const prevId = config.discordClientId
   const prevSecret = config.discordClientSecret
+  const prevOrigins = { webAppUrl: config.webAppUrl, publicUrl: config.publicUrl, proof: config.proof }
 
   beforeEach(async () => {
     await resetDb()
@@ -19,6 +20,7 @@ describe('Discord OAuth account linking', () => {
   })
 
   afterEach(async () => {
+    Object.assign(config, prevOrigins)
     ;(config as any).discordClientId = prevId
     ;(config as any).discordClientSecret = prevSecret
     vi.restoreAllMocks()
@@ -38,10 +40,17 @@ describe('Discord OAuth account linking', () => {
     expect(before.json().discord).toBeNull()
     expect(before.json().providers.discord).toBe(true)
 
+    // Even a tab opened on the legacy API host returns to the dashboard after linking.
+    const web = 'https://dashboard.example'
+    const api = 'https://api.example'
+    Object.assign(config, {
+      webAppUrl: web, publicUrl: api,
+      proof: { ...config.proof, expectedOrigins: [web, api] },
+    })
     const startRes = await app.inject({
       method: 'POST',
       url: '/api/auth/discord/link/start',
-      headers: { authorization: `Bearer ${tokenFor(alice)}` },
+      headers: { authorization: `Bearer ${tokenFor(alice)}`, origin: api },
       payload: { returnTo: '/proof/manage/' },
     })
     expect(startRes.statusCode).toBe(200)
@@ -84,7 +93,7 @@ describe('Discord OAuth account linking', () => {
       headers: { cookie: cookieHeader },
     })
     expect(cbRes.statusCode).toBe(302)
-    expect(cbRes.headers.location).toContain('/proof/manage/?discord_linked=1')
+    expect(cbRes.headers.location).toContain(`${web}/proof/manage/?discord_linked=1`)
     expect(cbRes.headers.location).toContain('discord_user=alice_dcl')
     expect(fetchSpy).toHaveBeenCalledTimes(2)
 
@@ -125,7 +134,7 @@ describe('Discord OAuth account linking', () => {
       headers: { cookie: bobCookies },
     })
     expect(bobCb.statusCode).toBe(302)
-    expect(bobCb.headers.location).toContain('/settings?discord_error=already_linked')
+    expect(bobCb.headers.location).toBe(`${web}/settings?discord_error=already_linked`)
 
     // Refuses disconnecting Discord when it is the user's only auth method
     const blockedUnlink = await app.inject({
