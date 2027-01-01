@@ -178,4 +178,29 @@ describe('BEAT collection (LIV-185)', () => {
     expect((await pub(getAddress(randomWallet()))).statusCode).toBe(404)
   })
 
+  it('multiple earned BEATs by the same wallet on the same contract never cross-join into duplicates', async () => {
+    const user = await createUser({ wallet: randomWallet() })
+    const b1 = await seed({ name: 'BEAT One', startsAt: at(-12 * H), endsAt: at(-11 * H) })
+    const b2 = await seed({ name: 'BEAT Two', startsAt: at(-8 * H), endsAt: at(-7 * H) })
+    const b3 = await seed({ name: 'BEAT Three', startsAt: at(-4 * H), endsAt: at(-3 * H) })
+    for (const b of [b1, b2, b3]) {
+      await hold(b, user.wallet!)
+      await minted(b, user.wallet!)
+    }
+
+    const pubRes = await pub(getAddress(user.wallet!))
+    expect(pubRes.statusCode, pubRes.body).toBe(200)
+    const pubBeats = pubRes.json().beats
+    expect(pubBeats).toHaveLength(3)
+    expect(pubBeats.map((x: any) => ({ name: x.name, tokenId: x.tokenId }))).toEqual([
+      { name: 'BEAT Three', tokenId: String(b3.tokenId) },
+      { name: 'BEAT Two', tokenId: String(b2.tokenId) },
+      { name: 'BEAT One', tokenId: String(b1.tokenId) },
+    ])
+
+    const mineRes = await mine(user)
+    expect(mineRes.statusCode, mineRes.body).toBe(200)
+    expect(mineRes.json().beats).toHaveLength(3)
+  })
+
 })

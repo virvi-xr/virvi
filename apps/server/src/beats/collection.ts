@@ -29,7 +29,8 @@ export async function collectionFor(wallets: string[], opts: { includeClaimTimes
     .from(beatHoldings)
     .innerJoin(beats, and(
       sql`lower(${beats.contractAddress}) = ${beatHoldings.contract}`,
-      sql`(${beats.tokenId} = ${beatHoldings.tokenId} or (${beats.externalTokenId} is not null and ${beats.externalTokenId} = ${beatHoldings.tokenId}::text) or exists (select 1 from beat_claims bc where bc.beat_id = ${beats.id} and bc.status = 'minted' and lower(bc.wallet) = ${beatHoldings.wallet}))`,
+      sql`(${beats.customContractId} is not null or ${beats.chain} = ${beatHoldings.chain})`,
+      sql`(${beats.tokenId} = ${beatHoldings.tokenId} or (${beats.externalTokenId} is not null and ${beats.externalTokenId} = ${beatHoldings.tokenId}::text) or (${beats.tokenId} is null and ${beats.externalTokenId} is null and exists (select 1 from beat_claims bc where bc.beat_id = ${beats.id} and bc.status = 'minted' and lower(bc.wallet) = ${beatHoldings.wallet})))`,
     ))
     .leftJoin(beatContracts, eq(beatContracts.id, beats.customContractId))
     .leftJoin(mediaAssets, eq(mediaAssets.id, beats.imageMediaId))
