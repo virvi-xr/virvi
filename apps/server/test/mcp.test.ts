@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { mcpCalls, sceneElementInstances, sceneActivity, dclWorldDestinations } from '../src/db/schema.js'
+import { assetLibraryItems, mediaAssets, sceneLibrary, mcpCalls, sceneElementInstances, sceneActivity, dclWorldDestinations } from '../src/db/schema.js'
+import { createStorage, resolveStorageProvider } from '../src/storage/index.js'
 import { handleWebhookEvent, setStripe } from '../src/integrations/stripe.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, createElement, createInstance, tokenFor, type TestUser } from './helpers/factories.js'
@@ -134,6 +135,87 @@ describe('MCP server', () => {
     expect(write.statusCode).toBe(403)
     expect(write.json().error).toBe('read_only_key')
     expect((await app.inject({ method: 'POST', url: '/api/keys', headers: { authorization: `Bearer ${tokenFor(owner)}` }, payload: { name: 'x', access: 'admin' } })).statusCode).toBe(400)
+  })
+
+  describe('library uploads', () => {
+    // A 1×1 RGBA PNG and a self-contained GLB 2.0 with one unindexed triangle.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQipj2HwAD4AIYPc9OXAAAAABJRU5ErkJggg=='
+    const glb = 'Z2xURgIAAACQAQAAUAEAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAifSwic2NlbmUiOjAsInNjZW5lcyI6W3sibm9kZXMiOlswXX1dLCJub2RlcyI6W3sibWVzaCI6MH1dLCJtZXNoZXMiOlt7InByaW1pdGl2ZXMiOlt7ImF0dHJpYnV0ZXMiOnsiUE9TSVRJT04iOjB9fV19XSwiYWNjZXNzb3JzIjpbeyJidWZmZXJWaWV3IjowLCJjb21wb25lbnRUeXBlIjo1MTI2LCJjb3VudCI6MywidHlwZSI6IlZFQzMiLCJtaW4iOlswLDAsMF0sIm1heCI6WzEsMSwwXX1dLCJidWZmZXJWaWV3cyI6W3siYnVmZmVyIjowLCJieXRlTGVuZ3RoIjozNiwidGFyZ2V0IjozNDk2Mn1dLCJidWZmZXJzIjpbeyJieXRlTGVuZ3RoIjozNn1dfSAkAAAAQklOAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAA=='
+    const image = { filename: 'poster.png', contentType: 'image/png', data: png }
+    const model = { filename: 'sculpture.glb', name: 'Sculpture', fileData: glb }
+    const sceneModel = { filename: model.filename, contentType: 'model/gltf-binary', data: glb }
+
+    // Vitest supplies a temporary LOCAL_STORAGE_PATH. Never upload these fixtures to cloud storage.
+    beforeEach(() => { expect(resolveStorageProvider()).toBe('local') })
+
+    it('offers all three writes to a full key and rejects direct calls from a read-only key', async () => {
+      const owner = await createUser()
+      const { scene } = await createScene(owner)
+      const full = await keyFor(owner, 'full')
+      const read = await keyFor(owner, 'read')
+      const writable = (await rpc(full, 'tools/list')).json().result.tools
+      const readable = (await rpc(read, 'tools/list')).json().result.tools.map((t: any) => t.name)
+      for (const [name, args] of [
+        ['upload_model', model], ['upload_media', image], ['upload_scene_file', { sceneId: scene.id, ...sceneModel }],
+      ] as const) {
+        expect(writable.find((t: any) => t.name === name)?.annotations.readOnlyHint, name).toBe(false)
+        expect(readable).not.toContain(name)
+        expect((await rpc(read, 'tools/call', { name, arguments: args })).json().error.code, name).toBe(-32602)
+      }
+      expect(await db.select().from(assetLibraryItems).where(eq(assetLibraryItems.uploadedBy, owner.id))).toHaveLength(0)
+      expect(await db.select().from(mediaAssets).where(eq(mediaAssets.ownerId, owner.id))).toHaveLength(0)
+      expect(await db.select().from(sceneLibrary).where(eq(sceneLibrary.sceneId, scene.id))).toHaveLength(0)
+    })
+
+    it('stores exact private model and account media bytes and returns their IDs without echoing the files', async () => {
+      const owner = await createUser()
+      const key = await keyFor(owner, 'full')
+      const storage = createStorage()
+      const uploaded = await tool(key, 'upload_model', model)
+      expect(uploaded.isError, uploaded.content[0].text).toBe(false)
+      expect(JSON.stringify(uploaded)).not.toContain(glb)
+      const [asset] = await db.select().from(assetLibraryItems).where(eq(assetLibraryItems.id, uploaded.structuredContent.assetItemId))
+      expect(asset).toMatchObject({ uploadedBy: owner.id, isPublic: false, status: 'ready', name: model.name, fileSizeBytes: 400 })
+      expect(await storage.read(asset.storageKey)).toEqual(Buffer.from(glb, 'base64'))
+
+      const poster = await tool(key, 'upload_media', image)
+      expect(poster.isError, poster.content[0].text).toBe(false)
+      expect(JSON.stringify(poster)).not.toContain(png)
+      const [media] = await db.select().from(mediaAssets).where(eq(mediaAssets.id, poster.structuredContent.mediaAssetId))
+      expect(media).toMatchObject({ ownerId: owner.id, filename: image.filename, contentType: image.contentType, status: 'ready', sizeBytes: 70 })
+      expect(await storage.read(media.storageKey!)).toEqual(Buffer.from(png, 'base64'))
+    })
+
+    it('honors scene key restrictions and links both file types to the intended library without placing them', async () => {
+      const owner = await createUser()
+      const { scene } = await createScene(owner, 'Allowed')
+      const other = await createScene(owner, 'Excluded')
+      const made = await app.inject({
+        method: 'POST', url: '/api/keys', headers: { authorization: `Bearer ${tokenFor(owner)}` },
+        payload: { name: 'library agent', access: 'full', sceneIds: [scene.id] },
+      })
+      expect(made.statusCode).toBe(201)
+      const key = made.json().key
+      expect((await tool(key, 'upload_media', image)).isError).toBe(true)
+      expect((await tool(key, 'upload_model', model)).isError).toBe(true)
+      expect((await tool(key, 'upload_scene_file', { sceneId: other.scene.id, ...sceneModel })).isError).toBe(true)
+      const modelResult = await tool(key, 'upload_scene_file', { sceneId: scene.id, ...sceneModel })
+      const imageResult = await tool(key, 'upload_scene_file', { sceneId: scene.id, ...image })
+      expect(modelResult.isError, modelResult.content[0].text).toBe(false)
+      expect(imageResult.isError, imageResult.content[0].text).toBe(false)
+      const { libraryItemId, assetItemId } = modelResult.structuredContent
+      const links = await db.select().from(sceneLibrary).where(eq(sceneLibrary.sceneId, scene.id))
+      expect(links).toHaveLength(2)
+      expect(links.find(l => l.id === libraryItemId)).toMatchObject({ assetItemId, addedBy: owner.id, mediaAssetId: null })
+      const picture = links.find(l => l.id === imageResult.structuredContent.libraryItemId)
+      expect(picture).toMatchObject({ assetItemId: null, addedBy: owner.id, mediaAssetId: expect.any(String) })
+      const assets = await db.select().from(assetLibraryItems).where(eq(assetLibraryItems.uploadedBy, owner.id))
+      const media = await db.select().from(mediaAssets).where(eq(mediaAssets.ownerId, owner.id))
+      expect(assets).toMatchObject([{ id: assetItemId, status: 'ready', isPublic: false }])
+      expect(media).toMatchObject([{ id: picture!.mediaAssetId, status: 'ready', filename: image.filename }])
+      expect(await db.select().from(sceneLibrary).where(eq(sceneLibrary.sceneId, other.scene.id))).toHaveLength(0)
+      expect(await db.select().from(sceneElementInstances)).toHaveLength(0)
+    })
   })
 
   it('supports browsing ad inventory, creating campaign checkout links, reading reports, and pause/resume with read-only & cross-account checks', async () => {

@@ -1,4 +1,5 @@
 import { VENUE_ROLES, VENUE_SCOPES } from '@virvixr/shared'
+import { classifyUpload, isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 
 /**
  * The Virvi MCP server's tools (LIV-170). Each one calls the REST route it mirrors, with the caller's own credentials
@@ -92,6 +93,50 @@ async function ok(p: ReturnType<Call>): Promise<any> {
   if (r.status >= 200 && r.status < 300) return r.body
   const why = r.body?.message || r.body?.error || `HTTP ${r.status}`
   throw new ToolError(r.status === 403 ? `Not allowed: ${why}` : r.status === 404 ? `Not found: ${why}` : String(why))
+}
+
+const GLB = 'model/gltf-binary'
+const FILENAME = str('File name including extension, without a path')
+const FILE_DATA = str('Standard padded base64 of the file bytes, without a data URL prefix or whitespace')
+const FOLDER = str('Optional account folder UUID from list_library_folders')
+const FILE_FIELDS = { filename: FILENAME, contentType: str('File MIME type'), data: FILE_DATA }
+
+// MCP advertises schemas but does not validate arguments. Check the envelope and size before
+// app.inject makes a second copy. Decode only the last quartet and the GLB header here.
+function uploadFile(a: Record<string, any>, destination: 'model' | 'media' | 'scene') {
+  const allowed = destination === 'model' ? ['filename', 'contentType', 'name', 'fileData', 'folderId']
+    : ['filename', 'contentType', 'data', destination === 'scene' ? 'sceneId' : 'folderId']
+  if (Object.keys(a).some(k => !allowed.includes(k))) throw new ToolError('Unexpected upload field')
+  const { filename, contentType = destination === 'model' ? GLB : undefined } = a
+  if (typeof filename !== 'string' || !filename.trim() || filename.length > 255 || /[\\/\x00-\x1f\x7f]/.test(filename) || filename === '.' || filename === '..') {
+    throw new ToolError('Supply a filename without a path (1–255 characters)')
+  }
+  if (typeof contentType !== 'string' || !contentType.trim() || contentType.length > 128) throw new ToolError('Supply a MIME contentType')
+  const data = destination === 'model' ? a.fileData : a.data
+  if (typeof data !== 'string' || !data.length || data.length % 4) throw new ToolError('Expected non-empty padded base64')
+  if (data.length > 4 * Math.ceil(VIDEO_MAX_BYTES / 3)) throw new ToolError('too_large')
+  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
+  const sizeBytes = data.length / 4 * 3 - padding
+  const verdict = classifyUpload(filename, contentType, sizeBytes)
+  if (!verdict.ok) throw new ToolError(verdict.error)
+  const model = verdict.contentType === GLB
+  if (model !== isModelFile(filename, contentType) || (destination === 'model' && !model) || (destination === 'media' && model)) {
+    throw new ToolError('Use upload_model for a .glb, upload_media for images, audio or video, or upload_scene_file for either')
+  }
+  const tail = data.slice(-4)
+  if (/[^A-Za-z0-9+/]/.test(data.slice(0, data.length - padding)) || Buffer.from(tail, 'base64').toString('base64') !== tail) {
+    throw new ToolError('Expected standard base64 without a data URL prefix or whitespace')
+  }
+  if (model) {
+    const header = Buffer.from(data.slice(0, 28), 'base64')
+    if (sizeBytes < 24 || sizeBytes % 4 || header.toString('latin1', 0, 4) !== 'glTF' || header.readUInt32LE(4) !== 2 ||
+        header.readUInt32LE(8) !== sizeBytes || header.readUInt32LE(12) < 4 || header.readUInt32LE(12) % 4 ||
+        header.readUInt32LE(12) > sizeBytes - 20 || header.toString('latin1', 16, 20) !== 'JSON') {
+      throw new ToolError('Invalid GLB 2.0 header or declared length')
+    }
+  }
+  const folder = a.folderId === undefined ? {} : { folderId: id(a, 'folderId') }
+  return { filename, contentType: verdict.contentType, data, sizeBytes, folder }
 }
 
 /** Tools the assistant has no equal of (the rest come from it, see server.ts). */
@@ -518,6 +563,49 @@ export const OWN_TOOLS: Tool[] = [
   },
 
   // ── Media Library Folders & Scene Model Library ────────────────────────────
+  {
+    name: 'upload_model',
+    title: 'Upload a GLB to your model library',
+    description: 'Upload one private GLB 2.0 file (up to 50 MiB). Returns assetItemId for batch_link_scene_models. No placement or publishing.',
+    inputSchema: obj({
+      filename: FILENAME, name: str('Model display name, 1–200 characters'), fileData: FILE_DATA,
+      contentType: str('Defaults to model/gltf-binary'), folderId: FOLDER,
+    }, ['filename', 'name', 'fileData']),
+    write: true,
+    async run(a, call) {
+      const name = typeof a.name === 'string' ? a.name.trim() : ''
+      if (!name || name.length > 200 || /[\x00-\x1f\x7f]/.test(name)) throw new ToolError('Supply a model name (1–200 printable characters)')
+      const { filename, contentType, data, sizeBytes, folder } = uploadFile(a, 'model')
+      const { asset } = await ok(call('POST', '/api/assets', { filename, name, fileData: data, contentType, ...folder }))
+      return { assetItemId: asset.id, contentType, sizeBytes }
+    },
+  },
+  {
+    name: 'upload_media',
+    title: 'Upload a media file to your account',
+    description: 'Upload an image (10 MiB), audio (25 MiB) or video (70 MiB maximum) to the media library. Returns mediaAssetId for add_to_library.',
+    inputSchema: obj({ ...FILE_FIELDS, folderId: FOLDER }, ['filename', 'contentType', 'data']),
+    write: true,
+    async run(a, call) {
+      const { filename, contentType, data, sizeBytes, folder } = uploadFile(a, 'media')
+      const { asset } = await ok(call('POST', '/api/media/upload', { filename, contentType, data, ...folder }))
+      return { mediaAssetId: asset.id, contentType, sizeBytes, url: asset.publicUrl }
+    },
+  },
+  {
+    name: 'upload_scene_file',
+    title: 'Upload a file to a scene library',
+    description: 'Upload and link a GLB, image, audio or video under the current scene or booking permissions. Returns libraryItemId. No placement or publishing.',
+    inputSchema: obj({ sceneId: str('Destination scene UUID'), ...FILE_FIELDS }, ['sceneId', 'filename', 'contentType', 'data']),
+    write: true,
+    async run(a, call) {
+      const sceneId = id(a, 'sceneId')
+      const { filename, contentType, data, sizeBytes } = uploadFile(a, 'scene')
+      const { item } = await ok(call('POST', `/api/scenes/${sceneId}/library/upload`, { filename, contentType, data }))
+      if (!item?.id) throw new ToolError('Upload accepted but the link is unavailable. Check the scene library before retrying.')
+      return { libraryItemId: item.id, ...(item.assetItemId ? { assetItemId: item.assetItemId } : {}), contentType, sizeBytes, url: item.url }
+    },
+  },
   {
     name: 'list_library_folders',
     title: 'List media and 3D library folders',

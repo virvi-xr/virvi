@@ -46,7 +46,7 @@ The tools are the same ones the dashboard's [Assistant](/docs/dashboard/assistan
 | Scene rules (widgets, timed and click) | `list_rules` | `create_rule`, `update_rule` |
 | Scene code (being tried out by Virvi first) | `read_scene_code` | `write_scene_code` |
 | Events and shows | `list_events`, `get_event`, `list_showings`, `list_shows`, `get_show` | `create_event`, `update_event`, `link_event_scene`, `create_showing`, `start_show`, `attach_to_show`, `close_show` |
-| Media, folders and Design Studio | `list_media`, `list_library_folders`, `list_designs`, `get_design`, `get_studio_usage`, `get_finalize_quote` | `create_library_folder`, `update_library_folder`, `delete_library_folder`, `move_library_items`, `create_design` |
+| Media, folders and Design Studio | `list_media`, `list_library_folders`, `list_designs`, `get_design`, `get_studio_usage`, `get_finalize_quote` | `upload_model`, `upload_media`, `upload_scene_file`, `create_library_folder`, `update_library_folder`, `delete_library_folder`, `move_library_items`, `create_design` |
 | Rewards | `list_scene_raffles`, `get_beat` | `create_beat_draft`, `create_giveaway` |
 | Ad campaigns | `get_ad_inventory`, `list_ad_campaigns` | `create_ad_campaign_checkout`, `pause_ad_campaign`, `resume_ad_campaign` |
 | Analytics and account | `list_analytics_locations`, `get_analytics_summary`, `get_plan`, `list_orgs`, `list_scene_collaborators`, `get_deploy_status`, `explain_deploy_failure`, `search_help` | |
@@ -58,7 +58,25 @@ The server also offers:
 - **Resources:** each of your scenes as `virvi://scene/<id>`, its current presets, elements and placements, which an agent can attach as context, and `virvi://guide`, a short note on how Virvi's scenes work.
 - **Prompts:** starter workflows your agent may show in its prompt menu: **Set up an event**, **Build a gallery from my media**, **Weekly report for a scene**, **Set up city buildings and zoning areas**, and **Book a venue and set up a show**.
 
-More tools (uploads, the Design Studio's prompts) come later.
+### Upload files from an agent
+
+Use a write key. Choose one destination per file to avoid duplicate uploads.
+
+- `upload_model` takes `filename`, a display `name` and `fileData`. A GLB 2.0 model goes into your private model library. The result includes `assetItemId`.
+- `upload_media` takes `filename`, `contentType` and `data`. The result includes `mediaAssetId`. Either account tool accepts an optional `folderId`. To reuse a file, pass its ID to `add_to_library`.
+- `upload_scene_file` takes `sceneId`, `filename`, `contentType` and `data`. It uploads and links the file in one operation and returns `libraryItemId`. Scene permissions and booking rules still apply. Use `list_scene_library` to check the result before placing anything.
+
+Send file bytes as standard padded base64 without whitespace or a data URL prefix. Use a bare filename and the MIME type, such as `model/gltf-binary` or `image/png`. The server accepts GLB up to 50 MiB, images up to 10 MiB, audio up to 25 MiB and video up to 70 MiB. Smaller client, proxy or account limits can apply. Uploading uses storage and can produce a CDN URL. Placement and publishing are separate steps.
+
+For local files, run the Node 22 helper in the Virvi repository. It reads the file directly so the bytes stay out of your chat. The dry run works offline. For a live upload, provide `VIRVI_API_KEY` through your environment. The helper targets `https://api.virvi.io/mcp`.
+
+```sh
+node scripts/mcp-upload.mjs --dry-run ./store.glb
+node scripts/mcp-upload.mjs --name "Store" ./store.glb
+node scripts/mcp-upload.mjs --scene "$SCENE_ID" ./poster.png
+```
+
+If a write times out, check the destination library before retrying.
 
 ## Prompts that work
 
