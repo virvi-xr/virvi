@@ -459,8 +459,23 @@ export default function ProofProfileClient() {
                 </div>
               )}
 
-              {/* Live Proof request & Proof verification CTAs */}
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+              {/* Live Proof request, Encrypted Chat & Proof verification CTAs */}
+              <div className="mt-5 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-indigo-900/60 bg-indigo-950/20 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-white">Encrypted Chat</h2>
+                    <Link
+                      href={`/proof/chat/?with=${encodeURIComponent(profile.identity.handle)}`}
+                      className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+                    >
+                      Message
+                    </Link>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                    Start a post-quantum end-to-end encrypted chat with{' '}
+                    <strong className="text-gray-200">@{profile.identity.handle}</strong> with optional inline Virvi Proof signatures.
+                  </p>
+                </div>
                 <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-4">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-white">{t('proofProfile.liveCtaTitle')}</h2>

@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { identities } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
+import proofChatRoutes from './proof-chat.js'
 import { validateHandle } from '../proof/handles.js'
 import { loadProofOgCardInput, renderProofOgCardPng } from '../proof/og-card.js'
 import {
@@ -2308,6 +2309,8 @@ export default async function proofRoutes(app: FastifyInstance) {
       }
     },
   )
+
+  await app.register(proofChatRoutes, { prefix: '/chat' })
 
   app.get(
     '/og/verify.png',

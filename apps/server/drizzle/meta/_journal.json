@@ -246,6 +246,13 @@
       "when": 1798088851401,
       "tag": "0034_multi_scene_cast_relay",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798824120017,
+      "tag": "0035_proof_encrypted_chat",
+      "breakpoints": true
     }
   ]
 }

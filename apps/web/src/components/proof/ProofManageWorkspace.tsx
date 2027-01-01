@@ -963,6 +963,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 </h2>
                 {orderedIdentities.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href="/proof/chat/"
+                      className="rounded-lg border border-emerald-700/80 bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/50"
+                    >
+                      Encrypted Chat
+                    </Link>
                     <button
                       type="button"
                       onClick={() => setCreateFormOpen((v) => !v)}

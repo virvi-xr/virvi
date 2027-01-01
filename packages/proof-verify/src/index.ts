@@ -155,6 +155,26 @@ export {
   type TransparencyLeafEntry,
 } from './merkle.js'
 export {
+  ML_KEM_768_LENGTHS,
+  PROOF_CHAT_MESSAGE_DOMAIN,
+  PROOF_CHAT_PREKEY_DOMAIN,
+  X25519_PUBLIC_KEY_BYTES,
+  computeChatMessageContentHash,
+  computeChatPrekeyBundleHash,
+  generateMlKem768KeyPair,
+  mlKem768Decapsulate,
+  mlKem768Encapsulate,
+  validateChatPrekeyBundleShape,
+  verifyChatMessageProof,
+  verifyChatPrekeyBundleBinding,
+  type ChatAttachmentHash,
+  type ChatDevicePrekeyBundle,
+  type ChatMessageProofVerificationResult,
+  type ChatPrekeyBindingVerificationResult,
+  type ChatProofMessageDigestInput,
+  type GeneratedMlKem768KeyPair,
+} from './chat.js'
+export {
   computeProofChallengeV1,
   computeProofPayloadV2,
   decodeProofFragment,

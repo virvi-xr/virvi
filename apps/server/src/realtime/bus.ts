@@ -145,13 +145,51 @@ export async function publishStreamStatus(e: Omit<StreamStatusEvent, 'type'>): P
   }
 }
 
-/** Publish on any topic (after the DB write). Never throws, like publishSceneTouched. */
+const localListeners = new Map<string, Set<(data: any) => void>>()
+
+/** Publish on any topic (after the DB write). Works via Redis/Colyseus presence when available, plus local listeners. */
 export async function publishOnBus(topic: string, data: unknown): Promise<void> {
-  if (!presence) return
-  try {
-    await presence.publish(topic, data)
-  } catch (err) {
-    console.error(`[bus] ${topic.split(':')[0]} publish failed:`, err)
+  if (presence) {
+    try {
+      await presence.publish(topic, data)
+      return
+    } catch (err) {
+      console.error(`[bus] ${topic.split(':')[0]} publish failed:`, err)
+    }
+  }
+  const set = localListeners.get(topic)
+  if (!set) return
+  for (const fn of set) {
+    try {
+      fn(data)
+    } catch {
+      // ignore subscriber errors
+    }
+  }
+}
+
+/** Subscribe to any topic across servers (presence) or locally when presence is not initialized. */
+export async function subscribeOnBus(topic: string, cb: (data: any) => void): Promise<() => Promise<void>> {
+  const p = presence
+  if (p) {
+    await p.subscribe(topic, cb)
+    return async () => {
+      try {
+        await p.unsubscribe(topic, cb)
+      } catch (err) {
+        console.error(`[bus] ${topic.split(':')[0]} unsubscribe failed:`, err)
+      }
+    }
+  }
+  let set = localListeners.get(topic)
+  if (!set) {
+    set = new Set()
+    localListeners.set(topic, set)
+  }
+  set.add(cb)
+  return async () => {
+    set?.delete(cb)
+    if (set && set.size === 0) localListeners.delete(topic)
   }
 }
 

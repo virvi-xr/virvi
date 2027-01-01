@@ -5970,3 +5970,91 @@ export const worldCastRelays = pgTable('world_cast_relays', {
   bookingId: uuid('booking_id'),
   waitClear: boolean('wait_clear').notNull().default(false),
 })
+
+// ── Virvi Proof End-to-End Encrypted Chat (LIV-358) ────────────────────────
+// Zero-knowledge storage: the server stores only public signed prekey bundles,
+// opaque client-encrypted key vaults, and opaque Double Ratchet message envelopes.
+// Plaintext message bodies and private ratchet/KEM keys NEVER touch the database.
+
+export type ProofChatContactPolicy = 'requests' | 'anyone' | 'attested_only'
+
+export const proofChatSettings = pgTable('proof_chat_settings', {
+  identityId: uuid('identity_id').primaryKey().references(() => identities.id, { onDelete: 'cascade' }),
+  contactPolicy: text('contact_policy').$type<ProofChatContactPolicy>().notNull().default('requests'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const proofChatDevices = pgTable('proof_chat_devices', {
+  id: uuid('id').primaryKey(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  x25519IdentityKey: text('x25519_identity_key').notNull(),
+  x25519SignedPrekey: text('x25519_signed_prekey').notNull(),
+  x25519SignedPrekeyId: integer('x25519_signed_prekey_id').notNull().default(1),
+  mlKem768PublicKey: text('ml_kem768_public_key').notNull(),
+  mlKem768PrekeyId: integer('ml_kem768_prekey_id').notNull().default(1),
+  /** Canonical `ChatDevicePrekeyBundle` JSON signed by the owner's Virvi Proof key. */
+  bundleJson: jsonb('bundle_json').$type<Record<string, unknown>>().notNull(),
+  /** Offline-verifiable `VirviProofArtifact` whose `context.contentSha256` binds `bundleJson`. */
+  bundleProofJson: jsonb('bundle_proof_json').$type<Record<string, unknown>>().notNull(),
+  /** Optional opaque AES-256-GCM encrypted backup of the device's private chat keys (PRF or passphrase). */
+  encryptedKeyVault: jsonb('encrypted_key_vault').$type<Record<string, unknown> | null>(),
+  status: text('status').$type<'active' | 'revoked'>().notNull().default('active'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+}, (t) => ({
+  identityStatusIdx: index('proof_chat_devices_identity_status_idx').on(t.identityId, t.status),
+}))
+
+export const proofChatOneTimePrekeys = pgTable('proof_chat_one_time_prekeys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  deviceId: uuid('device_id').notNull().references(() => proofChatDevices.id, { onDelete: 'cascade' }),
+  keyId: integer('key_id').notNull(),
+  publicKey: text('public_key').notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  deviceKeyUq: uniqueIndex('proof_chat_otpk_device_key_uq').on(t.deviceId, t.keyId),
+  deviceAvailIdx: index('proof_chat_otpk_device_avail_idx').on(t.deviceId, t.consumedAt),
+}))
+
+export type ProofChatConversationStatus = 'pending' | 'accepted' | 'declined' | 'blocked'
+
+export const proofChatConversations = pgTable('proof_chat_conversations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** Sorted pair (`identityAId < identityBId` lexicographically) guarantees one 1:1 thread per identity pair. */
+  identityAId: uuid('identity_a_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  identityBId: uuid('identity_b_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  initiatedByIdentityId: uuid('initiated_by_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  status: text('status').$type<ProofChatConversationStatus>().notNull().default('pending'),
+  blockedByIdentityId: uuid('blocked_by_identity_id').references(() => identities.id, { onDelete: 'set null' }),
+  lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pairUq: uniqueIndex('proof_chat_conversations_pair_uq').on(t.identityAId, t.identityBId),
+  identityAIdx: index('proof_chat_conversations_a_idx').on(t.identityAId, t.lastMessageAt),
+  identityBIdx: index('proof_chat_conversations_b_idx').on(t.identityBId, t.lastMessageAt),
+}))
+
+export type ProofChatMessageKind = 'message' | 'proof_challenge' | 'proof_response'
+
+export const proofChatMessages = pgTable('proof_chat_messages', {
+  id: uuid('id').primaryKey(),
+  conversationId: uuid('conversation_id').notNull().references(() => proofChatConversations.id, { onDelete: 'cascade' }),
+  senderIdentityId: uuid('sender_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  senderDeviceId: uuid('sender_device_id').notNull().references(() => proofChatDevices.id, { onDelete: 'cascade' }),
+  recipientDeviceId: uuid('recipient_device_id').notNull().references(() => proofChatDevices.id, { onDelete: 'cascade' }),
+  messageKind: text('message_kind').$type<ProofChatMessageKind>().notNull().default('message'),
+  /** Non-authoritative UI badge hint; real cryptographic verification always runs client-side on the decrypted payload. */
+  hasProofSignature: boolean('has_proof_signature').notNull().default(false),
+  /** Opaque Hybrid PQ PQXDH + Double Ratchet AES-256-GCM ciphertext envelope. */
+  envelopeJson: jsonb('envelope_json').$type<Record<string, unknown>>().notNull(),
+  /** Opaque sender-encrypted self-copy under the sender's local historyKey so sender can reload sent history. */
+  senderCopyJson: jsonb('sender_copy_json').$type<Record<string, unknown>>(),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+  readAt: timestamp('read_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  convCreatedIdx: index('proof_chat_messages_conv_created_idx').on(t.conversationId, t.createdAt),
+}))
