@@ -52,6 +52,45 @@ describe('assembleRedeploy', () => {
     expect(worldMeta.worldConfiguration).toEqual({ name: 'me.dcl.eth' })
   })
 
+  it.each([false, true])('publishes an explicit spawn in both the entity and scene.json without resizing (model added: %s)', async (addModel) => {
+    const l = await live()
+    const spawn = { x: 5.75, y: 0, z: 6, editedFor: l.id }
+    const r = await assembleRedeploy({
+      live: l, adopted: false, timestamp: 1, models: addModel ? [need('a'), need('b')] : [need('a')],
+      fetch: fetcher(), plot: { ...l.metadata.scene, spawn },
+    })
+    expect(r.changed).toBe(true)
+    expect(r.added).toEqual(addModel ? ['models/virvi/b.glb'] : [])
+    expect(r.pointers).toEqual(l.pointers)
+    expect(r.existing.some((f) => f.file === 'scene.json')).toBe(false)
+    const read = (hash: string) => JSON.parse(new TextDecoder().decode(r.files.get(hash)!))
+    const entity = read(r.entityId)
+    const files = entity.content.filter((c: { file: string }) => c.file === 'scene.json')
+    expect(files).toHaveLength(1)
+    expect(read(files[0].hash)).toEqual(entity.metadata)
+    expect(entity.metadata).toEqual({ ...l.metadata, spawnPoints: [{
+      name: 'spawn1', default: true, position: { x: 5.75, y: 0, z: 6 }, cameraTarget: { x: 5.75, y: 0, z: 14 },
+    }] })
+  })
+
+  it('does not move existing, stale, adopted, custom or multiple spawns during an ordinary model deployment', async () => {
+    const l = await live()
+    const p = l.metadata.spawnPoints[0] as object
+    for (const [editedFor, adopted, points] of [
+      [undefined, false, [p]], ['other-id', false, [p]], [l.id, true, [p]], [l.id, false, [p, p]],
+      [l.id, false, [{ ...p, cameraTarget: { x: 4, y: 2, z: 8 } }]], [l.id, false, []],
+    ] as const) {
+      const metadata = { ...l.metadata, spawnPoints: [...points] }
+      const r = await assembleRedeploy({
+        live: { ...l, metadata }, adopted, timestamp: 1, models: [need('b')], fetch: fetcher(),
+        plot: { ...metadata.scene, spawn: { x: 4, y: 0, z: 1, editedFor } },
+      })
+      expect(r.added).toEqual(['models/virvi/b.glb'])
+      expect(r.metadata).toEqual(metadata)
+      expect(r.existing).toContainEqual(l.content.find((f) => f.file === 'scene.json'))
+    }
+  })
+
   it('uploads only models that are not already live', async () => {
     const l = await live()
     const f = fetcher()

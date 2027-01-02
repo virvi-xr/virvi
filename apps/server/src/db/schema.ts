@@ -1282,7 +1282,8 @@ export const dclWorldDestinations = pgTable('dcl_world_destinations', {
   deployedFiles: text('deployed_files').array().notNull().default(sql`'{}'::text[]`), // lowercased paths
   pendingSince: timestamp('pending_since', { withTimezone: true }),
   adopted: boolean('adopted').notNull().default(false), // true = the owner's own scene code, never touched
-  spawn: jsonb('spawn').$type<{ x: number; y: number; z: number }>(), // metres, plot-relative; null = plot centre
+  // Plot-relative metres. A dashboard edit targets one specific live entity; wizard defaults never override a redeploy.
+  spawn: jsonb('spawn').$type<{ x: number; y: number; z: number; editedFor?: string }>(),
   pendingImportId: uuid('pending_import_id').references((): AnyPgColumn => sceneImports.id, { onDelete: 'set null' }), // an uploaded scene waiting on this World
   // LIV-135: whether Decentraland's abgen published an Initial Scene State (the map/LOD snapshot) for mapEntityId, the
   // entity Virvi last deployed. 'unknown' = never checked (deployed before this, or not by Virvi); see services/dcl/map-status.ts

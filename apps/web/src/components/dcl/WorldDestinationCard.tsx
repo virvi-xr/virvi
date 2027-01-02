@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { DCL_PARCEL_M, plotBounds } from '@virvixr/shared'
 import { useApi, type DclDeployment, type DclDestination, type DclLiveStatus, type DclPendingModel } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
 import {
   canReplaceLive, deploymentStatusLabel, deploymentSummary, replaceLivePrompt, formatDateTime, modeLabel, pendingLine, signErrorMessage, statusView,
@@ -19,6 +20,7 @@ import { DownloadBackupButton } from './DownloadBackupButton'
 import { LiveStatusLine } from './LiveStatusLine'
 import { MapDataLine } from './MapDataLine'
 import { ResizePlotPanel } from './ResizePlotPanel'
+import { editableSpawn, SpawnPointPanel, spawnErrorKey } from './SpawnPointPanel'
 
 interface Detail {
   /** Over the triangles Decentraland recommends: shown, never a stop. */
@@ -48,15 +50,16 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   canDisconnect?: boolean
 }) {
   const { t } = useI18n()
+  const { user } = useAuth()
   const api = useApi()
   const [dest, setDest] = useState(destination)
   const [detail, setDetail] = useState<Detail | null>(null)
-  const [busy, setBusy] = useState<null | 'grant' | 'revoke' | 'rebase' | 'mode' | 'disconnect'>(null)
+  const [busy, setBusy] = useState<null | 'grant' | 'revoke' | 'rebase' | 'mode' | 'disconnect' | 'spawn'>(null)
   const [error, setError] = useState<string | null>(null)
   /** grant_partial: Virvi may hold World-wide rights, so removing them is offered until it works. */
   const [partial, setPartial] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [showResize, setShowResize] = useState(false)
+  const [panel, setPanel] = useState<'resize' | 'spawn' | null>(null)
   const signing = useWorldSigning(dest)
   const { view } = signing
   const shownPhase = useShownPhase(view.phase)
@@ -83,12 +86,15 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
     setNotice(null)
     signing.reset()
     try {
-      changed(await fn())
-      setNotice(done)
+      const next = await fn()
+      changed(next)
+      // The persistent pending message already confirms a staged spawn edit.
+      if (kind !== 'spawn' || !next.spawn?.editedFor) setNotice(done)
+      if (kind === 'spawn') setPanel(null)
       if (kind === 'revoke') setPartial(false)
     } catch (err) {
       if (errorCode(err) === 'grant_partial') setPartial(true)
-      setError(signErrorMessage(err, dest))
+      setError(kind === 'spawn' ? t(spawnErrorKey(errorCode(err))) : signErrorMessage(err, dest))
     }
     setBusy(null)
   }
@@ -144,6 +150,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   const running = view.status === 'running' || busy !== null
   const canForce = !dest.adopted && detail?.liveStatus?.codeSource !== 'creator_hub' && (!!dest.lastEntityId || history.length > 0) && (dest.mode === 'sign' || granted)
   const canResize = canDisconnect && !dest.adopted && detail?.liveStatus?.codeSource !== 'creator_hub'
+  const spawn = editableSpawn(dest, detail?.liveStatus, user?.id, canDisconnect)
   const bounds = plotBounds(dest.parcels, dest.base)
   const liveBounds = detail?.liveStatus?.liveParcels ? plotBounds(detail.liveStatus.liveParcels) : null
   const pending = detail?.pending.length ?? null
@@ -168,6 +175,11 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
       {status.line && <p className={status.tone === 'danger' ? 'text-red-300' : 'text-yellow-200'}>{status.line}</p>}
       {detail?.warning && <p className="text-yellow-200">{detail.warning}</p>}
       <LiveStatusLine liveStatus={detail?.liveStatus} />
+      {spawn?.staged && (
+        <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">
+          {t('worldSpawn.pending', { x: spawn.current.x, z: spawn.current.z })}
+        </p>
+      )}
       {detail?.liveStatus?.plotOutOfDate && bounds && (
         <p className="rounded-md border border-yellow-700/50 bg-yellow-950/30 px-3 py-2 text-xs text-yellow-200" role="status">
           {t('resizePlot.outOfDate', {
@@ -219,7 +231,9 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {dest.mode === 'sign' ? (
+        {dest.mode === 'sign' && busy === 'spawn' ? (
+          <button type="button" disabled className={button}>{t('dcl.redeployNow')}</button>
+        ) : dest.mode === 'sign' ? (
           <Link href={`/publish/?d=${dest.id}`} className={button}>{dest.lastEntityId || history.length > 0 ? t('dcl.redeployNow') : t('dcl.deployNow')}</Link>
         ) : granted ? (
           <button type="button" onClick={redeploy} disabled={running} className={button}>
@@ -231,9 +245,15 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
             {t('dcl.forceRedeploy')}
           </button>
         )}
+        {spawn && (
+          <button type="button" aria-expanded={panel === 'spawn'} disabled={running || panel === 'resize'} className={secondary}
+            onClick={() => setPanel(panel === 'spawn' ? null : 'spawn')}>
+            {panel === 'spawn' ? t('worldSpawn.close') : t('worldSpawn.title')}
+          </button>
+        )}
         {canResize && (
-          <button type="button" onClick={() => setShowResize((v) => !v)} disabled={running} className={secondary}>
-            {showResize ? t('resizePlot.closeBtn') : t('resizePlot.openBtn')}
+          <button type="button" onClick={() => setPanel(panel === 'resize' ? null : 'resize')} disabled={running || (!!spawn && panel === 'spawn')} className={secondary}>
+            {panel === 'resize' ? t('resizePlot.closeBtn') : t('resizePlot.openBtn')}
           </button>
         )}
         {virviDeploys && !granted && (
@@ -308,15 +328,28 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
       )}
       {notice && <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{notice}</p>}
 
-      {showResize && canResize && (
+      {panel === 'spawn' && spawn && (
+        <SpawnPointPanel
+          key={`${spawn.current.x},${spawn.current.z}`}
+          plot={dest}
+          current={spawn.current}
+          live={spawn.live}
+          disabled={running}
+          saving={busy === 'spawn'}
+          onSave={(point) => act('spawn', async () => (await api.setDclSpawn(dest.id, point)).destination,
+            t('worldSpawn.saved'))}
+        />
+      )}
+
+      {panel === 'resize' && canResize && (
         <ResizePlotPanel
           destination={dest}
           onResized={(result, msg) => {
             changed(result.destination)
             setNotice(msg)
-            setShowResize(false)
+            setPanel(null)
           }}
-          onClose={() => setShowResize(false)}
+          onClose={() => setPanel(null)}
         />
       )}
 

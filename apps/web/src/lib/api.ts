@@ -467,7 +467,8 @@ export interface DclDestination {
   deployedFiles: string[]
   pendingSince: string | null
   adopted: boolean
-  spawn: { x: number; y: number; z: number } | null
+  pendingImportId?: string | null
+  spawn: { x: number; y: number; z: number; editedFor?: string } | null
   /** LIV-135: whether Decentraland built a map snapshot for `mapEntityId` (absent on older responses: unknown). */
   mapStatus?: DclMapStatus
   mapEntityId?: string | null
@@ -489,6 +490,7 @@ export interface DclLiveStatus {
   runtimeBehind: boolean
   customCodeVersion: number | null
   matchesRecordedEntity: boolean | null
+  managedSpawn?: { x: number; y: number; z: number } | null
   liveParcels?: string[] | null
   plotOutOfDate?: boolean
 }
@@ -1683,6 +1685,10 @@ function useRealApi() {
       apiFetch<{ revoked: boolean; still?: string }>(`/api/dcl/destinations/${id}/parcel-grant/revoke/check`, { method: 'POST' }),
     patchDclDestination: (id: string, data: { mode: DclDestinationMode }) =>
       apiFetch<{ destination: DclDestination; message?: string }>(`/api/dcl/destinations/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    setDclSpawn: (id: string, point: { x: number; z: number }) =>
+      apiFetch<{ destination: DclDestination }>(`/api/dcl/destinations/${id}/spawn`, {
+        method: 'PATCH', userAction: true, body: JSON.stringify(point),
+      }),
     resizeDclDestination: (
       id: string,
       data: { north?: number; south?: number; east?: number; west?: number; shiftContent?: boolean },

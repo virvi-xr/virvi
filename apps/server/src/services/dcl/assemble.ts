@@ -36,6 +36,7 @@
  * scene.json names), and a stale snapshot would place copies that were since moved or deleted, or whose models the
  * deployment no longer holds.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
 import { fetch as undiciFetch } from 'undici'
 import { DCL_MAX_FILE_BYTES, DEPLOYED_THUMBNAIL_RE, frameEntitiesIn, frameEntityCount, PLACEMENTS_FILE, encodePlacements, localModelFile, type Placement, type Vec3 } from '@virvixr/shared'
@@ -476,6 +477,19 @@ export function virviFileFetcher(maxBytes: number, what: string, signal?: AbortS
 
 export const defaultModelFetcher: ModelFetcher = virviFileFetcher(DCL_MAX_FILE_BYTES, 'Model')
 
+function wizardSpawn({ x, y, z }: Vec3) {
+  return { name: 'spawn1', default: true, position: { x, y, z }, cameraTarget: { x, y, z: z + 8 } }
+}
+
+/** Only the single, point-valued spawn created by the wizard. Preserve custom targets, ranges and extra entries. */
+export function editableSpawn(metadata: SceneMetadata): Vec3 | null {
+  if (!metadata.virvi || metadata.virvi.code != null || !Array.isArray(metadata.spawnPoints) || metadata.spawnPoints.length !== 1) return null
+  const point = metadata.spawnPoints[0] as { position?: Vec3 } | null
+  const p = point?.position
+  if (!p || ![p.x, p.y, p.z].every(Number.isFinite) || !isDeepStrictEqual(point, wizardSpawn(p))) return null
+  return p
+}
+
 export function wizardSceneJson(d: {
   title: string
   world?: string | null
@@ -492,7 +506,7 @@ export function wizardSceneJson(d: {
     ecs7: true,
     runtimeVersion: '7',
     ...(d.world ? { worldConfiguration: { name: d.world } } : {}),
-    spawnPoints: [{ name: 'spawn1', default: true, position: { x: d.spawn.x, y: d.spawn.y, z: d.spawn.z }, cameraTarget: { x: d.spawn.x, y: d.spawn.y, z: d.spawn.z + 8 } }],
+    spawnPoints: [wizardSpawn(d.spawn)],
     virvi: {
       runtime: DCL_RUNTIME_VERSION,
       apiUrl: config.publicUrl,
@@ -655,7 +669,7 @@ export async function assembleRedeploy(input: {
   /** Known animation clip names from the prior live `virvi/placements.json`, keyed by lowercased `src`. */
   priorAnimations?: ReadonlyMap<string, string[]>
   /** Desired plot footprint & spawn (Virvi-managed scenes only): updates scene.json & pointers when resized. */
-  plot?: { base: string; parcels: string[]; spawn: { x: number; y: number; z: number } }
+  plot?: { base: string; parcels: string[]; spawn: Vec3 & { editedFor?: string } }
 }): Promise<Assembled> {
   const { live } = input
   const fetcher = input.fetch ?? defaultModelFetcher
@@ -738,8 +752,9 @@ export async function assembleRedeploy(input: {
   }
   const renamed = !input.adopted && !!input.title && input.title !== metadata.display?.title
   if (renamed) metadata = { ...metadata, display: { ...metadata.display, title: input.title! } }
-  // Plot resize (Virvi-managed scenes only): update scene.base, scene.parcels, spawnPoints, scene.json, and entity pointers.
+  // A spawn-only edit must not change the plot or pointers, or replace a spawn from a later live version.
   let plotChanged = false
+  let spawnChanged = false
   if (!input.adopted && metadata.virvi && input.plot) {
     const sameSet = (a: readonly string[], b: readonly string[]) =>
       a.length === b.length && [...a].sort().join(';') === [...b].sort().join(';')
@@ -751,17 +766,15 @@ export async function assembleRedeploy(input: {
       !sameSet(live.pointers, input.plot.parcels)
     ) {
       plotChanged = true
-      const sp = input.plot.spawn
       metadata = {
         ...metadata,
         scene: { base: input.plot.base, parcels: input.plot.parcels },
-        spawnPoints: [{
-          name: 'spawn1',
-          default: true,
-          position: { x: sp.x, y: sp.y, z: sp.z },
-          cameraTarget: { x: sp.x, y: sp.y, z: sp.z + 8 },
-        }],
+        spawnPoints: [wizardSpawn(input.plot.spawn)],
       }
+    } else if (input.plot.spawn.editedFor === live.id && live.id && metadata.worldConfiguration && editableSpawn(metadata)) {
+      const point = wizardSpawn(input.plot.spawn)
+      spawnChanged = !isDeepStrictEqual(metadata.spawnPoints[0], point)
+      if (spawnChanged) metadata = { ...metadata, spawnPoints: [point] }
     }
   }
   // The thumbnail: every Virvi thumbnail file but the current one (and the scene's own) goes, and navmapThumbnail
@@ -791,7 +804,7 @@ export async function assembleRedeploy(input: {
     }
     metadata = withPackPermissions(metadata, input.packAssets.requiredPermissions)
   }
-  if (plotChanged) {
+  if (plotChanged || spawnChanged) {
     existing = existing.filter((c) => c.file.toLowerCase() !== 'scene.json')
     newFiles.set('scene.json', new TextEncoder().encode(JSON.stringify(metadata)))
   }
@@ -801,7 +814,7 @@ export async function assembleRedeploy(input: {
   const others = existing.filter((c) => !isPlacementsFile(c.file))
   const bytes = placementsFile(withPlacementAnimations(input.placements ?? [], animationsByFile), [...others.map((c) => c.file), ...newFiles.keys()])
   const same = bytes ? !!prior && prior.file === PLACEMENTS_FILE && prior.hash === (await dclHash(bytes)) : !prior
-  const changed = got.size > 0 || upgrade || codeChanged || renamed || plotChanged || droppedThumbnail || packChanged || metadata !== before || (!!input.placementsDrift && !same)
+  const changed = got.size > 0 || upgrade || codeChanged || renamed || plotChanged || spawnChanged || droppedThumbnail || packChanged || metadata !== before || (!!input.placementsDrift && !same)
   if (changed) {
     existing = others
     if (bytes && same) existing.push(prior!)

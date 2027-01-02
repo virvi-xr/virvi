@@ -809,6 +809,17 @@ async function linkImport(tx: Pick<typeof db, 'update'>, importId: string, deplo
   if (!linked.length) throw new DeployerError(409, 'import_superseded', IMPORT_REPLACED)
 }
 
+/** A dashboard edit can finish between loading a destination and reserving its deployment. */
+async function lockForDeploy(tx: Pick<typeof db, 'execute' | 'select'>, dest: Destination) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${dest.id}))`)
+  if (dest.kind !== 'world') return
+  const [same] = await tx.select({ id: dclWorldDestinations.id }).from(dclWorldDestinations).where(and(
+    eq(dclWorldDestinations.id, dest.id),
+    dest.spawn ? eq(dclWorldDestinations.spawn, dest.spawn) : isNull(dclWorldDestinations.spawn),
+  ))
+  if (!same) throw new DeployerError(409, 'destination_changed', 'The World spawn changed. Refresh and deploy again.')
+}
+
 /** Mode A: inserts the deployment and returns it; packing, signing and uploading run in the background. */
 export async function startVirviDeploy(destinationId: string, by: string | null, opts: DeployOptions = {}): Promise<Deployment> {
   const dest = await loadDestination(destinationId)
@@ -821,7 +832,7 @@ export async function startVirviDeploy(destinationId: string, by: string | null,
 
   // One at a time per destination (double clicks, a route racing the sweep): the lock serialises check + insert.
   const dep = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${dest.id}))`)
+    await lockForDeploy(tx, dest)
     const busy = await tx.query.sceneDeployments.findFirst({
       where: and(eq(sceneDeployments.destinationId, dest.id), inArray(sceneDeployments.status, ['building', 'deploying'])),
       columns: { id: true },
@@ -948,6 +959,7 @@ export async function prepareSignedDeploy(
     ...(opts.replaceLive ? { replaceLive: true } : {}),
   }
   const deployment = await db.transaction(async (tx) => {
+    await lockForDeploy(tx, dest)
     const [row] = await tx.insert(sceneDeployments).values({
       sceneId: dest.sceneId, platform: 'decentraland', ...ledgerOf(dest), destinationId: dest.id, status: 'awaiting_signature', deployedBy: by, assetBundle: bundle,
     }).returning()

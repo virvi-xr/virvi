@@ -7,6 +7,7 @@
  * DELETE /api/dcl/destinations/:id               — disconnect a World from its scene (nothing changes in Decentraland)
  * GET    /api/dcl/destinations/:id               — the destination (kind, parcels, who may sign), models waiting to publish, the last deployment
  * PATCH  /api/dcl/destinations/:id               — switch deploy mode
+ * PATCH  /api/dcl/destinations/:id/spawn         — save a managed World's spawn for its next deployment
  * GET    /api/dcl/destinations/:id/grant         — the owner's signed requests that let Virvi deploy
  * POST   /api/dcl/destinations/:id/grant         — forward those signatures, confirm, record the grant
  * DELETE /api/dcl/destinations/:id/grant         — the owner's signed request that removes Virvi
@@ -64,7 +65,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
-import { parseMultiSceneWorld, pinWorldScenes, type MultiSceneWorld, computePlotResize, MAX_PLOT_SIDE, parseParcel, plotParcels, validPlot, type Plot } from '@virvixr/shared'
+import { parseMultiSceneWorld, pinWorldScenes, type MultiSceneWorld, computePlotResize, DCL_PARCEL_M, MAX_PLOT_SIDE, parseParcel, plotParcels, validPlot, type Plot } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { currentLayout, relayRuntime, relayStatus } from '../streaming/cast-access.js'
 import { analyticsScenes, dclWorldDestinations, locationSetups, worldCastRelays, sceneDeployments, sceneImports, scenes } from '../db/schema.js'
@@ -76,7 +77,7 @@ import { verifiedWalletsOf } from '../analytics/claims.js'
 import { DirectoryUnavailableError, getDclDirectory } from '../analytics/dcl-directory.js'
 import { getActiveSetup, linkLocation, unlinkLocationSetup } from '../setup/setups.js'
 import { config } from '../config.js'
-import { builtByVirvi, modelsInScene, pendingModels } from '../services/dcl/assemble.js'
+import { builtByVirvi, editableSpawn, modelsInScene, pendingModels } from '../services/dcl/assemble.js'
 import { chainSigner, signedFetchPayload, verifyChain, virviParcelSigner, virviSigner, type AuthChain } from '../services/dcl/entity.js'
 import { getWorldsClient, WorldsError, type LiveEntity, type SignedRequest } from '../services/dcl/worlds-client.js'
 import {
@@ -84,6 +85,7 @@ import {
 } from '../services/dcl/world-deployer.js'
 import { deploymentForCaller, publicDeployment } from './deploy.js'
 import { ImportError } from '../services/import/scene-zip.js'
+import { BLOCKING, lockLocation, sameLocation } from '../services/import/imports.js'
 import { worldOf } from '../services/dcl/world-of.js'
 import { mapOutOfDate } from '../services/dcl/redeploy-sweep.js'
 import { DisconnectBusyError, disconnectDestination } from '../services/dcl/disconnect.js'
@@ -761,6 +763,7 @@ interface DclLiveStatus {
   matchesRecordedEntity: boolean | null
   liveParcels: string[] | null
   plotOutOfDate: boolean
+  managedSpawn?: { x: number; y: number; z: number } | null
 }
 
 /**
@@ -822,6 +825,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
     matchesRecordedEntity: dest.lastEntityId ? live.id === dest.lastEntityId : null,
     liveParcels,
     plotOutOfDate,
+    managedSpawn: dest.kind === 'world' && virviBuilt ? editableSpawn(live.metadata) : null,
   }
 }
 
@@ -865,6 +869,68 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
         : "Virvi won't deploy on its own any more. Its permission stays on your World until you remove it in the Creator Hub or here."
     return reply.send({ destination: await reload(dest.id), ...(message ? { message } : {}) })
   }))
+
+  app.patch<{ Params: { id: string }; Body: { x?: unknown; z?: unknown } }>(
+    '/api/dcl/destinations/:id/spawn',
+    { preHandler: [requireDashboardSession], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => handle(reply, async () => {
+      const dest = await destinationFor(request, request.params.id, 'full')
+      requireWorld(dest)
+      if (dest.ownerUserId !== request.user.id) throw new RouteError(403, 'not_world_owner')
+      if (dest.adopted || dest.pendingImportId) throw new RouteError(409, 'adopted_scene')
+      if (!dest.lastEntityId) throw new RouteError(409, 'no_live_scene')
+      const { x, z } = request.body ?? {}
+      if (!isNum(x) || !isNum(z)) throw new RouteError(400, 'invalid_spawn')
+      const base = parseParcel(dest.base)
+      if (!base || !dest.parcels.includes(`${base.x + Math.floor(x / DCL_PARCEL_M)},${base.y + Math.floor(z / DCL_PARCEL_M)}`)) {
+        throw new RouteError(400, 'spawn_out_of_bounds', { message: 'Choose a point inside a parcel belonging to this scene.' })
+      }
+
+      // Verify the exact live scene before staging an edit. Never silently adopt a different scene or owner.
+      const entities = await read(() => contentServerFor(dest).liveEntities(dest))
+      const live = entities.find((e) => e.pointers.includes(dest.base))
+      if (!live || live.id !== dest.lastEntityId || live.metadata?.worldConfiguration?.name !== dest.worldName ||
+          live.metadata.scene?.base !== dest.base || !sameSet(live.metadata.scene.parcels, dest.parcels) || !sameSet(live.pointers, dest.parcels)) {
+        throw new RouteError(409, 'needs_review', { message: 'The live World or its plot has changed. Refresh before editing the spawn.' })
+      }
+      const current = builtByVirvi(live.metadata) && editableSpawn(live.metadata)
+      if (!current) throw new RouteError(409, 'unsupported_spawn', { message: 'Only a World with one standard Virvi spawn can be edited here.' })
+      const owner = await ownerFor(request.user.id, worldOf(dest))
+      if (owner !== dest.ownerWallet) throw new RouteError(403, 'not_world_owner')
+
+      // Bind this change to the version we inspected. Returning to its original position cancels a staged edit.
+      const changed = x !== current.x || z !== current.z || current.y !== 0
+      const spawn = { x, y: 0, z, ...(changed ? { editedFor: live.id } : {}) }
+      const destination = await db.transaction(async (tx) => {
+        const location = { kind: 'world' as const, world: worldOf(dest) }
+        await lockLocation(tx, location)
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${dest.id}))`)
+        const importing = await tx.query.sceneImports.findFirst({
+          where: and(sameLocation(location), inArray(sceneImports.status, [...BLOCKING])),
+          columns: { id: true },
+        })
+        if (importing) throw new RouteError(409, 'import_in_progress', { message: 'Finish the import before moving the spawn.' })
+        const busy = await tx.query.sceneDeployments.findFirst({
+          where: and(eq(sceneDeployments.destinationId, dest.id), inArray(sceneDeployments.status, ['pending', 'building', 'deploying', 'awaiting_signature'])),
+          columns: { id: true },
+        })
+        if (busy) throw new RouteError(409, 'deploy_in_progress', { message: 'Finish the current deployment before moving the spawn.' })
+        const [updated] = await tx.update(dclWorldDestinations).set({ spawn, updatedAt: new Date() }).where(and(
+          eq(dclWorldDestinations.id, dest.id), eq(dclWorldDestinations.sceneId, dest.sceneId),
+          eq(dclWorldDestinations.ownerUserId, request.user.id), eq(dclWorldDestinations.ownerWallet, owner),
+          eq(dclWorldDestinations.worldName, worldOf(dest)), eq(dclWorldDestinations.lastEntityId, live.id),
+          eq(dclWorldDestinations.adopted, false), isNull(dclWorldDestinations.pendingImportId),
+          eq(dclWorldDestinations.base, dest.base), eq(dclWorldDestinations.parcels, dest.parcels),
+          dest.spawn ? eq(dclWorldDestinations.spawn, dest.spawn) : isNull(dclWorldDestinations.spawn),
+        )).returning()
+        if (!updated) throw new RouteError(409, 'destination_changed', { message: 'The destination changed. Refresh and try again.' })
+        return updated
+      })
+      await recordSceneActivity(dest.sceneId, requestActor(request.user), 'scene.updated',
+        { type: 'destination', id: dest.id, name: worldOf(dest) }, { spawn: { x, y: 0, z } })
+      return reply.send({ destination })
+    }),
+  )
 
   // Directional resize (North / South / East / West whole-parcel deltas) for a Virvi-managed World or Genesis City
   // parcels destination, optionally shifting all scene elements, Virvi City zoned buildings, tenant edit areas, and
@@ -963,8 +1029,9 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
           ...(dest.status === 'over_budget' ? { status: 'ok' as const, statusDetail: null } : {}),
           updatedAt: now,
         })
-        .where(eq(dclWorldDestinations.id, dest.id))
+        .where(and(eq(dclWorldDestinations.id, dest.id), dest.spawn ? eq(dclWorldDestinations.spawn, dest.spawn) : isNull(dclWorldDestinations.spawn)))
         .returning()
+      if (!rows.length) throw new RouteError(409, 'destination_changed', { message: 'The spawn changed. Refresh before resizing.' })
       if (shiftContent && (plan.shiftM.x !== 0 || plan.shiftM.z !== 0)) {
         shifted = await shiftSceneLayout(tx, dest.sceneId, plan.shiftM.x, plan.shiftM.z)
       }

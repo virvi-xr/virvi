@@ -8,6 +8,7 @@ import { db } from '../src/db/connection.js'
 import { assetLibraryItems, dclWorldDestinations, sceneCollaborators, sceneDeployments, sceneImports } from '../src/db/schema.js'
 import { setDclDirectory } from '../src/analytics/dcl-directory.js'
 import { dclHash, signedFetchPayload, virviSigner } from '../src/services/dcl/entity.js'
+import { wizardSceneJson } from '../src/services/dcl/assemble.js'
 import { memoryPrivateStore, setImportStore } from '../src/storage/private-store.js'
 import { setCatalystClient } from '../src/services/dcl/catalyst-client.js'
 import { setWorldsClient, WorldsError, type LiveEntity } from '../src/services/dcl/worlds-client.js'
@@ -326,6 +327,111 @@ describe('World destination routes', () => {
       expect(res.json().destination).toMatchObject({ mode: 'sign', grantedAt: null })
       expect(res.json().message).toMatch(/Creator Hub/)
       expect((await req('PATCH', `/api/dcl/destinations/${dest.id}`, { mode: 'nope' })).statusCode).toBe(400)
+    })
+  })
+
+  describe('PATCH /api/dcl/destinations/:id/spawn', () => {
+    async function managedWorld() {
+      const { scene } = await createScene(user)
+      const dest = await insertDest(scene.id, {
+        lastEntityId: 'live', grantedAt: new Date(), base: '-3,7', parcels: ['-3,7', '-2,7', '-3,8'],
+      })
+      const live = liveEntity('live', dest.parcels)
+      for (const f of live.content) f.hash = await dclHash(new TextEncoder().encode(f.file))
+      live.metadata = wizardSceneJson({ title: scene.name, world: WORLD, ...live.metadata.scene, spawn: { x: 8, y: 0, z: 1 } })
+      worlds.entities.set(WORLD, [live])
+      return { dest, live, url: `/api/dcl/destinations/${dest.id}/spawn` }
+    }
+
+    it('saves only the chosen destination, then a normal deployment publishes its new spawn', async () => {
+      const { dest, url } = await managedWorld()
+      const other = await insertDest(dest.sceneId, { worldName: 'hub.dcl.eth' })
+      const details = await req('GET', `/api/dcl/destinations/${dest.id}`)
+      expect(details.json().liveStatus.managedSpawn).toEqual({ x: 8, y: 0, z: 1 })
+      const point = { x: 7.25, z: 16 }
+      const saved = await req('PATCH', url, point)
+      expect(saved.statusCode, saved.body).toBe(200)
+      expect(saved.json().destination.spawn).toEqual({ ...point, y: 0, editedFor: 'live' })
+      expect(await destRow(dest.id)).toEqual({ ...dest, spawn: saved.json().destination.spawn, updatedAt: expect.any(Date) })
+      expect(await destRow(other.id)).toEqual(other)
+      expect(await db.select().from(sceneDeployments)).toHaveLength(0)
+      expect(worlds.deployed).toHaveLength(0)
+      const publish = await req('POST', `/api/dcl/destinations/${dest.id}/deploy`, {})
+      expect(publish.statusCode, publish.body).toBe(202)
+      await whenSettled(publish.json().deployment.id)
+      expect((await db.query.sceneDeployments.findFirst())?.errorMessage).toBeNull()
+      expect(worlds.deployed).toHaveLength(1)
+      const sent = worlds.deployed[0]
+      const metadata = JSON.parse(new TextDecoder().decode(sent.files.get(sent.entityId)!)).metadata
+      expect(metadata.spawnPoints).toEqual([{
+        name: 'spawn1', default: true, position: { ...point, y: 0 }, cameraTarget: { x: point.x, y: 0, z: 24 },
+      }])
+      expect(metadata.scene).toEqual({ base: dest.base, parcels: dest.parcels })
+    })
+
+    it('preserves staged coordinates through an owner-signed deployment', async () => {
+      const { url, dest } = await managedWorld()
+      await db.update(dclWorldDestinations).set({ mode: 'sign', grantedAt: null }).where(eq(dclWorldDestinations.id, dest.id))
+      expect((await req('PATCH', url, { x: 2, z: 4 })).statusCode).toBe(200)
+      const prepared = await req('POST', `/api/dcl/destinations/${dest.id}/deploy`, {})
+      expect(prepared.statusCode, prepared.body).toBe(200)
+      const { deployment, payload } = prepared.json()
+      const signed = await req('POST', `/api/deploy/${deployment.id}/signature`, { chain: await chainFor(owner, payload) })
+      expect(signed.statusCode, signed.body).toBe(200)
+      const files = worlds.deployed[0].files
+      const entity = JSON.parse(new TextDecoder().decode(files.get(payload)!))
+      const json = entity.content.find((f: { file: string }) => f.file === 'scene.json')
+      expect(JSON.parse(new TextDecoder().decode(files.get(json.hash)!))).toEqual(entity.metadata)
+      expect(entity.metadata.spawnPoints[0].position).toEqual({ x: 2, y: 0, z: 4 })
+    })
+
+    it('checks the actual parcels, including a gap, and lets the owner undo an edit before publishing', async () => {
+      const { url, dest } = await managedWorld()
+      for (const point of [{ x: 1 }, { x: '1', z: 1 }, { x: -1, z: 0 }, { x: 32, z: 0 }, { x: 16, z: 16 }]) {
+        expect((await req('PATCH', url, point)).statusCode).toBe(400)
+      }
+      expect((await destRow(dest.id)).spawn).toBeNull()
+      expect((await req('PATCH', url, { x: 31.999, z: 1 })).statusCode).toBe(200)
+      const cancelled = await req('PATCH', url, { x: 8, z: 1 })
+      expect(cancelled.json().destination.spawn).toEqual({ x: 8, y: 0, z: 1 })
+      expect(worlds.deployed).toHaveLength(0)
+    })
+
+    it('requires full dashboard access and fresh ownership, and rejects changed or custom live versions', async () => {
+      const { url, dest, live } = await managedWorld()
+      const point = { x: 5, z: 5 }
+      expect((await req('PATCH', url, point, await createUser())).statusCode).toBe(404)
+      const denied = await app.inject({ method: 'PATCH', url, headers: auth(user, { viaApiKey: true }), payload: point })
+      expect(denied.statusCode).toBe(403)
+      worlds.deployers.set(WORLD, { owner: '0x' + 'c'.repeat(40), deployers: [] })
+      expect((await req('PATCH', url, point)).statusCode).toBe(403)
+      worlds.deployers.set(WORLD, { owner: user.wallet, deployers: [] })
+      live.id = 'external'
+      expect((await req('PATCH', url, point)).json().error).toBe('needs_review')
+      live.id = 'live'
+      live.metadata.spawnPoints.push({ name: 'custom' })
+      expect((await req('PATCH', url, point)).json().error).toBe('unsupported_spawn')
+      await db.update(dclWorldDestinations).set({ adopted: true }).where(eq(dclWorldDestinations.id, dest.id))
+      expect((await req('PATCH', url, point)).json().error).toBe('adopted_scene')
+      expect((await destRow(dest.id)).spawn).toBeNull()
+    })
+
+    it('refuses active deployments and detects a destination transfer between the ownership check and write', async () => {
+      const { url, dest } = await managedWorld()
+      const point = { x: 5, z: 5 }
+      for (const status of ['building', 'deploying', 'awaiting_signature'] as const) {
+        const [row] = await db.insert(sceneDeployments).values({
+          sceneId: dest.sceneId, platform: 'decentraland', deploymentType: 'world', target: {}, destinationId: dest.id, status,
+        }).returning()
+        expect((await req('PATCH', url, point)).json().error).toBe('deploy_in_progress')
+        await db.delete(sceneDeployments).where(eq(sceneDeployments.id, row.id))
+      }
+      worlds.getDeployers = async () => {
+        await db.update(dclWorldDestinations).set({ ownerWallet: '0x' + 'd'.repeat(40) }).where(eq(dclWorldDestinations.id, dest.id))
+        return { owner: user.wallet, deployers: [] }
+      }
+      expect((await req('PATCH', url, point)).json().error).toBe('destination_changed')
+      expect((await destRow(dest.id)).spawn).toBeNull()
     })
   })
 
